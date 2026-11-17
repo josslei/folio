@@ -1,12 +1,14 @@
 # Current development status
 
-**Status:** living capability/limitation summary after Phase 4.4a. Update when
+**Status:** living capability/limitation summary after Phase 4.4a and initial
+Phase 4.4b Frontend integration. Update when
 capabilities or verification change; milestone reports do not override this page.
 The [Catalog/concurrent Access design](plans/catalog-concurrency.md) and Normal
 Consistency Check/Refresh are implemented. Paired-session Push transport now adds
 independent delivery/ACK, bounded invalidations, request-time retention, Edit Lock
-cleanup notifications and Report-stage fatal availability delivery. Complete UI
-consumption and reconnection remain Phase 4.4b. The
+cleanup notifications and Report-stage fatal availability delivery. Browser query
+invalidation is integrated; Record Viewer/Editor reactions and reconnection remain
+Phase 4.4b. The
 [cleanup sequence](documentation-harness-plan.md) records preceding harness work.
 
 ## Capability snapshot
@@ -34,7 +36,8 @@ not claimed for this change.
 The [Catalog maintenance verification record](reports/catalog-maintenance-verification.md)
 records 435 regular tests passing on macOS Debug after Check/Refresh integration.
 Linux/Windows, ThreadSanitizer and the opt-in resource suite were not verified in
-that change. Frontend navigation/Push integration remains deferred.
+that change. Browser query invalidation is integrated; Record Viewer/Editor
+reactions and reconnection remain deferred.
 
 The [Steps 5–6 verification record](reports/concurrent-access-verification.md)
 reports the initial 416-test baseline and shared-pool follow-up (418 regular

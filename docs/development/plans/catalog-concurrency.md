@@ -5,20 +5,16 @@ views, ownership-only Edit Lock acquisition, short request coordination, concurr
 query/Load execution and one sequential Mutation worker. Current guarantees live in
 [IPC](../../contracts/ipc.md), [Access](../../contracts/access.md),
 [Mutations](../../contracts/mutations.md) and [Storage](../../contracts/storage.md).
-Push transport handoff is implemented; UI consumption, caching and other later directions remain deferred; recording
+Browser Push consumption is implemented; Record/editor reactions, caching and other later directions remain deferred; recording
 them does not authorize implementation.
 
 ## Work sequence and scope
 
-Agree on implementation increments and their validation/review gates. Implement
-and review those increments separately, allowing redesign and corrections between
-rounds; do not bundle the entire refactor into
-one change. The sequence below is agreed; no new phase number is assigned.
-Only the focused refactor baseline precedes remaining Phase 4.3b on the
-[roadmap](../roadmap.md); this document also records later architectural direction,
-which is not a prerequisite for 4.3b. Confirm the exact baseline and increment
-boundaries in the implementation-sequence discussion. This plan authorizes neither implementation nor Git
-staging, commits, history changes or pushes.
+The focused refactor baseline preceded Backend Check/Refresh; this document also
+records its implementation sequence, later architectural direction and remaining
+work. Current capability status belongs to [development status](../status.md).
+This plan authorizes neither implementation nor Git staging, commits, history
+changes or pushes.
 
 ### Agreed implementation sequence
 
@@ -35,9 +31,9 @@ to implement subsequent work without the user's instruction.
 | 4. Split Edit Lock acquisition from Load — implemented | Public API, IPC and handlers return ownership-only success; accepted-request ownership/disconnect cleanup preserved; execution remains sequential |
 | 5. Concurrent Access execution — implemented | Separate short in-memory coordination from a shared query/Load Access pool; retain one Mutation executor; implement conflict scheduling, queued Loads, configurable bounded Access concurrency, resource accounting and safe draining |
 | 6. Integrated baseline review — combined with Step 5 | Verify queries/updates, Load/Move ordering, locks, failures and shutdown; measure retained memory/responsiveness and resolve findings before returning to the roadmap |
-| 7. Remaining 4.3b | Public explicit Full Refresh and Directory-count checks integrated with immutable publication/execution coordination; revisit remaining concurrency/version questions where required |
-| 8. 4.4a Push Notifications | Distribution, recipient rules, connection retention, result/event ordering, gap-free coverage, coalescing and bounded delivery state |
-| 9. 4.4b Frontend integration | UI/IPC worker, event-driven view updates/requery, bounded reconnection, buffers and outcome presentation; blocking public calls stay off the UI thread |
+| 7. Consistency Check/Refresh — implemented | Public Check, explicit Scoped/Full Refresh and Directory-count checks integrated with immutable publication/execution coordination |
+| 8. 4.4a Push Notifications — implemented | Distribution, connection retention, result/event ordering, bounded delivery state and invalidations |
+| 9. 4.4b Frontend integration — partially implemented | Browser view updates/requery are implemented; remaining Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
 
 The combined Steps 5–6 stage may be subdivided after code inspection. Do not enable concurrency before
 the safety mechanisms required by that increment are complete. Reviews may lead
@@ -63,17 +59,14 @@ hardening. Preserve each stage's own design gates and authorization.
 
 | Scope | Placement |
 | --- | --- |
-| Catalog state/view refactor, execution/ownership coordination and split lock API | Focused refactor before remaining 4.3b; agree exact increments and their correctness/validation requirements separately |
-| Query/notification ordering, distribution, connection-side retention and delivery | Preserve the agreed design; implement Push functionality in 4.4a, with Frontend consumption in 4.4b; not a 4.3b gate |
-| Frontend UI/IPC worker, event-driven requery and reconnect presentation | 4.4b; not a prerequisite for the Backend refactor or 4.3b |
+| Catalog state/view refactor, execution/ownership coordination and split lock API | Implemented before Check/Refresh |
+| Query/notification ordering, distribution, connection-side retention and delivery | Push transport and Browser consumption are implemented; remaining Record/editor reactions retain their own gates |
+| Frontend UI/IPC worker, event-driven requery and reconnect presentation | Workers and Browser requery are implemented; bounded reconnection and remaining presentation remain |
 | Forwarding, content caching, query extraction, Batch/Recovery and parallel Mutations | Deferred or open under their follow-ups; not prerequisites for 4.3b |
 
-Catalog publication and view ownership must leave room for later Push integration,
-but do not implement notification registration/retention, event payloads or a
-temporary protocol merely to complete the refactor. Until Push is implemented,
-do not claim that query responses are automatically kept current on Frontends.
-Required safety within each implementation increment cannot be deferred merely
-because the complete architecture spans later phases.
+Catalog publication and view ownership made room for Push without adding an
+alternate protocol during the refactor. Browser query invalidation now consumes the
+implemented invalidations; remaining UI reactions keep their own feature gates.
 
 ## Motivation and terminology
 

@@ -58,8 +58,8 @@ receipt or automatic persistence of Frontend recovery information.
 | `RequestId` | One IPC request/response exchange | Potentially any Application Operation; not implemented or required by current synchronous sequential exchanges |
 
 Mutation IDs do not guarantee deduplication, idempotency, exactly-once execution,
-or cross-restart status lookup. Concurrent requests or future Push Events may
-justify a separate Request ID; neither is introduced by this naming decision.
+or cross-restart status lookup. Concurrent requests or Push Events may motivate a
+separate Request ID; one is not currently implemented.
 
 ## Mutation identity — Implemented
 
@@ -159,9 +159,9 @@ lock; the Frontend explicitly releases ownership when abandoning editing, with
 connection cleanup as fallback. Directories use the same ownership-only operation;
 Directory metadata remains available through Browse/Directory Listing.
 
-Acquisition and Load remain separate sequential executor requests. The
-[concurrent Access plan](../development/plans/catalog-concurrency.md#filesystem-execution-and-edit-locks)
-defines later scheduling changes; this split does not enable concurrent execution.
+Acquisition and Load are separate requests. RequestCoordinator schedules concurrent
+Access while preserving Edit Lock ownership and conflicting-operation ordering; see
+[execution safety](ipc.md#execution-safety-and-bounds).
 
 Full content Update requires an existing owned lock. Immediate operations (Move,
 Directory Rename and Todo status change) check and execute adjacently on the

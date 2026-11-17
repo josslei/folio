@@ -73,17 +73,24 @@ Pipe I/O and `WaitForMultipleObjects` on completion/wake events. Windows buffers
 and OVERLAPPED objects remain alive until completion or cancellation has drained.
 The 64 KiB OS-transfer buffer is not a wire boundary.
 
-Headers are validated before payload accumulation. At most 64 logical sessions
-(128 physical connection workers, including incomplete handshakes) exist, with
-one stream owner per worker. The Backend accepts no more than four
-buffered Application exchanges concurrently: each reserves one maximum-sized
-64 MiB exchange **before** accumulating a Request body, and holds that reservation
-through queuing, execution and final delivery. An abandoned connection transfers
-its reservation obligation to its accepted job until execution completes. This is
-a conservative 256 MiB logical-buffer allowance, not an exact process-RSS cap:
-MessagePack/domain objects, transient encoding copies, executor state and thread
-stacks also use bounded resources. Ordinary lifecycle messages are empty; pairing carries exactly a UUIDv4 capability. They cannot
-bypass this allowance with large payloads. No unbounded per-connection queues exist.
+Headers are validated before payload accumulation. Protocol limits are fixed: each
+message body is at most 64 MiB, framing is fixed, and each logical session has at
+most two physical connections, each with one stream owner.
+
+Runtime limits are configurable: `ipc.backend_sessions` limits logical sessions
+(default 64), including incomplete handshakes; `ipc.backend_buffered_requests`
+limits concurrently buffered maximum-size exchanges (default 4); and
+`ipc.backend_requests` sets pending queue capacity (default 32), including queued,
+preparing and executing requests across groups. Each buffered exchange reserves
+64 MiB before accumulating a Request body and holds that reservation through
+queuing, execution and final delivery. An abandoned connection transfers its
+reservation obligation to its accepted job until execution completes. The logical
+reservation allowance is `backend_buffered_requests × 64 MiB` (256 MiB with
+defaults), not an exact process-RSS cap: MessagePack/domain objects, transient
+encoding copies, executor state and thread stacks also use resources.
+Ordinary lifecycle messages are empty; pairing carries exactly a UUIDv4 capability.
+They cannot bypass this allowance with large payloads. No unbounded per-connection
+queues exist. See [IPC runtime and Push resource settings](configuration.md#ipc-runtime-and-push-resource-settings).
 
 A capacity rejection before the body can be buffered sends Rejected and closes
 that connection; an entirely received request rejected by queue admission keeps
@@ -247,10 +254,12 @@ if execution finishes before the acknowledgment is delivered.
 
 ### Execution safety and bounds
 
-RequestCoordinator retains one shared bounded pending queue; capacity 32 includes
-queued, preparing and executing requests across all groups. Existing exchange
-reservations (default 4) remain held from reception through delivery/execution,
-bounding large request/result exchanges; messages remain limited to 64 MiB.
+RequestCoordinator retains one shared bounded pending queue; `ipc.backend_requests`
+sets its configurable capacity (default 32), which includes queued, preparing and
+executing requests across all groups. Existing exchange reservations are limited
+by `ipc.backend_buffered_requests` (default 4) and remain held from reception
+through delivery/execution, bounding large request/result exchanges; messages
+remain limited to 64 MiB.
 ExecutionPool contains no scheduling/business policy: coordination dispatches at
 most its worker count. Query and Load requests share this capacity: if all Access
 workers are occupied, accepted Access work remains pending. Filesystem saturation
@@ -350,7 +359,7 @@ Logical session                            Logical session / Edit Lock identity
     validate / ACK                           ordered send / receipt deadline
     bounded retained events                  bounded recipient queue
           |                                        ^
-    future UI consumer                  publication / lock / lifecycle producers
+    UI event loop / Browser             publication / lock / lifecycle producers
 ```
 
 ### Pairing and lifetime
@@ -412,7 +421,7 @@ the session; the send/ACK exchange has a thirty-second deadline by default.
 A timeout is session failure, not proof that the OS connection was physically lost.
 
 Each Backend recipient queue and Frontend retained queue defaults to at most 256 events (independently configurable through
-[IPC resource settings](configuration.md#push-delivery-resource-settings));
+[IPC runtime and Push resource settings](configuration.md#ipc-runtime-and-push-resource-settings));
 an outstanding Push still occupies its Backend queue slot. Producers never wait
 for network I/O. Overflow fails the affected session rather than silently losing
 freshness. Each notification contains one notice and at most 4096 encoded bytes;
@@ -420,17 +429,16 @@ Push envelopes are rejected above 8192 bytes and ACK messages above 32 body byte
 These smaller bounds do not change the 64 MiB Application message limit.
 
 Coverage lasts for the whole paired session. The receiver ACKs immediately but
-retains invalidations while an Application request is outstanding.
-`take_push_notifications()` returns none during that interval. The Frontend integration
-must apply each completed request result before consuming subsequent retained
-invalidations on its serialized UI/event path. `wait_push_notifications()` provides an
-event-driven off-UI-thread wait without a deadline; a stop token cancels only
-the wait, and session closure also wakes it. Receipt does not depend on calling it. This closes
-the transport handoff without a shared cross-stream arrival order or RequestId.
-An old immutable query view may complete; retained invalidations then invalidate
-that result. Phase 4.4b must preserve result-before-event application rather than
-posting unrelated result/event callbacks in arbitrary UI order. Push never writes
-Buffers or initiates Query/Load automatically.
+retains invalidations while an Application request is outstanding. A UI-independent
+Wakeup signals pending communication work; `take_pending_work()` atomically reports
+completion, Push and session-change reasons while preserving deferred Push work.
+The Frontend event loop applies each completed request result before calling
+`take_push_notifications()` for subsequent retained invalidations. Receipt does not
+depend on that consumption. This closes the transport handoff without a shared
+cross-stream arrival order or RequestId. An old immutable query view may complete;
+retained invalidations then invalidate that result. Browser query invalidation and
+requery use this ordering. Remaining Record Viewer/Editor reactions must preserve
+it. Push never writes buffers or initiates Query/Load automatically.
 
 ### Report and Finish
 
@@ -462,16 +470,17 @@ macOS runtime tests cover readiness, disconnection, timeout and shutdown wakeups
 Linux and Windows native execution remains required before claiming verified
 support for each platform. Windows may be omitted from the first release if
 verification and fixes are not completed; it does not block other platforms.
-The current welcome TUI's existing connection monitor remains separate from this
-transport; its replacement belongs to Frontend UI/IPC Worker integration below.
+The Browser TUI consumes request completions, Push notifications and session
+changes on its Event Loop after a UI-independent wakeup. The former polling
+connection monitor has been replaced by this event-driven integration.
 
 | ID | Status | Missing capability / revisit condition |
 |---|---|---|
 | IPC-02 | Implemented for current Normal operations | Phase 4.3a adds execution, current-state/lock preconditions, final evidence and MutationId validation. Admission rejection remains local SubmissionState::Rejected; Accepted without final confirmation remains distinct. Future operations extend the same infrastructure. |
-| IPC-03 | Implemented transport; Deferred Implementation | Paired Push/ACK and shared lifecycle notifications are implemented. Complete Frontend UI consumption/reconnection remains 4.4b; preserve request-specific error isolation. |
-| IPC-04 | Deferred Implementation | Frontend UI/IPC Worker ownership and completion events, connection monitor replacement, bounded reconnection and ordinary state initialization on a new connection: 4.4b. Blocking methods must run off the UI thread; no extra manual Refresh is required solely by reconnecting. |
+| IPC-03 | Implemented transport and Browser consumption; remaining UI/reconnection deferred | Paired Push/ACK, shared lifecycle notifications and Event Loop consumption are implemented, including Browser query invalidation. Record Viewer/Editor reactions and reconnection remain unfinished; preserve request-specific error isolation. |
+| IPC-04 | Implemented worker/completion integration; reconnection deferred | Frontend Request Worker and Push Notification Worker ownership and completion events are implemented. Bounded reconnection and ordinary state initialization on a new connection remain deferred. Blocking methods run off the UI thread; the planned reconnect flow must not require a manual Refresh solely because of reconnecting. |
 | IPC-05 | Deferred Implementation | Durable Batch Recovery preparation before protected authoritative changes; revisit Batch/Recovery design. Acceptance does not require persistence. Frontend Draft Persistence remains separate in Recovery phases. |
-| IPC-06 | Implemented transport handoff; UI deferred | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator with one sequential Mutation worker; ownership, conflict reservations and draining are integrated. [Design and review](../development/plans/catalog-concurrency.md) records the boundary. Paired-session coverage and request-time event retention are implemented; serialized UI application remains 4.4b. |
+| IPC-06 | Implemented transport handoff and Browser application | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator with one sequential Mutation worker; ownership, conflict reservations and draining are integrated. Paired-session coverage, request-time event retention and serialized Browser completion/invalidation handling are implemented; Record Viewer/Editor integration remains unfinished. |
 | IPC-07 | Open Design Decision | Request cancellation semantics need operation-specific safety rules. Ceasing to wait or disconnecting does not cancel accepted work. |
 | IPC-08 | Deferred Verification | Linux/Windows runtime, access controls, overlapped I/O cancellation and shutdown need native verification before claiming support for that platform is verified. Linux testing awaits an environment; Windows may be deferred to release preparation and omitted from the first release if not verified. |
 

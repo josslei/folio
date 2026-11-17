@@ -12,27 +12,26 @@ Documentation and harness cleanup precedes the next feature subphase. Normal
 Mutations and Edit Locks are implemented in 4.3a; do not schedule locks again as
 unimplemented 4.3b work.
 
-The focused baseline of the
-[Catalog/concurrent Access refactor](plans/catalog-concurrency.md#implementation-timing)
-precedes remaining 4.3b. The plan also records later features; completing the entire
-document is not a gate for 4.3b. Push delivery remains in 4.4a and Frontend
-integration in 4.4b; optimizations and other deferred features keep their own
-follow-ups. Follow the [agreed implementation/review sequence](plans/catalog-concurrency.md#agreed-implementation-sequence),
-allowing corrections between rounds. No new subphase number is assigned. Recording
-the design does not authorize code changes, new dependencies or Git operations.
+The [Catalog/concurrent Access refactor](plans/catalog-concurrency.md), Backend
+Check/Refresh and Push delivery are implemented. Browser Push consumption and query
+invalidation are implemented; Record Viewer/Editor reactions, reconnection and
+other deferred features retain their own follow-ups. The plan records historical
+design and remaining work; it does not authorize code changes, new dependencies or
+Git operations.
 
 | Stage | Remaining responsibility |
 | --- | --- |
 | Cleanup | Documentation structure/instructions, harness tooling, code documentation and navigation/enforcement checks |
-| Pre-4.3b refactor — implemented baseline | Immutable Catalog views, ownership-only acquisition and concurrent Access with short RequestCoordinator scheduling; one Mutation worker, bounded Loads and integrated conflict/drain verification. Push handoff remains 4.4a. |
-| 4.3b — Consistency Checking & Catalog Refresh | Implemented Backend Consistency Check, unified explicit Scoped/Full Refresh and safe reconciliation; navigation UI/Push remain 4.4 work |
-| 4.4a — implemented transport | Paired-session Push/ACK, bounded safe broadcast invalidations, request-time retention, lock cleanup and Report delivery; Mutation final results remain separate; complete UI handling belongs to 4.4b |
-| 4.4b | Functional Frontend integration, UI/IPC worker, bounded reconnection, buffers and outcome presentation; not the full editor/Recovery |
+| Pre-4.3b refactor — implemented baseline | Immutable Catalog views, ownership-only acquisition and concurrent Access with short RequestCoordinator scheduling; one Mutation worker, bounded Loads and integrated conflict/drain verification |
+| 4.3b — Consistency Checking & Catalog Refresh | Backend Check, explicit Scoped/Full Refresh and reconciliation are implemented; automatic TUI navigation Checks and Refresh controls remain deferred |
+| 4.4a — implemented transport | Paired-session Push/ACK, bounded safe broadcast invalidations, request-time retention, lock cleanup and Report delivery; Mutation final results remain separate; remaining UI handling belongs to 4.4b |
+| 4.4b | Browser query invalidation is integrated; Record Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
 
 The [approved Consistency Checking & Catalog Refresh design](plans/catalog-refresh.md) keeps Access
 running while Refresh excludes Mutations, with nonblocking coordination and
 completion-first dispatch. Scope semantics, navigation triggers and explicit user
-Refresh are implemented. Scoped publication preserves global Inconsistent state.
+Refresh contracts are implemented. Scoped publication preserves global Inconsistent state.
+Automatic TUI navigation Checks and user-facing Refresh controls remain deferred.
 **Important next scheduling design: CONS-03 priority system, with Refresh at highest
 priority**; combined fairness/starvation policy remains open. Checks initially
 use ordinary eligible selection without a special priority rule.
@@ -42,8 +41,8 @@ use ordinary eligible selection without a special priority rule.
 [MUT follow-ups](../contracts/mutations.md#traceable-follow-up-work) own MutationId,
 receipts/status lookup, deduplication/idempotency, RequestId, revision, evidence and
 Draft/compound Recovery obligations. [IPC follow-ups](../contracts/ipc.md#deferred-decisions)
-own UI workers, notification recipients, Batch Recovery preparation, concurrent
-Reads, cancellation and native verification. Keep these identifiers; do not create
+own remaining notification/UI integration, Batch Recovery preparation,
+cancellation and native verification. Keep these identifiers; do not create
 parallel TODO definitions here.
 
 Scheduling remains session-only, not persistent Recovery. Required future Batch

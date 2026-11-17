@@ -66,8 +66,10 @@ Normal and Vault roots therefore default to `~/.folio/data/normal` and
 `~/.folio/data/vault`. Linux XDG Config/Data/State overrides are not used.
 Cache remains `$XDG_CACHE_HOME/folio` (fallback `~/.cache/folio`) on Linux
 and `~/Library/Caches/Folio` on macOS. Runtime retains secure OS-specific
-resolution. The rebuildable Index lives in Cache, not State; lifecycle and
-ownership files must not be treated as disposable cache.
+resolution. The rebuildable Normal Index lives at
+`<application.state>/index/normal.msgpack`; former Cache indexes are ignored
+without migration or deletion. Lifecycle and ownership files must not be treated
+as disposable cache.
 Windows paths are unchanged, including `<LocalAppData>/Folio/Logs`.
 No automatic migration or discovery of previous default locations is performed.
 Existing authoritative data must be configured explicitly or relocated deliberately.
@@ -106,8 +108,9 @@ Repository/Catalog session using those effective paths. The Backend retains the
 paths for its lifetime. Frontend connection setup uses the same loader to obtain
 endpoint settings; it does not initialize writable Storage. Established
 connections do not reparse the file. A newly connecting Frontend cannot change
-the active Backend's configuration. Internal paths and IPC parameters remain
-platform-derived rather than persistent user options.
+the active Backend's configuration. Endpoint paths and transport protocol details
+remain platform-derived. The documented `[ipc]` capacities and timeout are explicit
+startup settings and are not hot-reloaded.
 
 Changes require stopping the Backend and starting it again. In particular, keep
 authoritative roots and bootstrap path/environment inputs stable while a Backend
@@ -141,7 +144,7 @@ its existing `validate_storage_paths()` adapter, then enforces Entry layouts,
 locators and persistence safety in its own operations. Errors retain each caller's
 established type. Config has no dependency on private Storage or Application.
 
-## Push delivery resource settings
+## IPC runtime and Push resource settings
 
 Optional `[ipc]` settings use factory defaults when omitted:
 

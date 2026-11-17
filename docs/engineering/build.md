@@ -10,7 +10,7 @@ Platform implementation is not a claim of native runtime verification.
 
 FTXUI, GoogleTest, stduuid, libsodium, toml++, msgpack-cxx, CLI11, spdlog, and Immer are Git submodules under `thirdparty/`. The project-owned libsodium CMake recipe is in `thirdparty/libsodium-cmake/`. Libsodium supplies UUIDv4 randomness now and is reserved for later cryptographic work; encryption is not implemented. Do not modify vendored sources during normal development or update submodules unless the task calls for it. Keep the recipe aligned with the pinned libsodium version. Justify new dependencies and keep test-only dependencies out of production targets.
 
-Immer v0.9.1 (`160f0d7025321e5dc1fc3f0b7742ca7621d43981`, Boost Software License 1.0) supplies Backend-private persistent containers for the planned Catalog refactor. It is header-only; its examples, tests, docs and extras are disabled. Catalog uses its persistent maps/sets and boxed metadata values.
+Immer v0.9.1 (`160f0d7025321e5dc1fc3f0b7742ca7621d43981`, Boost Software License 1.0) supplies Backend-private persistent containers for the implemented Catalog. It is header-only; its examples, tests, docs and extras are disabled. Catalog uses its persistent maps/sets and boxed metadata values.
 
 Initialize the pinned dependencies in an existing checkout:
 
@@ -24,8 +24,6 @@ No system-wide libsodium installation is required. Test-only dependencies must n
 become production requirements; justify new dependencies.
 
 ## Configure and compile
-
-Require CMake 3.20+, Git, and C and C++20 compilers. Initialize dependencies with `git submodule update --init --recursive`.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
@@ -42,7 +40,7 @@ Use parallel incremental builds for routine edits. Run focused tests during iter
 
 Single-configuration generators use `CMAKE_BUILD_TYPE`. Visual Studio and Xcode ignore it: select builds with `--config Debug` or `--config Release`, and tests with `-C Debug` or `-C Release`.
 
-Run `./build/folio` on Unix-like systems with a single-configuration build, `./build/Debug/folio` with Xcode, or `build\Debug\folio.exe` with Visual Studio on Windows. Adjust paths for the chosen generator and configuration; press `q` to exit.
+Run `./build/folio` on Unix-like systems with a single-configuration build, `./build/Debug/folio` with Xcode, or `build\Debug\folio.exe` with Visual Studio on Windows. Adjust paths for the chosen generator and configuration; press `Ctrl+Q` to exit.
 
 ## Validation
 

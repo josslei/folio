@@ -61,7 +61,7 @@ for cross-directory tasks; automatic discovery is not assumed verified.
   [Consistency Checking & Catalog Refresh](development/plans/catalog-refresh.md)
   (implemented Normal maintenance contracts; linked follow-ups distinguish open/later work),
   [Catalog views and concurrent Access](development/plans/catalog-concurrency.md)
-  (implemented concurrent baseline and Push transport; complete UI handling remains deferred),
+  (implemented concurrent baseline and Push transport; Record/editor reactions and reconnection remain deferred),
   [Recovery](development/plans/recovery.md), [Vault](development/plans/vault.md),
   [Git Sync](development/plans/git-sync.md). Accepted direction is distinguished
   from open decisions; these are not implemented capabilities.

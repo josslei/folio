@@ -48,8 +48,10 @@ broaden the review before implementation.
 ## Current scope and limits
 
 Normal Access operations, Normal Mutations, Entry Edit Locks, Configuration,
-Logging and event-driven Backend IPC are implemented. The welcome TUI is not a
-complete editor. Consistency Check and Scoped/Full Refresh are implemented. Paired Push/ACK notifications are implemented.
+Logging and event-driven Backend IPC are implemented. The Browser TUI is not a
+complete editor. Backend Consistency Check and Scoped/Full Refresh APIs are implemented;
+automatic navigation-triggered Checks and TUI Refresh controls remain deferred.
+Paired Push/ACK notifications are implemented.
 Frontend maintenance UI integration, Recovery, Vault and Git Sync remain deferred. Concurrent Access execution is
 implemented; parallel Mutations, cancellation, revision checking and mutation
 receipts remain open/deferred.

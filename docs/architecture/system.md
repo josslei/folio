@@ -245,9 +245,10 @@ MutationOrchestrator: preconditions + current authoritative Snapshot
       → MetadataCatalog: metadata + locator + reverse membership
 
 AccessOrchestrator → Catalog metadata / targeted authoritative content reads
-Lifecycle owner → CatalogCoordinator → Index save and eligible Marker cleanup
+Lifecycle owner → CatalogCoordinator → CatalogMaintenance → Index save and eligible Marker cleanup
 ```
 
+Coordinator sequences publication and readiness; CatalogMaintenance performs codec and filesystem I/O.
 The [Storage contract](../contracts/storage.md#catalog-centric-flows--implemented-internal-capabilities)
 defines callback ordering, consistency state and persistence guarantees.
 
@@ -264,7 +265,7 @@ implemented capabilities from the [roadmap](../development/roadmap.md).
 
 ```text
 Frontend session                         Backend session
-  Request caller / future UI worker        Request I/O worker
+  Request Worker                           Request I/O worker
           |                                       |
           +----------- Request connection --------+
           |                                       +--> RequestCoordinator
@@ -275,13 +276,14 @@ Frontend session                         Backend session
           |                                       ^
   Retained invalidations                    Bounded recipient queue
           |                                       ^
-  Future serialized UI consumer             Catalog / Edit Lock / lifecycle changes
+  UI event loop / Browser                   Catalog / Edit Lock / lifecycle changes
 ```
 
 Both connections share one lifetime and editing identity. Push I/O and receipt ACKs
 remain independent of Request transfers and UI processing. Request-time events are
-retained until result delivery; UI integration must apply the result before retained
-invalidations. Report attempts sanitized fatal availability delivery with a bounded
+retained until result delivery; the UI event loop applies the result before retained
+invalidations. Browser query invalidation is integrated; Record Viewer/Editor reactions
+and reconnection remain deferred. Report attempts sanitized fatal availability delivery with a bounded
 window; Finish terminates sessions before Catalog finalization. The
 [IPC contract](../contracts/ipc.md#push-notifications-and-session-ownership) owns
 pairing, payload, bounds, ordering and failure details.

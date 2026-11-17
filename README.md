@@ -57,7 +57,7 @@ Multi-configuration generators such as Visual Studio and Xcode select the config
 ./build/folio
 ```
 
-On a multi-configuration Windows generator, run `build\Debug\folio.exe` (or the selected configuration directory). Press `q` to exit.
+On a multi-configuration Windows generator, run `build\Debug\folio.exe` (or the selected configuration directory). Press `Ctrl+Q` to exit.
 
 ## Tests
 
@@ -74,6 +74,6 @@ multi-configuration generators and platform paths.
 
 ## Architecture and development status
 
-Core, Normal Storage, Backend/IPC, public Normal Access/Mutation operations and Entry Edit Locks are implemented. The executable currently shows a welcome screen; complete editing integration, persistent Recovery, Vault encryption and Git Sync remain deferred.
+Core, Normal Storage, Backend/IPC, public Normal Access/Mutation operations and Entry Edit Locks are implemented. The executable opens the Browser TUI for Logs, Memos and Todos; Record Viewer/Editor integration, persistent Recovery, Vault encryption and Git Sync remain unfinished.
 
 Start with the [documentation index](docs/README.md), [compact architectural baseline](docs/architecture/overview.md), [roadmap](docs/development/roadmap.md), and [decision register](docs/architecture/decisions.md). See [Storage contracts](docs/contracts/storage.md) for current persistence details, and [Application lifecycle](docs/contracts/backend-lifecycle.md) plus future [Recovery](docs/development/plans/recovery.md), [Vault](docs/development/plans/vault.md), and [Git Sync](docs/development/plans/git-sync.md) designs for future boundaries.

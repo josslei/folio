@@ -45,7 +45,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
 - **Motivation:** Share deployment and public operations.
 - **Alternatives considered:** Independent business logic per interface; running forked initialized Frontend as Backend.
 - **Consequences:** Use executable process launch; no private Storage calls from UI.
-- **Open/Deferred:** Fuller CLI grammar and TUI operation integration; internal mode and launcher handshake are implemented.
+- **Open/Deferred:** Fuller CLI grammar, Record editing and presentation, maintenance controls, and bounded reconnection; public query access and Browser navigation are implemented.
 
 ## D06 — Backend lifetime
 
@@ -78,12 +78,12 @@ Status distinguishes implemented contracts from agreed future direction. This re
 
 ## D09 — Push events
 
-- **Status:** Implemented transport; complete UI handling deferred.
+- **Status:** Transport and Browser query invalidation implemented; remaining UI reactions deferred.
 - **Decision:** One session pairs independent Request and Push/ACK connections. Backend broadcasts small safe invalidations; Frontend ACKs complete receipt independently of UI handling.
 - **Motivation:** React without filesystem polling.
 - **Alternatives considered:** Cross-process callback pointers or Frontend filesystem watchers.
-- **Consequences:** Receiver/event loop integration required.
-- **Open/Deferred:** Full UI result/event application, optional subscriptions/coalescing and reconnection. No replay. See the [Push contract](../contracts/ipc.md#push-notifications-and-session-ownership).
+- **Consequences:** Receiver ACKs independently; the event loop consumes notifications and invalidates Browser queries.
+- **Open/Deferred:** Record Viewer/Editor reactions, optional subscriptions/coalescing and reconnection. No replay. See the [Push contract](../contracts/ipc.md#push-notifications-and-session-ownership).
 
 ## D10 — Platform-standard paths
 
@@ -159,7 +159,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
 
 ## D18 — Immutable Catalog views and concurrent Access
 
-- **Status:** Implemented concurrent baseline and Push transport handoff; UI integration and later optimizations deferred.
+- **Status:** Concurrent baseline, Push handoff and Browser consumption implemented; remaining UI integration and optimizations deferred.
 - **Decision:** Use structurally shared immutable Catalog states, stable query views
   and complete-state publication; borrow stable-reader architecture from search
   engines without adopting their engines or building custom MVCC.
@@ -170,10 +170,10 @@ Status distinguishes implemented contracts from agreed future direction. This re
   Tantivy/Xapian. The implemented representation uses Immer persistent containers.
 - **Consequences:** Supersedes proposed per-Entry query locking, not filesystem
   conflict coordination; current runtime dispatches concurrent Access and sequential Mutations. The
-  [design plan](../development/plans/catalog-concurrency.md) owns details, open
-  decisions and staged review gates. Only its focused refactor baseline precedes
-  4.3b; Push, Frontend integration and deferred optimizations keep their later
-  placement.
+  [Storage](../contracts/storage.md) and [IPC](../contracts/ipc.md) contracts own current guarantees; the
+  [design plan](../development/plans/catalog-concurrency.md) retains rationale
+  and open decisions. See [current status](../development/status.md) for
+  implemented capabilities and remaining integration work.
 - **Implementation review:** Container/metadata evaluation, runtime integration,
   status/notification ordering, resource bounds and measured/platform verification.
 - **Open/Deferred:** Load forwarding/cache optimizations and future parallel

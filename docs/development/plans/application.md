@@ -1,6 +1,7 @@
 # Remaining Application design
 
-**Status:** Push transport implemented; remaining UI work is approved direction, not implementation authorization.
+**Status:** Push transport, Frontend workers and Browser consumption are implemented;
+remaining UI work is approved direction, not implementation authorization.
 Normal Access, Mutations and Edit Locks already exist. Their current contracts are
 [Access](../../contracts/access.md), [Mutations](../../contracts/mutations.md),
 [IPC](../../contracts/ipc.md) and [lifecycle](../../contracts/backend-lifecycle.md).
@@ -78,7 +79,7 @@ need the same evaluation engine.
 ## Design gates
 
 Before implementing the corresponding feature, settle its open contracts: event
-recipients/order, UI worker ownership/reconnection, revision checking and Recovery
+recipient filtering, reconnection, revision checking and Recovery
 reconciliation and the remaining [maintenance follow-up decisions](catalog-refresh.md#traceable-follow-ups). Existing
 ownership, protocol-v1 and lock contracts are not reopened merely by moving this
 plan. Native platform behavior still needs platform-specific verification.
@@ -164,10 +165,10 @@ These terminology decisions do not rename existing C++ interfaces by themselves.
 
 ### Delayed loading — implemented query slice
 
-`LoadingFeedback` owns its timing, display text and FTXUI rendering. The page
+`LoadingStatus` owns its timing, display text and FTXUI rendering. The page
 provides a feedback element; the Bottom Bar only arranges it beside the Quit hint.
 
-TUI LoadingFeedback constructor settings control the initial delay (100 ms) and completed
+TUI LoadingStatus constructor settings control the initial delay (100 ms) and completed
 `Loaded` feedback duration (1 second); these are not configuration-file settings yet.
 One condition-variable timer thread sleeps until the next show/hide deadline
 or state change; it does not poll the UI. The Loaded duration starts when presentation
@@ -178,8 +179,7 @@ and its deadline. Fast requests never display Loading.
 
 The Bottom Bar keeps its fixed geometry and `C-q Quit` hint throughout. Errors
 and warnings take precedence over Loading. No spinner or reserved loading row
-is added to the Entries Display. The current implementation can retain provisional cached results during a request;
-the approved responsiveness rule below supersedes that presentation behavior. Timer destruction wakes and joins independently of
+is added to the Entries Display. Timer destruction wakes and joins independently of
 the request worker; existing accepted-request shutdown limitations remain.
 
 ### Frontend responsiveness — approved rule
@@ -232,7 +232,7 @@ their column alignment, with two-cell inter-column gaps.
 
 Each active Page or Dialog maintains one valid Logical Cursor targeting a keyboard-interactable element. Arrow keys and Tab move it; Enter activates the target. Cursor, FTXUI focus, selection and activation are distinct: moving over a Browser Top Bar item must not change the active module. Mouse activation must not move or reset the Logical Cursor. Page transitions and removal of targets must leave a valid target. Text editing uses a separate insertion caret, with arrow keys directed to that caret while editing.
 
-Navigation relationships belong to each context under `app/tui/`; no global coordinate-based cursor is required. Integrate with FTXUI focus instead of creating competing focus systems. **Implemented:** the Browser Top Bar separates keyboard cursor movement from module activation; mouse activation preserves the keyboard cursor. The active module has a white background highlight, while brackets mark the keyboard cursor. **Implemented:** Browser Pages compose the Top Bar and Entries Display through an FTXUI vertical focus container. Tab/Shift-Tab move between these regions; Left/Right move the tab cursor, and Up/Down move the entry cursor without wrapping. Up on the first entry returns to the Top Bar; Down from the Top Bar returns to the remembered entry. Down on the last entry stays there. The focused entry uses a white row highlight and FTXUI scrolling to stay visible. Each module list retains its Record UUID and falls back to the nearest remaining position if that Record disappears. Empty, failed, or pending query results are not cursor targets. Enter does not open Records yet; mouse interaction does not move the Logical Cursor.
+Navigation relationships belong to each context under `app/tui/`; no global coordinate-based cursor is required. Integrate with FTXUI focus instead of creating competing focus systems. **Implemented:** the Browser Top Bar separates keyboard cursor movement from module activation; mouse activation preserves the keyboard cursor. The active module uses the configured theme's active-tab colors, while brackets mark the keyboard cursor. **Implemented:** Browser Pages compose the Top Bar and Entries Display through an FTXUI vertical focus container. Tab/Shift-Tab move between these regions; Left/Right move the tab cursor, and Up/Down move the entry cursor without wrapping. Up on the first entry returns to the Top Bar; Down from the Top Bar returns to the remembered entry. Down on the last entry stays there. The focused entry uses the configured theme's cursor-row colors and FTXUI scrolling to stay visible. Each module list retains its Record UUID and falls back to the nearest remaining position if that Record disappears. Empty, failed, or pending query results are not cursor targets. Enter does not open Records yet; mouse interaction does not move the Logical Cursor.
 
 The component tree serves as registration for component-level cursor targets, rather than a separate anchor registry or focus system. Repeated row targets stay local to each list; no Component per Record is required. Extract shared cursor helpers only when actual repeated behavior warrants it.
 
@@ -245,7 +245,7 @@ Quit handling. It renders the page first, then reads its feedback through a smal
 callback and renders the Bottom Bar. No generic page/event framework is added.
 
 `BrowserPage` owns its Browser-specific `TopBar`, `EntriesDisplay` and
-`LoadingFeedback`. `BrowserQueryController` coordinates asynchronous Browser queries, module
+`LoadingStatus`. `BrowserQueryController` coordinates asynchronous Browser queries, module
 selection, per-module result retention and relevance generations. It lives under
 `tui/logic/browser/`, separate from presentation and shared Frontend communication. `tui.cpp` wires
 Backend communication, query lifetime, screen and Shell.
@@ -263,7 +263,7 @@ app/{include,src}/tui/
     top_bar.*
     entries_display.*
   components/
-    loading_feedback.*
+    loading_status.*
 ```
 
 `layouts/` is an explicit architectural category for reusable compositions and

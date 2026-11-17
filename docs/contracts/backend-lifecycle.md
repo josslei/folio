@@ -12,13 +12,13 @@ The lifecycle owner controls termination; modules return errors. Applicable clea
 obligations survive ordinary operational failure. Ownership outlives explicit
 Catalog finalization. Stop admission and settle accepted execution before closing
 workers and finalizing Storage. Reporting does not certify consistency or replace
-finalization; Report delivers sanitized fatal availability through the [bounded Push path](ipc.md#report-and-finish) before Finish closes sessions.
+finalization; Report attempts sanitized fatal availability delivery through the [bounded Push path](ipc.md#report-and-finish) before Finish closes sessions.
 
 ## User configuration and executable
 
 One OS user has one Folio data configuration with separately configurable Normal/Vault authoritative roots. OS accounts provide user separation. There is no Multi-Workspace Manager, named Workspace selection, registry, or management UUID.
 
-The agreed direction is a single `folio` executable: default invocation launches TUI; command arguments request CLI operations such as `folio todo ...`. Exact grammar is Open/Deferred. Both modes use the same formal Public Application API. Current default `folio` shows a welcome screen; private Backend dispatch is implemented as described below.
+The agreed direction is a single `folio` executable: default invocation launches TUI; command arguments request CLI operations such as `folio todo ...`. Exact grammar is Open/Deferred. Both modes use the same formal Public Application API. Current default `folio` opens the Logs/Memos/Todos Browser; private Backend dispatch is implemented as described below.
 
 The same executable has an internal Backend mode. Process launching and exclusive ownership are implemented in Phase 4.1a;
 connection handshake and readiness in 4.1b. Default TUI startup connects to or
@@ -43,8 +43,10 @@ Frontend launching and discovery live in `app/src/`; Backend
 ownership and lifecycle live in `server/src/runtime/`. Shared IPC primitives and
 protocol codecs live in `lib/`. Each module owns its headers; only the
 [dispatcher](../../app/src/main.cpp) consumes both role entry points. Presentation
-stays in `app/src/tui/`. Public read operations are implemented in 4.2a; functional
-TUI/CLI integration remains 4.4b.
+stays in `app/src/tui/`. Public read operations, Browser navigation and Push query
+invalidation are implemented. CLI operations, Directory navigation, Record
+Viewer/Editor workflows, maintenance controls, buffers and bounded reconnection
+remain deferred.
 
 `app/src/main.cpp` uses a preliminary CLI11 parser to detect private `--backend-process`, allowing unrelated arguments and disabling help handling.
 If present anywhere, all other arguments are ignored. The switch is absent from
@@ -213,9 +215,11 @@ Marker. Resource ownership itself determines which handles need release.
 Report retains the existing bounded startup handshake rejection where an endpoint
 was established, without printing internal diagnostics to the terminal. Configuration and ownership
 failures before an endpoint exists still lack reliable Frontend delivery. On serving failure accepted work drains before final resource release; no final
-broadcast is promised. Multiple Frontends remain independent, and the final disconnect ends
-the session. Complete final Frontend reporting and pre-IPC bootstrap delivery
-remain deferred pending output/protocol design. No new IPC message is introduced.
+broadcast is guaranteed. Report attempts sanitized Fatal availability delivery to
+usable paired Push sessions and waits for receipt ACKs, recipient failure or the
+configured delivery timeout before Finish. Multiple Frontends remain independent,
+and the final disconnect ends the session. Pre-IPC bootstrap delivery and complete
+Frontend error presentation remain deferred.
 
 Ordinary action exceptions follow the same failure transitions. If notifying the
 owner of an action exception also throws, the executor retains both exceptions
