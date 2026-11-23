@@ -918,6 +918,9 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   EXPECT_NE(memos.ToString().find("NAME / TITLE"), std::string::npos);
   EXPECT_NE(memos.ToString().find("Long memo"), std::string::npos);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
+  ASSERT_EQ(navigation->current_location().size(), 4u);
+  EXPECT_EQ(navigation->current_location().back().get_if<BrowsePosition>()->id, memo.id());
+  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Entry -> Root remains Exact.
   EXPECT_EQ(navigation->current_location().size(), 3u);
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   EXPECT_EQ(navigation->current_location().size(), 2u);
@@ -934,8 +937,9 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
     EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
   }
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
-  EXPECT_EQ(navigation->current_location().size(), 3u);
+  EXPECT_EQ(navigation->current_location().size(), 4u);
   EXPECT_FALSE(queries.loading());
+  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   // Escape returned structurally Up to Top Bar; Right now targets Todos.
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
@@ -946,6 +950,55 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   ftxui::Render(todos, browser->Render());
   EXPECT_NE(todos.ToString().find("PRIORITY"), std::string::npos);
   EXPECT_EQ(navigation->history().size(), 1u);
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, DenseExplorerListsKeepTopBarSeparatorAndColumnHeadersVisible) {
+  using namespace folio::tui;
+  for (int i = 0; i < 50; ++i) {
+    core::Log log{"Sample Log " + std::to_string(i),
+                  "",
+                  time,
+                  {std::chrono::year{2026} / 11 / 23, "UTC", {}},
+                  core::Privacy::Normal};
+    core::Memo memo{"Sample Memo " + std::to_string(i), "", time};
+    core::Todo todo{"Sample Todo " + std::to_string(i), "", time};
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(memo.snapshot())));
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
+  }
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  TuiShell shell(*queries, [] {}, [] { return ftxui::text(""); }, [] {});
+  auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
+  auto complete = [&] {
+    return until([&] {
+      if (runtime.take_pending_work().completion) runtime.process_completion();
+      queries->resume_pending();
+      if (!queries->loading()) page->reconcile_navigation();
+      return !queries->loading();
+    });
+  };
+  ASSERT_TRUE(complete());
+  for (auto kind : {BrowserKind::Logs, BrowserKind::Memos, BrowserKind::Todos}) {
+    SCOPED_TRACE(static_cast<int>(kind));
+    if (kind != BrowserKind::Logs) {
+      ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
+      ASSERT_TRUE(page->OnEvent(ftxui::Event::Return));
+      ASSERT_TRUE(complete());
+    }
+    for (int width : {80, 100}) {
+      SCOPED_TRACE(width);
+      ftxui::Screen screen(width, 24);
+      ftxui::Render(screen, page->Render());
+      EXPECT_EQ(screen.PixelAt(0, 1).character, "▔");
+      EXPECT_EQ(screen.PixelAt(width - 1, 1).character, "▔");
+      EXPECT_NE(screen.ToString().find("TITLE"), std::string::npos);
+      if (kind == BrowserKind::Todos)
+        for (auto label : {"PRIORITY", "DUE DATE", "SUBTASKS"})
+          EXPECT_NE(screen.ToString().find(label), std::string::npos);
+    }
+  }
   runtime.finish_requests();
 }
 
@@ -1216,13 +1269,20 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   ASSERT_TRUE(explorer);
   EXPECT_EQ(explorer->children({root, root.size()}).size(), 2u);
   ASSERT_TRUE(page->OnEvent(ftxui::Event::Tab));
-  ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowDown));
   auto* manager = shell.navigation_manager();
   const auto highlighted = manager->current_location();
   const auto* entry = highlighted.back().get_if<BrowsePosition>();
   ASSERT_NE(entry, nullptr);
   EXPECT_EQ(entry->kind, BrowsePosition::Kind::DirectoryEntry);
   EXPECT_EQ(entry->id, directory.id());
+  ftxui::Screen selected(100, 24);
+  ftxui::Render(selected, page->Render());
+  bool row_highlighted = false;
+  for (int y = 2; y < selected.dimy(); ++y)
+    for (int x = 0; x < selected.dimx(); ++x)
+      row_highlighted |=
+          selected.PixelAt(x, y).background_color == default_color_scheme().primary_container();
+  EXPECT_TRUE(row_highlighted); // Focus entry selects and highlights without a cursor key.
   EXPECT_FALSE(queries->directory());
   EXPECT_FALSE(queries->loading()); // Highlighting did not requery or open it.
   ASSERT_TRUE(page->OnEvent(ftxui::Event::Return));

@@ -68,7 +68,10 @@ Explorer cursor movement declares Exact Cross Switch with Forward preservation.
 TopBar cursor movement changes keyboard focus only; Enter or mouse activation
 declares Cross Switch with Resume to the selected Explorer. Tab/Down from TopBar
 enters the displayed Explorer with Resume. Tab out of content explicitly targets
-TopBar. Active navigation destination and keyboard focus remain distinct; mouse
+TopBar. Entering list focus selects its retained cursor row through ordinary
+cursor navigation if no entry is selected; first entry uses the first row.
+Rendering and Exact Root navigation do not select an entry on their own.
+Active navigation destination and keyboard focus remain distinct; mouse
 tab activation does not move the Logical Cursor.
 
 Browse uses the Backend's metadata-only `browse(DirectoryRef, RecordOrder)` API,

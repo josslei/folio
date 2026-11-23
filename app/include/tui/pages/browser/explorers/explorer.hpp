@@ -28,6 +28,9 @@ public:
   std::vector<navigation::Target> children(const navigation::Context& context) const override;
   std::optional<navigation::Location> resume(const navigation::Context& context) const override;
   void location(const navigation::Location& path);
+  /// Explicit focus entry selects the retained cursor row if no entry is selected.
+  /// Uses ordinary cursor navigation; rendering and Exact destinations stay passive.
+  void select_cursor();
   bool Focusable() const override;
   ftxui::Component ActiveChild() override;
   bool OnEvent(ftxui::Event event) override;

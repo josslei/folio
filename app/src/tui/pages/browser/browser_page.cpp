@@ -79,7 +79,12 @@ void BrowserPage::bind_browser_context(std::weak_ptr<BrowserPage> weak) {
                                   return page && page->content_->Focused();
                                 },
                                 [weak] {
-                                  if (auto page = weak.lock()) page->content_->TakeFocus();
+                                  if (auto page = weak.lock()) {
+                                    page->content_->TakeFocus();
+                                    if (auto explorer =
+                                            page->top_bar_->browser(page->active_browser()))
+                                      explorer->select_cursor();
+                                  }
                                 });
 }
 ftxui::Element BrowserPage::feedback() {
@@ -183,6 +188,7 @@ bool BrowserPage::OnEvent(ftxui::Event event) {
       if (manager_->current_location().back().is<TopBar>())
         manager_->down(top_bar_->target(
             active_browser(), {manager_->current_location(), manager_->current_location().size()}));
+      top_bar_->browser(active_browser())->select_cursor();
     } else {
       top_bar_->focus_browser(active_browser());
       const auto& current = manager_->current_location();
@@ -208,6 +214,8 @@ ftxui::Element BrowserPage::OnRender() {
   }
 
   if (!content_->Focusable()) navigation_->SetActiveChild(top_bar_.get());
-  return navigation_->Render() | flex;
+  // Container::Vertical does not propagate its child's flex requirement. Mark
+  // content explicitly so long lists scroll instead of squeezing the Top Bar.
+  return vbox({top_bar_->Render(), content_->Render() | flex}) | flex;
 }
 } // namespace folio::tui

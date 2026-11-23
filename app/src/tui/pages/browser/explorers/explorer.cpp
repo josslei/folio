@@ -68,6 +68,10 @@ void Explorer::location(const navigation::Location& path) {
   model_.location(path);
   list_->items(model_.count(), model_.loading());
 }
+void Explorer::select_cursor() {
+  reconcile();
+  if (Focusable() && !model_.state().list.highlighted) model_.choose(model_.state().list.cursor);
+}
 bool Explorer::Focusable() const {
   return !model_.loading() && model_.count() != 0;
 }
