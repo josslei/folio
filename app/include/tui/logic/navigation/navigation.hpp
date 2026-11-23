@@ -15,9 +15,23 @@ class INavigable;
 struct Description;
 /// Class-owned static relationship metadata, available without constructing UI.
 template <class UI> const Description& description();
-/// Construction callable retained by declarations/paths. Captures must not own
-/// UI instances or borrow temporary navigation context.
-using Factory = std::function<std::shared_ptr<INavigable>()>;
+/// Session services are supplied at invocation; declarations never capture a session.
+class ConstructionServices {
+public:
+  virtual ~ConstructionServices() = default;
+};
+struct UnitDeclaration;
+struct ConstructionContext {
+  ConstructionServices* services = nullptr;
+  const UnitDeclaration* unit = nullptr;
+  std::shared_ptr<INavigable> prepared;
+};
+using Factory = std::shared_ptr<INavigable> (*)(const ConstructionContext&);
+/// One logical unit, independent of its C++ class and live instance. Declarations
+/// must outlive all Anchors and preserved payloads referring to them.
+struct UnitDeclaration {
+  Factory create = nullptr;
+};
 /// Stable, owner-interpreted reference to one step in a navigation path, not a
 /// live tree node or a complete Location. Stores copyable semantic identity plus
 /// optional registration/construction capabilities; never retains a UI object.
@@ -30,14 +44,12 @@ public:
   template <class UI> static Anchor registered();
   /// Relationship metadata when attached; null does not mean an invalid anchor.
   const Description* registration() const;
-  /// Construct an instance without mounting/selecting it; throws if no factory.
-  std::shared_ptr<INavigable> construct() const;
-  /// Copy this identity with a session-bound construction capability.
-  Anchor with_factory(Factory factory) const {
-    auto result = *this;
-    result.factory_ = std::move(factory);
-    return result;
-  }
+  /// Construct with session services; the static declaration supplies identity and code.
+  std::shared_ptr<INavigable> construct(ConstructionServices* services = nullptr,
+                                        std::shared_ptr<INavigable> prepared = {}) const;
+  const UnitDeclaration* unit() const;
+  Anchor with_unit(const UnitDeclaration& unit) const;
+  Anchor identity() const { return *this; }
   template <class UI> bool is() const;
 
   template <class T>
@@ -56,20 +68,18 @@ private:
 
   std::any value_;
   bool (*equals_)(const std::any&, const std::any&);
-  std::function<const Description&()> registration_;
-  Factory factory_;
+  const Description& (*registration_)() = nullptr;
+  const UnitDeclaration* unit_ = nullptr;
 };
 
 /// Registration metadata, not a live INavigable or a second hierarchy tree.
-/// Class-owned static definitions describe structure; instance
-/// copies may bind session factories. Child getters never construct UI. Dynamic
-/// children remain authoritative through INavigable, not this static list.
+/// Static definitions describe structure and construction. Child getters never construct UI.
+/// Dynamic children remain authoritative through INavigable, not this static list.
 struct Description {
   Anchor anchor;
   bool visitable = true;
-  std::vector<std::function<const Description&()>> children;
-  /// Session-bound construction; captures services, never a temporary UI instance.
-  Factory create;
+  std::vector<const Description& (*)()> children;
+  UnitDeclaration unit;
 };
 
 // TODO(Navigation): If Location Paths become substantially deeper or path copying
@@ -95,6 +105,9 @@ enum class CrossMode {
 };
 /// Outcome of a navigation operation; operational Backend errors are separate.
 enum class Result { Changed, Unchanged };
+/// Destination completion and Forward retention are declared with the action.
+enum class EntryBehavior { Exact, Resume };
+enum class ForwardPolicy { Discard, Preserve };
 
 /// A transition issued by its declaring owner, not an arbitrary destination.
 /// Contains semantic values and factory metadata only; never retains a UI object.
@@ -106,19 +119,24 @@ public:
   const Location& source() const;
   const Location& destination() const;
   std::optional<CrossMode> mode() const;
+  EntryBehavior entry() const { return entry_; }
+  ForwardPolicy forward() const { return forward_; }
 
 private:
   friend class INavigable;
-  Target(Location source, Location destination, std::optional<CrossMode> mode);
+  Target(Location source, Location destination, std::optional<CrossMode> mode, EntryBehavior entry,
+         ForwardPolicy forward);
   Location source_;
   Location destination_;
   std::optional<CrossMode> mode_;
+  EntryBehavior entry_;
+  ForwardPolicy forward_;
 };
 
 /// Common contract implemented by live navigation-capable UI objects/adapters.
 /// Owners expose their own relationships; Manager does not maintain a registry.
 /// TUI-thread navigation capabilities. Resolution only reads existing ownership;
-/// construction belongs to Description::create, and host mounts an independently
+/// construction belongs to the static UnitDeclaration, and host mounts an independently
 /// prepared destination without selecting it. Manager commits selection afterward.
 class INavigable {
 public:
@@ -146,17 +164,24 @@ public:
   /// exact destination. Exceptions must leave current presentation intact.
   /// No synchronous IPC or navigation re-entry; selection follows Manager's commit.
   virtual void host(const std::shared_ptr<INavigable>&, const Context&);
+  /// Optional complete descendant destination. Called once for Resume; no IPC,
+  /// navigation re-entry, or state selection. The owner interprets its own state.
+  virtual std::optional<Location> resume(const Context&) const { return {}; }
 
 protected:
   /// Dynamic relationship declaration. Static declarations use the same issuance
   /// path. The owner supplies its actual relationships; Manager trusts the target.
-  Target target(const Anchor& child, const Context& context) const;
-  Target target(Anchor child, Factory factory, const Context& context) const;
-  Target target(Location destination, CrossMode mode, const Context& context) const;
+  Target target(const Anchor& child, const Context& context,
+                EntryBehavior entry = EntryBehavior::Exact) const;
+  Target target(Anchor child, const UnitDeclaration& unit, const Context& context,
+                EntryBehavior entry = EntryBehavior::Exact) const;
+  Target target(Location destination, CrossMode mode, const Context& context,
+                EntryBehavior entry = EntryBehavior::Exact,
+                ForwardPolicy forward = ForwardPolicy::Discard) const;
 };
 
 // Inline member definitions are intentionally grouped after all participating
-// types. Anchor::construct reads Description::create, while Description owns a
+// types. Anchor::construct reads Description::unit, while Description owns a
 // Anchor by value. Defining construct in the class would therefore create a
 // declaration-order cycle; keeping the member implementations here makes that
 // ordering explicit without introducing another source file.
@@ -177,12 +202,23 @@ inline const Description* Anchor::registration() const {
   return registration_ ? &registration_() : nullptr;
 }
 
-inline std::shared_ptr<INavigable> Anchor::construct() const {
-  if (factory_) return factory_();
+inline Anchor Anchor::with_unit(const UnitDeclaration& unit) const {
+  auto result = *this;
   const auto* metadata = registration();
-  if (!metadata || !metadata->create)
+  result.unit_ = metadata && &metadata->unit == &unit ? nullptr : &unit;
+  return result;
+}
+inline const UnitDeclaration* Anchor::unit() const {
+  if (unit_) return unit_;
+  const auto* metadata = registration();
+  return metadata ? &metadata->unit : nullptr;
+}
+inline std::shared_ptr<INavigable> Anchor::construct(ConstructionServices* services,
+                                                     std::shared_ptr<INavigable> prepared) const {
+  const auto* declaration = unit();
+  if (!declaration || !declaration->create)
     throw std::logic_error("Navigation destination has no construction capability");
-  return metadata->create();
+  return declaration->create({services, declaration, std::move(prepared)});
 }
 
 template <class UI> inline bool Anchor::is() const {
@@ -202,11 +238,13 @@ template <class T> inline const T* Anchor::get_if() const {
 }
 
 inline bool Anchor::operator==(const Anchor& other) const {
-  return equals_(value_, other.value_);
+  return equals_(value_, other.value_) && ((!unit_ && !other.unit_) || unit() == other.unit());
 }
 
-inline Target::Target(Location source, Location destination, std::optional<CrossMode> mode)
-    : source_(std::move(source)), destination_(std::move(destination)), mode_(mode) {}
+inline Target::Target(Location source, Location destination, std::optional<CrossMode> mode,
+                      EntryBehavior entry, ForwardPolicy forward)
+    : source_(std::move(source)), destination_(std::move(destination)), mode_(mode), entry_(entry),
+      forward_(forward) {}
 
 inline const Location& Target::source() const {
   return source_;
@@ -241,22 +279,24 @@ inline void INavigable::host(const std::shared_ptr<INavigable>&, const Context&)
   throw std::logic_error("Navigation owner cannot host this destination");
 }
 
-inline Target INavigable::target(const Anchor& child, const Context& context) const {
+inline Target INavigable::target(const Anchor& child, const Context& context,
+                                 EntryBehavior entry) const {
   if (context.depth > context.path.size())
     throw std::logic_error("Navigation owner context exceeds its path");
   Location source(context.path.begin(), context.path.begin() + context.depth);
   auto destination = source;
   destination.push_back(child);
-  return Target{std::move(source), std::move(destination), {}};
+  return Target{std::move(source), std::move(destination), {}, entry, ForwardPolicy::Discard};
 }
 
-inline Target INavigable::target(Anchor child, Factory factory, const Context& context) const {
-  child.factory_ = std::move(factory);
-  return target(child, context);
+inline Target INavigable::target(Anchor child, const UnitDeclaration& unit, const Context& context,
+                                 EntryBehavior entry) const {
+  child = child.with_unit(unit);
+  return target(child, context, entry);
 }
 
-inline Target INavigable::target(Location destination, CrossMode mode,
-                                 const Context& context) const {
-  return Target{context.path, std::move(destination), mode};
+inline Target INavigable::target(Location destination, CrossMode mode, const Context& context,
+                                 EntryBehavior entry, ForwardPolicy forward) const {
+  return Target{context.path, std::move(destination), mode, entry, forward};
 }
 } // namespace folio::tui::navigation

@@ -90,16 +90,17 @@ and [Mutation follow-ups](../../contracts/mutations.md#traceable-follow-up-work)
 ## Minimum TUI — first vertical slice
 
 The initial usable slice queries Records by selected Logs/Memos/Todos section
-and displays titles, empty results, warnings and failures. One off-UI request
+and displays titles, empty results, warnings and failures. The current browsing
+contract extends this historical first slice with Directory-aware Browse. One off-UI request
 worker executes synchronous calls; navigation generations discard obsolete
 results. Pending section selections replace pending queries, without cancelling
 accepted Backend work. Browser query execution and presentation state live under
 `app/{include,src}/tui/pages/browser/`. Backend communication remains reusable
 outside the TUI; absence of FTXUI calls alone does not make UI state reusable.
 
-This is not the completed section-specific Browse Page: Directory navigation, query
-controls, selection/scroll interaction, date columns, editing, Push-driven
-reloads and bounded reconnection remain subsequent vertical slices. CLI
+Directory browsing, selection/scroll interaction, date columns and Push-driven
+reloads are now implemented. Query controls, editing and bounded reconnection
+remain subsequent vertical slices. CLI
 Application operations are outside this phase. Closing the TUI joins an active
 query; it does not cancel accepted work or guarantee bounded exit for a hung
 Backend. Push receipt/ACK remains handled independently by the existing transport.
@@ -115,9 +116,8 @@ TUI presentation follows the Shell/Page/Layout/Component boundaries described in
 [System architecture](../../architecture/system.md#frontend-and-tui-organization).
 Headers mirror source directories under `app/include/`. Browser-specific state
 and controls stay together rather than forming a shared Frontend UI framework.
-Each section retains its last displayed query outcome while requerying, avoiding
-unnecessary clear-and-repopulate transitions. Cached results are provisional,
-not a freshness guarantee; Push-driven invalidation remains a later slice.
+Pending destinations show an empty Entries Display; Push-driven invalidation
+reloads the active browsing scope. Preserved UI state is independent of results.
 
 The first query slice has no manual requery shortcut. The Top Bar remains stable while queries execute.
 
@@ -137,7 +137,8 @@ A **section** is a product area such as Logs, Memos, Todos or Settings.
 | Record Page | Focused Record viewing/editing page; Back and title share a row |
 
 **Navigation** means changing the current section, logical location or page.
-Filtering, sorting, selection and scrolling are not navigation. In particular,
+Filtering, sorting and scrolling are not navigation. Explorer highlight movement
+changes semantic Location; TopBar cursor movement remains focus-only. In particular,
 an ordinary requery or sort does not imply the navigation-triggered Consistency
 Check. Existing Check semantics remain defined by the
 [maintenance plan](catalog-refresh.md#consistency-check-and-navigation).
@@ -222,8 +223,8 @@ timezone.
 
 **Deferred Implementation — BROWSER-FIELDS-01:** Todo Query metadata does not expose
 subtask progress; the column displays `—` rather than fabricating zero or loading
-all Todo bodies. Directory navigation/display and configurable timezone rendering
-remain outside this query-only slice. Column headers and rows share their widths and one-cell scroll-indicator gutter.
+all Todo bodies. Directory navigation/display is implemented by Explorers. Configurable timezone
+rendering remains deferred. Column headers and rows share their widths and one-cell scroll-indicator gutter.
 Text, dates, and times are left-aligned; Todo checkboxes are centered in their
 fixed-width column, and numeric subtask progress is right-aligned. Headers follow
 their column alignment, with two-cell inter-column gaps.
@@ -244,8 +245,8 @@ The component tree serves as registration for component-level cursor targets, ra
 Quit handling. It renders the page first, then reads its feedback through a small
 callback and renders the Bottom Bar. No generic page/event framework is added.
 
-`BrowserPage` owns its Browser-specific `TopBar`, `EntriesDisplay` and
-`LoadingStatus`. `BrowserQueryController` coordinates asynchronous Browser queries, module
+`BrowserPage` owns its Browser-specific `TopBar`, active Explorer content container
+and `LoadingStatus`. TopBar retains the lazy logical Explorer children. `BrowserQueryController` coordinates asynchronous Browser queries, module
 selection, per-module result retention and relevance generations. It lives under
 `tui/logic/browser/`, separate from presentation and shared Frontend communication. `tui.cpp` wires
 Backend communication, query lifetime, screen and Shell.
@@ -261,7 +262,11 @@ app/{include,src}/tui/
   pages/browser/
     browser_page.*
     top_bar.*
-    entries_display.*
+    explorers/
+      explorer.*
+      logs_explorer.*
+      memos_explorer.*
+      todos_explorer.*
   components/
     loading_status.*
 ```
@@ -361,94 +366,24 @@ ColorScheme. Live switching, external theme files, automatic dark/light detectio
 Theme Picker and terminal images are **Deferred Implementation**, not requirements
 of this color system.
 
-### Navigation Phase 1 — required follow-up TODOs
+### Browsing and Navigation — implemented foundation and follow-ups
 
-Phase 1 now integrates the typed `navigation::INavigable` interface and Navigation Manager
-with the actual Shell → Browser Page → Top Bar → Logs/Memos/Todos browsers.
-Enter activates a browser while keeping Top Bar focus; Down enters its content;
-Escape from content performs structural Up to Top Bar without clearing the view. See the
-[implemented contract](../../architecture/system.md#navigation--phase-1-concrete-browser-integration)
-for ownership, read-only resolution, destination factories, explicit hosting,
-History invariants, Section restoration and
-Escape behavior. These follow-ups remain deferred:
+Explorer naming, generic non-Navigable ListView, typed browsing positions,
+action-declared Exact/Resume, Forward-preserving cursor switches and ownership-
+transfer session Slots extend the original Phase 1 integration. The
+[browsing contract](../../contracts/browsing.md) owns current requirements; the
+[architecture overview](../../architecture/system.md#navigation--phase-1-concrete-browser-integration)
+explains composition. Browser query identity now follows Root/Directory Browse,
+not AllScope or highlighted Record identity. Manager's provisional positions_
+store has been removed. Record View/Edit Pages and their activation remain deferred.
 
-- **Deferred Implementation — NAV-ANCHOR: Permanent History Anchor.** Phase 1
-  uses the semantic Browser / Logs / Root location as its immutable History Start,
-  separate from the mutable deque (whose selected slot equals Current Location).
-  Revisit this anchor when the future Main Page is designed; evaluate whether Main
-  should become the permanent initial History location. Ordinary Section switches
-  may replace the first History slot, but must not overwrite History Start or create
-  false History Back opportunities. Confirmed-invalid skipping and automatic fallback
-  restoration await an explicit dynamic-destination validity contract; arbitrary
-  construction/Backend failures must not discard historical entries.
-- **Deferred Implementation — NAV-PREFIX: Shared-prefix Location Paths.** Use
-  `std::vector` for Location Paths initially. If paths become substantially deeper
-  or full-vector copying becomes a measured performance cost, evaluate
-  persistent/shared-prefix Location Paths (structural sharing). Do not introduce
-  shared-prefix nodes, reference-counted path structures or specialized allocators
-  in Phase 1.
-
-Both TODOs also appear at their relevant code locations. Locations use vectors
-of owner-defined typed values, without string paths or a global node-type registry.
-Section Roots are semantic Navigation locations; existing Queries still use
-`AllScope`, not Directory-aware Root Browse. Virtual Subtrees and Directory
-Navigation remain the next reviewed increment.
-
-
-Navigation implementation refinement: owner-local
-`using NavigationChildren = navigation::Children<A, B, C>` declarations use child class types
-as static identity (no duplicated child enums). Visitability is a destination
-property. These declarations generate immutable `navigation::Description` data through
-`navigation::NavigableComponent::describe<UI>()`; descriptions do not implement `navigation::INavigable`.
-The single description type contains its own anchor and getters for child
-descriptions. Registered anchors carry direct metadata access for restoration;
-dynamic positions use the same interface and may supply a factory with the target.
-Visual navigation classes share `navigation::NavigableComponent`; the Manager resolves the
-semantic path before preparing visible UI. UI-owned registration binds no-argument
-construction callables to declared children; destination anchors retain them for
-restoration after temporary UI owners are destroyed. The Manager constructs a
-missing target without knowing any Query, theme, wakeup, or Loading dependencies.
-Hosts adopt that instance while preparing necessary visible composition. Shell
-retains a Browser-specific composition factory outside the navigation machinery;
-record browser instances are lazy and reused. Discovery and target construction do
-not require live ancestors. Actual Directory virtual subtrees remain deferred.
-See [the concrete navigation contract](../../architecture/system.md#navigation--phase-1-concrete-browser-integration).
-The reusable composed virtual-subtree capability is implemented; Browser virtual
-position integration, other Page lifecycles and Directory navigation remain deferred.
-
-`navigation::VirtualSubtree<Position>` is owned by composition and implements the
-existing `INavigable` contract. Owner-defined typed positions live in Locations,
-not a shared mutable current-node field. An aliasing retained reference pins the
-containing UI; factories reconstruct the owner and return its capability. Generic
-Manager destination recognition uses `represents()` rather than assuming every
-position equals a static component-class Anchor. Focused behavior tests cover
-shared-object positions, structural Up/Down, Cross History, owner lifetime, and
-restoration after destruction. No Directory/Record UI or query behavior changes
-are included in this foundation.
-
-Navigation naming: `Anchor` replaces `Locator` to distinguish a stable path-step
-reference from a complete `Location` and a declared transition `Target`. Storage
-filesystem locator terminology is unchanged.
-
-**TODO(Navigation) — Virtual-subtree restoration:** Replace provisional
-`BrowserPosition` / `std::any` navigation snapshots with per-browser remembered
-Locations when scope/entry positions join the virtual subtree. Do not extend this
-parallel snapshot system; keep only presentation details local to browsers.
-
-Navigation transition cleanup: `ChildActivation`, `ActivationResult`, and
-`activate_child()` have been removed. `resolve_child()` is read-only;
-`Description::create` constructs the destination; `host()` adopts it. Manager
-prepares History before hosting and commits navigation state before notifying
-Browser logic. `Context` is only a borrowed Location and prefix depth.
-Declaration-issued `navigation::Target` values are now the input to Down and Cross
-operations. Static target helpers constrain children against the owning class's
-type list; dynamic declarations issue the same type. Manager trusts those values
-without enumerating children/Cross declarations or searching description trees.
-Cross destination and mode form one declaration: UI actions call `Manager::cross(target)`
-without choosing the mode again. Distinct Push and Switch actions may target the
-same location; the Manager executes their declared History semantics.
-Resolution returns retained shared pointers (empty means not constructed), and
-Manager locks weak cached references during transitions. Navigation results are
-Changed/Unchanged; contract violations and construction/hosting failures propagate
-as exceptions before navigation-state commit. Confirmed disappearance of future
-dynamic History destinations remains part of the deferred virtual-subtree work.
+- **NAV-ANCHOR:** Reconsider/replace the immutable Browser/TopBar/Logs Root History
+  Start when Main Page is designed. It remains separate from mutable deque entry
+  zero. Confirmed-invalid History skipping requires an explicit validity contract;
+  transient failures must not discard historical entries.
+- **NAV-PREFIX:** Retain vector-based Locations. Evaluate shared prefixes only if
+  deeper paths or copying become a measured issue.
+- **Deferred:** choose and implement a dedicated History Back keybinding, separate
+  from Escape/Contextual Back. No Forward shortcut is required.
+- **Deferred:** column display priorities, Record Pages, maintenance controls,
+  bounded reconnection and the remaining editor/buffer/recovery follow-ups.

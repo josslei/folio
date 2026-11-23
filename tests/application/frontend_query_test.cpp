@@ -1,3 +1,6 @@
+#include "tui/components/list_view.hpp"
+#include "tui/logic/state/state_preservable.hpp"
+#include "tui/logic/state/state_preservation.hpp"
 #include "tui/theme/color_scheme.hpp"
 #include "tui/layouts/virtual_rows.hpp"
 #include <algorithm>
@@ -314,12 +317,15 @@ class VirtualOwner {
 public:
   navigation::VirtualSubtree<VirtualPosition> subtree;
   VirtualOwner()
-      : subtree([] { return create(); },
-                [](const auto& subtree, const navigation::Context& context) {
-                  return std::vector<navigation::Target>{
-                      subtree.child({subtree.position(context).value + 1}, context)};
-                }) {}
-  static std::shared_ptr<navigation::INavigable> create() {
+      : subtree(unit(), [](const auto& subtree, const navigation::Context& context) {
+          return std::vector<navigation::Target>{
+              subtree.child({subtree.position(context).value + 1}, context)};
+        }) {}
+  static const navigation::UnitDeclaration& unit() {
+    static const navigation::UnitDeclaration declaration{&create};
+    return declaration;
+  }
+  static std::shared_ptr<navigation::INavigable> create(const navigation::ConstructionContext&) {
     return navigation::VirtualSubtree<VirtualPosition>::retained(std::make_shared<VirtualOwner>(),
                                                                  &VirtualOwner::subtree);
   }
@@ -346,7 +352,7 @@ public:
 TEST(TuiNavigationTest, VirtualSubtreeSharesOneOwnerAcrossPositionsAndHistory) {
   VirtualHost host;
   const navigation::Location root{
-      navigation::Anchor{VirtualPosition{0}}.with_factory(&VirtualOwner::create)};
+      navigation::Anchor{VirtualPosition{0}}.with_unit(VirtualOwner::unit())};
   navigation::Manager manager(host, root);
   auto* subtree = dynamic_cast<navigation::VirtualSubtree<VirtualPosition>*>(host.mounted.get());
   ASSERT_NE(subtree, nullptr);
@@ -420,7 +426,6 @@ TEST(TuiNavigationTest, SwitchKeepsHistoryStartWithoutFalseBackAndPushSavesActua
   EXPECT_EQ(manager.history()[manager.history_cursor()], manager.current_location());
   EXPECT_EQ(owner.enumerations, 0); // Manager trusts issued capabilities.
   EXPECT_EQ(manager.history_back(), navigation::Result::Changed);
-  manager.remember_position(17);
   EXPECT_EQ(manager.history_forward(), navigation::Result::Changed); // Focus preserves Forward.
   EXPECT_EQ(manager.history_back(), navigation::Result::Changed);
   manager.cross(cross(TestChild::First, navigation::CrossMode::Switch));
@@ -497,20 +502,11 @@ TEST(TuiNavigationTest, StructuralDownClearsForwardWithoutAddingHistoryAndUpUses
   EXPECT_EQ(manager.history().size(), size_before - 1); // Forward was discarded.
   EXPECT_EQ(manager.history_forward(), navigation::Result::Unchanged);
   const auto size_after = manager.history().size();
-  manager.remember_position(42);
-  EXPECT_EQ(manager.history().size(), size_after); // Focus/cursor snapshots add no steps.
-  EXPECT_EQ(std::any_cast<int>(manager.restored_position()), 42);
-  const auto snapshot = manager.restored_position();
-  manager.remember_position(99);
-  for (int i = 0; i < 128; ++i)
-    manager.remember_position({navigation::Anchor{i}}, i);
-  EXPECT_EQ(std::any_cast<int>(snapshot), 42);
-  EXPECT_EQ(std::any_cast<int>(manager.restored_position()), 99);
   manager.cross(parent.child->declared_cross(destination, navigation::CrossMode::Push,
                                              {manager.current_location(), 1}));
   ASSERT_EQ(manager.history_back(), navigation::Result::Changed);
-  manager.down(parent.child->declared(TestChild::Third,
-                                       {manager.current_location(), manager.current_location().size()}));
+  manager.down(parent.child->declared(
+      TestChild::Third, {manager.current_location(), manager.current_location().size()}));
   EXPECT_EQ(manager.history_forward(), navigation::Result::Unchanged);
   EXPECT_EQ(manager.history()[manager.history_cursor()], manager.current_location());
   EXPECT_EQ(parent.child->enumerations, 0);
@@ -530,7 +526,7 @@ TEST(TuiNavigationTest, ResolvedObjectSurvivesOwnerReleaseAndCacheDoesNotOwnIt) 
   bool alive_at_commit = false;
   navigation::Manager second(
       owner, {navigation::Anchor{TestChild::First}},
-      [&](const navigation::Location&, const std::any&) { alive_at_commit = !lifetime.expired(); });
+      [&](const navigation::Location&) { alive_at_commit = !lifetime.expired(); });
   lifetime = owner.leaf;
   owner.release_during_lookup = true;
   second.cross(owner.declared_cross(TestChild::Second, navigation::CrossMode::Switch,
@@ -564,4 +560,308 @@ TEST(TuiNavigationTest, OneObjectResolvesMultipleLogicalPositionsWithoutCurrentN
   EXPECT_EQ(manager.up(), navigation::Result::Changed);
   EXPECT_EQ(manager.down(targets.back()), navigation::Result::Changed);
   EXPECT_EQ(manager.history().size(), 1u);
+}
+
+namespace {
+class PolicyOwner : public navigation::INavigable {
+public:
+  std::shared_ptr<NavigationLeaf> leaf = std::make_shared<NavigationLeaf>();
+  navigation::Target
+  action(navigation::Location destination, navigation::CrossMode mode,
+         const navigation::Context& context,
+         navigation::EntryBehavior entry = navigation::EntryBehavior::Exact,
+         navigation::ForwardPolicy forward = navigation::ForwardPolicy::Discard) const {
+    return target(std::move(destination), mode, context, entry, forward);
+  }
+  std::vector<navigation::Target> children(const navigation::Context&) const override { return {}; }
+  std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+    return {};
+  }
+  std::shared_ptr<navigation::INavigable> resolve_child(const navigation::Anchor&,
+                                                        const navigation::Context&) const override {
+    return leaf;
+  }
+};
+struct CountedPosition {
+  static inline int copies = 0;
+  int value;
+  explicit CountedPosition(int value) : value(value) {}
+  CountedPosition(const CountedPosition& other) : value(other.value) { ++copies; }
+  CountedPosition(CountedPosition&&) = default;
+  bool operator==(const CountedPosition&) const = default;
+};
+} // namespace
+
+TEST(TuiNavigationTest, CursorSwitchPreservesForwardButOrdinarySwitchDiscardsIt) {
+  PolicyOwner owner;
+  navigation::Manager manager(owner, {navigation::Anchor{1}});
+  auto change = [&](int value, navigation::CrossMode mode,
+                    navigation::ForwardPolicy forward = navigation::ForwardPolicy::Discard) {
+    return manager.cross(owner.action({navigation::Anchor{value}}, mode,
+                                      {manager.current_location(), 0},
+                                      navigation::EntryBehavior::Exact, forward));
+  };
+  change(2, navigation::CrossMode::Push);
+  manager.history_back();
+  change(3, navigation::CrossMode::Switch, navigation::ForwardPolicy::Preserve);
+  EXPECT_EQ(manager.history().size(), 2u);
+  EXPECT_EQ(manager.history().front(), manager.current_location());
+  EXPECT_EQ(manager.history_forward(), navigation::Result::Changed);
+  EXPECT_EQ(manager.current_location(), navigation::Location{navigation::Anchor{2}});
+  manager.history_back();
+  change(3, navigation::CrossMode::Switch); // Also discard Forward when unchanged.
+  EXPECT_EQ(manager.history_forward(), navigation::Result::Unchanged);
+}
+
+TEST(TuiNavigationTest, HistoryTraversalDoesNotCopyUnrelatedEntries) {
+  PolicyOwner owner;
+  navigation::Manager manager(owner, {navigation::Anchor{CountedPosition{0}}});
+  for (int i = 1; i <= 128; ++i)
+    manager.cross(owner.action({navigation::Anchor{CountedPosition{i}}},
+                               navigation::CrossMode::Push, {manager.current_location(), 0}));
+  CountedPosition::copies = 0;
+  manager.history_back();
+  EXPECT_LT(CountedPosition::copies, 10); // Independent of History length.
+  CountedPosition::copies = 0;
+  manager.history_forward();
+  EXPECT_LT(CountedPosition::copies, 10);
+}
+
+TEST(TuiNavigationTest, ResumeCompletesAfterConstructionAndHistoryRemainsExact) {
+  class Destination final : public navigation::INavigable {
+  public:
+    int remembered = 7;
+    bool reachable = true;
+    bool visitable(const navigation::Context&) const override { return reachable; }
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return child;
+    }
+    std::optional<navigation::Location> resume(const navigation::Context& context) const override {
+      auto result = context.path;
+      result.push_back(navigation::Anchor{remembered});
+      return result;
+    }
+    std::shared_ptr<NavigationLeaf> child = std::make_shared<NavigationLeaf>();
+  };
+  class Host final : public PolicyOwner {
+  public:
+    std::shared_ptr<Destination> destination;
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor& anchor, const navigation::Context&) const override {
+      if (anchor.get_if<int>() && *anchor.get_if<int>() == 1) return leaf;
+      return destination;
+    }
+    void host(const std::shared_ptr<navigation::INavigable>& prepared,
+              const navigation::Context&) override {
+      destination = std::dynamic_pointer_cast<Destination>(prepared);
+    }
+  } host;
+  navigation::Manager manager(host, {navigation::Anchor{1}});
+  static const navigation::UnitDeclaration unit{
+      [](const navigation::ConstructionContext&) -> std::shared_ptr<navigation::INavigable> {
+        return std::make_shared<Destination>();
+      }};
+  const auto root = navigation::Anchor{2}.with_unit(unit);
+  manager.cross(host.action({root}, navigation::CrossMode::Push, {manager.current_location(), 0},
+                            navigation::EntryBehavior::Resume));
+  EXPECT_EQ(manager.current_location(), (navigation::Location{root, navigation::Anchor{7}}));
+  host.destination->remembered = 9;
+  manager.history_back();
+  manager.history_forward();
+  EXPECT_EQ(manager.current_location(), (navigation::Location{root, navigation::Anchor{7}}));
+  manager.cross(
+      host.action({root}, navigation::CrossMode::Switch, {manager.current_location(), 0}));
+  EXPECT_EQ(manager.current_location(), navigation::Location{root});
+  host.destination->reachable = false;
+  EXPECT_THROW(manager.cross(host.action({root}, navigation::CrossMode::Switch,
+                                         {manager.current_location(), 0})),
+               std::logic_error);
+  manager.cross(host.action({root}, navigation::CrossMode::Switch, {manager.current_location(), 0},
+                            navigation::EntryBehavior::Resume));
+  EXPECT_EQ(manager.current_location(), (navigation::Location{root, navigation::Anchor{9}}));
+}
+
+TEST(TuiStatePreservationTest, LogicalUnitsTransferIndependentTypedPayloads) {
+  StatePreservation preservation;
+  static const navigation::UnitDeclaration first{}, second{};
+  preservation.prepare<std::unique_ptr<int>>(&first);
+  preservation.prepare<std::unique_ptr<int>>(&second);
+  auto value = std::make_unique<int>(42);
+  const auto* identity = value.get();
+  preservation.preserve(&first, std::move(value));
+  EXPECT_FALSE(value);
+  preservation.prepare<std::unique_ptr<int>>(&first); // Does not erase existing state.
+  EXPECT_TRUE(preservation.empty<std::unique_ptr<int>>(&second));
+  EXPECT_THROW(preservation.prepare<int>(&first), std::logic_error);
+  auto restored = preservation.restore<std::unique_ptr<int>>(&first);
+  ASSERT_TRUE(restored);
+  EXPECT_EQ(restored->get(), identity);
+  EXPECT_TRUE(preservation.empty<std::unique_ptr<int>>(&first));
+  EXPECT_FALSE(preservation.restore<std::unique_ptr<int>>(&first));
+}
+
+TEST(TuiStatePreservationTest, StaticDeclarationsSeparateUnitsOfOneClassAcrossReconstruction) {
+  struct Services : navigation::ConstructionServices {
+    StatePreservation preservation;
+  } services;
+  class PreservedLeaf final : public navigation::INavigable, public IStatePreservable {
+  public:
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return {};
+    }
+
+  public:
+    StatePreservation& preservation;
+    const navigation::UnitDeclaration* unit;
+    std::unique_ptr<int> value;
+    explicit PreservedLeaf(const navigation::ConstructionContext& context)
+        : preservation(dynamic_cast<Services&>(*context.services).preservation),
+          unit(context.unit) {
+      preservation.prepare<std::unique_ptr<int>>(unit);
+    }
+    static std::shared_ptr<navigation::INavigable>
+    construct(const navigation::ConstructionContext& context) {
+      auto result = std::make_shared<PreservedLeaf>(context);
+      result->restore();
+      return result;
+    }
+    void preserve() noexcept override { preservation.preserve(unit, std::move(value)); }
+    void restore() noexcept override {
+      if (auto saved = preservation.restore<std::unique_ptr<int>>(unit)) value = std::move(*saved);
+    }
+    ~PreservedLeaf() override { preserve(); }
+  };
+  static const navigation::UnitDeclaration first{&PreservedLeaf::construct};
+  static const navigation::UnitDeclaration second{&PreservedLeaf::construct};
+  const auto a = navigation::Anchor::of<PreservedLeaf>().with_unit(first);
+  const auto b = navigation::Anchor::of<PreservedLeaf>().with_unit(second);
+  EXPECT_NE(a, b);
+  EXPECT_EQ(first.create, second.create);
+  {
+    auto one = std::dynamic_pointer_cast<PreservedLeaf>(a.construct(&services));
+    auto two = std::dynamic_pointer_cast<PreservedLeaf>(b.construct(&services));
+    one->value = std::make_unique<int>(11);
+    two->value = std::make_unique<int>(22);
+    EXPECT_TRUE(services.preservation.empty<std::unique_ptr<int>>(&first));
+    EXPECT_TRUE(services.preservation.empty<std::unique_ptr<int>>(&second));
+  }
+  auto two = std::dynamic_pointer_cast<PreservedLeaf>(b.construct(&services));
+  auto one = std::dynamic_pointer_cast<PreservedLeaf>(a.construct(&services));
+  ASSERT_TRUE(one->value);
+  ASSERT_TRUE(two->value);
+  EXPECT_EQ(*one->value, 11);
+  EXPECT_EQ(*two->value, 22);
+  EXPECT_TRUE(services.preservation.empty<std::unique_ptr<int>>(&first));
+  EXPECT_TRUE(services.preservation.empty<std::unique_ptr<int>>(&second));
+  Services another_session;
+  auto fresh = std::dynamic_pointer_cast<PreservedLeaf>(a.construct(&another_session));
+  EXPECT_FALSE(fresh->value); // Static declaration identity never owns session data.
+}
+
+TEST(TuiListViewTest, GenericColumnsRemainClippedAndInputDoesNotRequireNavigation) {
+  ListViewState state;
+  auto list = std::make_shared<ListView>(state);
+  int cells = 0;
+  list->columns({{"Name", 0, ListView::Alignment::Left,
+                  [&](std::size_t i) {
+                    ++cells;
+                    return "item " + std::to_string(i);
+                  }},
+                 {"Count", 8, ListView::Alignment::Right, [&](std::size_t) {
+                    ++cells;
+                    return "123";
+                  }}});
+  list->items(10000);
+  auto host = ftxui::Container::Vertical({list});
+  list->TakeFocus();
+  ftxui::Screen screen(12, 6);
+  ftxui::Render(screen, host->Render());
+  EXPECT_LT(cells, 20);
+  EXPECT_TRUE(host->OnEvent(ftxui::Event::ArrowDown));
+  EXPECT_EQ(state.cursor, 1u);
+  bool activated = false;
+  list->on_activate([&](std::size_t index) {
+    activated = index == 1;
+    return true;
+  });
+  EXPECT_TRUE(host->OnEvent(ftxui::Event::Return));
+  EXPECT_TRUE(activated);
+}
+
+TEST(TuiNavigationTest, FailedHostingReturnsConsumedStateAndPreservesHistory) {
+  struct Payload {
+    int value = 0;
+  };
+  class Services : public navigation::ConstructionServices {
+  public:
+    std::shared_ptr<StatePreservation> preservation = std::make_shared<StatePreservation>();
+  } services;
+  class Restored final : public navigation::INavigable {
+  public:
+    std::shared_ptr<StatePreservation> slot;
+    const navigation::UnitDeclaration* unit;
+    Payload state;
+    explicit Restored(const navigation::ConstructionContext& context)
+        : slot(dynamic_cast<Services&>(*context.services).preservation), unit(context.unit) {}
+    void restore() {
+      if (auto value = slot->restore<Payload>(unit)) state = std::move(*value);
+    }
+    ~Restored() override { slot->preserve(unit, std::move(state)); }
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return {};
+    }
+  };
+  class Host final : public PolicyOwner {
+  public:
+    std::shared_ptr<StatePreservation> slot;
+    const navigation::UnitDeclaration* unit;
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor& value, const navigation::Context&) const override {
+      return *value.get_if<int>() == 1 ? leaf : nullptr;
+    }
+    void host(const std::shared_ptr<navigation::INavigable>&, const navigation::Context&) override {
+      EXPECT_TRUE(slot->empty<Payload>(unit));
+      throw std::runtime_error("Host failure");
+    }
+  } host;
+  static const navigation::UnitDeclaration unit{[](const navigation::ConstructionContext& context)
+                                                    -> std::shared_ptr<navigation::INavigable> {
+    auto prepared = std::make_shared<Restored>(context);
+    prepared->restore();
+    return prepared;
+  }};
+  host.slot = services.preservation;
+  host.unit = &unit;
+  host.slot->prepare<Payload>(&unit);
+  host.slot->preserve(&unit, Payload{42});
+  navigation::Manager manager(host, {navigation::Anchor{1}}, {}, &services);
+  auto destination = navigation::Anchor{2}.with_unit(unit);
+  auto action =
+      host.action({destination}, navigation::CrossMode::Push, {manager.current_location(), 0});
+  EXPECT_THROW(manager.cross(action), std::runtime_error);
+  EXPECT_EQ(manager.history().size(), 1u);
+  EXPECT_EQ(manager.current_location(), navigation::Location{navigation::Anchor{1}});
+  ASSERT_FALSE(host.slot->empty<Payload>(&unit));
+  EXPECT_EQ(host.slot->restore<Payload>(&unit)->value, 42);
 }

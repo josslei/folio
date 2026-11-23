@@ -13,12 +13,15 @@ namespace folio::tui {
 /// Construct with shared ownership before submitting requests. All access is on the TUI thread.
 class BrowserQueryController : public std::enable_shared_from_this<BrowserQueryController> {
 public:
-  explicit BrowserQueryController(application::BackendConnectionHandle& backend) : backend_(backend) {}
+  explicit BrowserQueryController(application::BackendConnectionHandle& backend)
+      : backend_(backend) {}
   BrowserQueryController(const BrowserQueryController&) = delete;
   BrowserQueryController& operator=(const BrowserQueryController&) = delete;
   /// Main thread: invalidate current results and defer a replacement if busy.
   void invalidate();
-  void select(core::RecordType type);
+  void select(core::RecordType type, std::optional<core::Id> directory = {});
+  const auto& directory() const { return directory_; }
+  const auto& directories() const { return directories_; }
   /// Main thread, after communication events: retry the latest deferred query.
   void resume_pending();
   bool loading() const { return loading_; }
@@ -37,9 +40,7 @@ private:
       result_;
   // Derived request/cache identity, supplied by Browser navigation.
   core::RecordType query_type_ = core::RecordType::Log;
-  std::array<std::optional<application::AccessResult<
-                 application::Annotated<application::RecordMetadataList>>>,
-             3>
-      module_results_;
+  std::optional<core::Id> directory_;
+  std::vector<core::DirectoryMetadata> directories_;
 };
 } // namespace folio::tui

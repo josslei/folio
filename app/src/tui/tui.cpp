@@ -38,16 +38,13 @@ int folio::tui::run() {
   std::shared_ptr<BrowserPage> page;
   bool available = true;
   auto component = std::make_shared<TuiShell>(
-      Component{},
+      queries, [&] { screen.PostEvent(Event::Custom); },
       [&page, &backend, &available, &scheme] {
         if (!backend.connected()) return text("Disconnected") | color(scheme.error());
         if (!available) return text("Backend unavailable") | color(scheme.error());
         return page->feedback();
       },
-      [&] { screen.Exit(); }, scheme,
-      BrowserPage::factory(
-          queries, [&] { screen.PostEvent(Event::Custom); }, scheme),
-      BrowserPage::initial_location(queries, scheme));
+      [&] { screen.Exit(); }, scheme);
   page = std::dynamic_pointer_cast<BrowserPage>(component->page());
   auto events = CatchEvent(component, [&](Event event) {
     if (event != frontend_work) return false;
@@ -78,6 +75,7 @@ int folio::tui::run() {
             notification);
       }
     if (reload) queries.invalidate();
+    if (work.completion && !reload) page->reconcile_navigation();
     queries.resume_pending();
     return true;
   });

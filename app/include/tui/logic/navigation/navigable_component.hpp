@@ -17,11 +17,17 @@ template <class Owner, class Child> constexpr bool declares_child() {
 }
 
 /// Shared FTXUI/navigation integration base. Generates static relationships from
-/// each UI class's declarations and binds its session factories in a local copy.
+/// static declarations; session services are passed only during construction.
 /// It does not own Current Location or History; those belong to Manager.
 class NavigableComponent : public ftxui::ComponentBase, public INavigable {
 public:
-  explicit NavigableComponent(const Description& description) : description_(description) {}
+  explicit NavigableComponent(const Description& description, const UnitDeclaration* unit = nullptr)
+      : description_(description), unit_(unit ? unit : &description.unit) {}
+  const UnitDeclaration& unit() const { return *unit_; }
+  bool represents(const Anchor& anchor, const Context&) const override {
+    return anchor == (unit_ == &description_.unit ? description_.anchor
+                                                  : description_.anchor.with_unit(*unit_));
+  }
   const Description& description() const { return description_; }
   const Description* static_description() const override { return &description_; }
   bool visitable(const Context&) const override { return description_.visitable; }
@@ -29,7 +35,7 @@ public:
     std::vector<Target> result;
     result.reserve(description_.children.size());
     for (const auto& child : description_.children)
-      result.push_back(INavigable::target(child().anchor, child().create, context));
+      result.push_back(INavigable::target(child().anchor, context));
     return result;
   }
   std::vector<Target> cross_targets(const Context&) const override { return {}; }
@@ -43,7 +49,7 @@ protected:
   /// owner argument binds this shared helper to the concrete class registration.
   template <class Owner, class Child>
     requires(declares_child<Owner, Child>())
-  Target target(const Context& context) const {
+  Target target(const Context& context, EntryBehavior entry = EntryBehavior::Exact) const {
     if (description_.anchor != Anchor::of<Owner>())
       throw std::logic_error("Navigation target helper bound to a different owner");
     constexpr auto index = []<std::size_t... I>(std::index_sequence<I...>) {
@@ -54,23 +60,7 @@ protected:
               ...);
     }(std::make_index_sequence<std::tuple_size_v<typename Owner::NavigationChildren>>{});
     const auto& child = description_.children[index]();
-    return INavigable::target(child.anchor, child.create, context);
-  }
-
-  /// Bind session services without exposing their types to navigation. The
-  /// callable must outlive temporary UI instances and must not capture this.
-  template <class Owner, class Child>
-    requires(declares_child<Owner, Child>())
-  void bind_child(Factory factory) {
-    if (description_.anchor != Anchor::of<Owner>())
-      throw std::logic_error("Navigation factory bound to a different owner");
-    for (auto& getter : description_.children) {
-      if (getter().anchor != Anchor::of<Child>()) continue;
-      auto child = std::make_shared<Description>(getter());
-      child->create = std::move(factory);
-      getter = [child]() -> const Description& { return *child; };
-      return;
-    }
+    return INavigable::target(child.anchor, context, entry);
   }
 
 public:
@@ -86,10 +76,12 @@ public:
            ...);
         },
         typename UI::NavigationChildren{});
+    if constexpr (requires { &UI::construct; }) result.unit.create = &UI::construct;
     return result;
   }
 
 private:
-  Description description_;
+  const Description& description_;
+  const UnitDeclaration* unit_;
 };
 } // namespace folio::tui::navigation

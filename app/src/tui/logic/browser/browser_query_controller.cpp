@@ -7,13 +7,19 @@ public:
   QueryCompletion(std::weak_ptr<BrowserQueryController> owner, std::size_t generation)
       : owner_(std::move(owner)), generation_(generation) {}
 
-  void operator()(application::AccessResult<application::Annotated<application::RecordMetadataList>>
-                      result) const {
+  void operator()(
+      application::AccessResult<application::Annotated<application::BrowseResult>> result) const {
     auto owner = owner_.lock();
     if (!owner) return;
     owner->request_active_ = false;
     if (generation_ != owner->generation_) return;
-    owner->result_ = std::move(result);
+    owner->directories_.clear();
+    if (auto* value = std::get_if<application::Annotated<application::BrowseResult>>(&result)) {
+      owner->directories_ = std::move(value->value.directories);
+      owner->result_ = application::Annotated<application::RecordMetadataList>{
+          std::move(value->value.records), std::move(value->annotation)};
+    } else
+      owner->result_ = std::get<application::ApplicationError>(std::move(result));
     owner->loading_ = false;
   }
 
@@ -22,12 +28,13 @@ private:
   std::size_t generation_;
 };
 
-void BrowserQueryController::select(core::RecordType type) {
+void BrowserQueryController::select(core::RecordType type, std::optional<core::Id> directory) {
   ++generation_;
   loading_ = true;
-  module_results_[static_cast<std::size_t>(query_type_)] = std::move(result_);
   query_type_ = type;
-  result_ = std::move(module_results_[static_cast<std::size_t>(query_type_)]);
+  directory_ = directory;
+  result_.reset();
+  directories_.clear();
   reload_pending_ = true;
   submit_pending();
 }
@@ -40,9 +47,9 @@ void BrowserQueryController::invalidate() {
 void BrowserQueryController::submit_pending() {
   if (!reload_pending_ || request_active_) return;
   const auto generation = generation_;
-  application::RecordQuery query;
-  query.type = query_type_;
-  if (backend_.query_records(query, QueryCompletion{shared_from_this(), generation})) {
+  application::DirectoryRef scope =
+      directory_ ? application::DirectoryRef{*directory_} : application::DirectoryRef{query_type_};
+  if (backend_.browse(scope, {}, QueryCompletion{shared_from_this(), generation})) {
     reload_pending_ = false;
     request_active_ = true;
   }

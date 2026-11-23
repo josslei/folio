@@ -20,12 +20,12 @@ public:
   using Visitable = std::function<bool(const Position&, const Context&)>;
 
   /// Recreate supplies the same capability on a reconstructed owner, not an
-  /// independently allocated subtree. Like other navigation factories, it must
-  /// capture session services, never the temporary owner or borrowed Context.
-  explicit VirtualSubtree(Factory recreate, Targets children = {}, Targets crosses = {},
-                          Visitable visitable = {})
-      : recreate_(std::move(recreate)), children_(std::move(children)),
-        crosses_(std::move(crosses)), visitable_(std::move(visitable)) {}
+  /// independently allocated subtree. Its static declaration receives session
+  /// services at invocation and must outlive this capability and its Anchors.
+  explicit VirtualSubtree(const UnitDeclaration& recreate, Targets children = {},
+                          Targets crosses = {}, Visitable visitable = {})
+      : recreate_(recreate), children_(std::move(children)), crosses_(std::move(crosses)),
+        visitable_(std::move(visitable)) {}
 
   /// Publish this member through an aliasing shared_ptr. Ownership stays with UI;
   /// Manager's strong transition references therefore also keep the UI alive.
@@ -42,7 +42,7 @@ public:
   }
 
   /// Stable position identity plus reconstruction, suitable for durable Paths.
-  Anchor anchor(Position value) const { return Anchor{std::move(value)}.with_factory(recreate_); }
+  Anchor anchor(Position value) const { return Anchor{std::move(value)}.with_unit(recreate_); }
   /// Interpret this path level, never a shared mutable current-node field.
   const Position& position(const Context& context) const {
     if (context.depth == 0 || context.depth > context.path.size())
@@ -57,8 +57,9 @@ public:
     return target(anchor(std::move(value)), context);
   }
   /// Source-owned Cross declaration; mode travels with the issued action.
-  Target cross(Location destination, CrossMode mode, const Context& context) const {
-    return target(std::move(destination), mode, context);
+  Target cross(Location destination, CrossMode mode, const Context& context,
+               ForwardPolicy forward = ForwardPolicy::Discard) const {
+    return target(std::move(destination), mode, context, EntryBehavior::Exact, forward);
   }
   bool represents(const Anchor& value, const Context&) const override {
     return value.template get_if<Position>() != nullptr;
@@ -81,7 +82,7 @@ public:
   }
 
 private:
-  Factory recreate_;
+  const UnitDeclaration& recreate_;
   Targets children_;
   Targets crosses_;
   Visitable visitable_;

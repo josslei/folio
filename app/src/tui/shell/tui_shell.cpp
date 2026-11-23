@@ -17,35 +17,35 @@ bool too_small() {
 } // namespace
 TuiShell::TuiShell(ftxui::Component page, std::function<ftxui::Element()> feedback,
                    std::function<void()> quit, const ColorScheme& scheme,
-                   BrowserFactory browser_factory, navigation::Location initial_location)
+                   std::shared_ptr<UiServices> services, navigation::Location initial_location)
     : navigation::NavigableComponent(folio::tui::navigation::description<TuiShell>()),
-      browser_factory_(std::move(browser_factory)), scheme_(scheme), page_(std::move(page)),
+      preservation_(services ? services->preservation : std::make_shared<StatePreservation>()),
+      services_(std::move(services)), scheme_(scheme), page_(std::move(page)),
       feedback_(std::move(feedback)), quit_(std::move(quit)),
       bottom_bar_(std::make_shared<BottomBar>(feedback_, scheme)) {
   if (page_) Add(page_);
   Add(bottom_bar_);
-  if (!browser_factory_)
-    if (auto* browser = dynamic_cast<BrowserPage*>(page_.get()))
-      browser_factory_ = browser->factory();
-  if (browser_factory_) {
-    bind_child<TuiShell, BrowserPage>([factory = browser_factory_] { return factory({}); });
-    if (initial_location.empty()) {
-      auto browser = std::dynamic_pointer_cast<BrowserPage>(page_);
-      if (!browser) throw std::logic_error("Missing initial Browser location");
-      const auto& top_registration = browser->description().children.front()();
-      const navigation::Location prefix{
-          navigation::description<BrowserPage>().anchor,
-          top_registration.anchor.with_factory(top_registration.create)};
-      auto top = browser->resolve_child(prefix.back(), {prefix, 1});
-      initial_location = top->children({prefix, 2}).front().destination();
-    }
-    navigation_.emplace(*this, std::move(initial_location),
-                        [this](const navigation::Location& location, const std::any& position) {
-                          if (auto* active = dynamic_cast<BrowserPage*>(page_.get())) {
-                            if (navigation_) active->set_navigation_manager(&*navigation_);
-                            active->navigation_changed(location, position);
-                          }
-                        });
+  initialize_navigation(std::move(initial_location));
+}
+TuiShell::TuiShell(BrowserQueryController& queries, std::function<void()> wake,
+                   std::function<ftxui::Element()> feedback, std::function<void()> quit,
+                   const ColorScheme& scheme)
+    : TuiShell(ftxui::Component{}, std::move(feedback), std::move(quit), scheme) {
+  services_ = std::make_shared<UiServices>(queries, std::move(wake), scheme, preservation_);
+  initialize_navigation(BrowserPage::initial_location());
+}
+void TuiShell::initialize_navigation(navigation::Location initial_location) {
+  if (services_) {
+    if (initial_location.empty()) initial_location = BrowserPage::initial_location();
+    navigation_.emplace(
+        *this, std::move(initial_location),
+        [this](const navigation::Location& location) {
+          if (auto* active = dynamic_cast<BrowserPage*>(page_.get())) {
+            if (navigation_) active->set_navigation_manager(&*navigation_);
+            active->navigation_changed(location);
+          }
+        },
+        services_.get());
     auto* browser = dynamic_cast<BrowserPage*>(page_.get());
     browser->set_navigation_manager(&*navigation_);
     // Startup keeps Top Bar focus. History Start remains Logs Root separately;
@@ -69,7 +69,9 @@ void TuiShell::host(const std::shared_ptr<navigation::INavigable>& destination,
   if (page_ || context.path.empty() || !context.path.front().is<BrowserPage>())
     throw std::logic_error("Shell cannot host this path");
   auto candidate = std::dynamic_pointer_cast<BrowserPage>(destination);
-  if (!candidate) candidate = std::dynamic_pointer_cast<BrowserPage>(browser_factory_(destination));
+  if (!candidate)
+    candidate = std::dynamic_pointer_cast<BrowserPage>(
+        context.path.front().construct(services_.get(), destination));
   if (!candidate) throw std::logic_error("Browser factory returned an empty page");
   Add(candidate);
   page_ = std::move(candidate);

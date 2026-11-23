@@ -25,7 +25,7 @@ Git operations.
 | Pre-4.3b refactor — implemented baseline | Immutable Catalog views, ownership-only acquisition and concurrent Access with short RequestCoordinator scheduling; one Mutation worker, bounded Loads and integrated conflict/drain verification |
 | 4.3b — Consistency Checking & Catalog Refresh | Backend Check, explicit Scoped/Full Refresh and reconciliation are implemented; automatic TUI navigation Checks and Refresh controls remain deferred |
 | 4.4a — implemented transport | Paired-session Push/ACK, bounded safe broadcast invalidations, request-time retention, lock cleanup and Report delivery; Mutation final results remain separate; remaining UI handling belongs to 4.4b |
-| 4.4b | Browser query invalidation is integrated; Record Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
+| 4.4b | Explorer browsing, ListView, session preservation, Exact/Resume and Browser invalidation are integrated; History Back binding, Record Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
 
 The [approved Consistency Checking & Catalog Refresh design](plans/catalog-refresh.md) keeps Access
 running while Refresh excludes Mutations, with nonblocking coordination and

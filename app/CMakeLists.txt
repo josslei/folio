@@ -6,12 +6,18 @@ add_library(folio_frontend STATIC
   src/process.cpp
   src/tui/logic/navigation/navigation_manager.cpp
   src/tui/logic/browser/browser_query_controller.cpp
+  src/tui/logic/browser/explorer_model.cpp
   src/tui/layouts/virtual_rows.cpp
+  src/tui/components/list_view.cpp
   src/tui/components/loading_status.cpp
   src/tui/shell/tui_shell.cpp
   src/tui/shell/bottom_bar.cpp
   src/tui/pages/browser/top_bar.cpp
-  src/tui/pages/browser/entries_display.cpp
+  src/tui/pages/browser/explorers/explorer.cpp
+  src/tui/formatting/date_time.cpp
+  src/tui/pages/browser/explorers/logs_explorer.cpp
+  src/tui/pages/browser/explorers/memos_explorer.cpp
+  src/tui/pages/browser/explorers/todos_explorer.cpp
   src/tui/pages/browser/browser_page.cpp
   src/tui/theme/color_scheme.cpp
   src/tui/tui.cpp

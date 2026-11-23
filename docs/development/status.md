@@ -22,11 +22,14 @@ Phase 4.4b. The
 | Catalog maintenance | Generic low-cost Check, unified Scoped/Full Refresh, atomic reconciliation, Full Refresh execution sharing |
 | Editing control | Connection-owned Entry Edit Locks with accepted-work lifetime retention |
 | Configuration/Logging/I/O | Shared factory-template Configuration, process spdlog and byte-oriented atomic file operations |
-| Frontend | Asynchronous Browser queries, typed Navigation Phase 1 (Shell → Browser → Sections), Logical Cursor, Section restoration, themes and 80×24 fallback; Directory navigation and Record Viewer/Editor remain unfinished |
+| Frontend | Directory-aware asynchronous Browse, typed Explorer positions, generic ListView, Exact/Resume, session preservation, Forward-preserving cursor navigation, themes and 80×24 fallback; Record Viewer/Editor and History Back binding remain unfinished |
 | Push | Independent Request/Push connections, receipt ACKs, bounded invalidations and Report delivery; Browser query invalidation integrated, complete editor/UI reactions and reconnection deferred |
 | Not implemented | Persistent Draft/compound Recovery, Delete/Trash, Vault and Git Sync |
 
 ## Verification evidence
+
+The [browsing verification](reports/browsing-verification.md) records the Explorer,
+ListView, entry-policy and session-preservation changes and their scoped checks.
 
 The [Push verification record](reports/push-notifications-verification.md) records
 451 regular tests passing on macOS Debug, focused repetition and native timing
