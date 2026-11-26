@@ -132,12 +132,12 @@ Status distinguishes implemented contracts from agreed future direction. This re
 
 ## D15 — Recovery before Minimal TUI
 
-- **Status:** Decided/Planned.
-- **Decision:** Normal Trash/Journal/Recovery foundation precedes usable editor; Vault-aware Recovery extends it.
-- **Motivation:** Avoid shipping editing workflows without pending/partial failure safety.
-- **Alternatives considered:** Postponing fundamental recovery until final hardening.
-- **Consequences:** Public API recovery contracts first; implementation before Minimal TUI.
-- **Open/Deferred:** Detailed Journal and Directory Trash semantics.
+- **Status:** Accepted scheduling refinement; original Phase-based sequence retained by this historical heading.
+- **Decision:** Every exposed workflow requires appropriate authoritative/draft recovery. NR-Core/NR-Lifecycle deliver required Normal safety; NA and NR-Draft co-design the Editor and draft recovery. Complete generalized Recovery need not precede Editor design/implementation. VR extends the foundation for Vault.
+- **Motivation:** Avoid shipping editing workflows without pending/partial failure safety; support early usable Normal Folio without designing every future compound operation first.
+- **Alternatives considered:** Original strict Recovery-before-Minimal-TUI sequencing; postponing fundamental recovery until final hardening.
+- **Consequences:** The [Work Package roadmap](../development/roadmap.md#first-usable-application-critical-path) supersedes the former total ordering, not its safety rationale. Milestone A requires appropriate editing and authoritative-data recovery before real use.
+- **Open/Deferred:** Concrete per-operation guarantees, Journal, Directory Trash and draft reconciliation design remain their WP gates.
 
 ## D16 — Explicit internal Index shutdown saving
 

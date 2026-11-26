@@ -7,9 +7,40 @@ The [Catalog/concurrent Access design](plans/catalog-concurrency.md) and Normal
 Consistency Check/Refresh are implemented. Paired-session Push transport now adds
 independent delivery/ACK, bounded invalidations, request-time retention, Edit Lock
 cleanup notifications and Report-stage fatal availability delivery. Browser query
-invalidation and the first read-only Record Viewer are integrated; Editor and
-reconnection remain Phase 4.4b. The
+invalidation and the first read-only Record Viewer are integrated; unfinished
+Editor/reconnection work from Phase 4.4b is assigned to NA and NR-Draft in the
+[Work Package roadmap](roadmap.md). The
 [cleanup sequence](documentation-harness-plan.md) records preceding harness work.
+
+## Domain integration and Phase 4.4b pause
+
+Phase 4.4b TUI implementation remains paused as an independent phase. Domain
+documentation integration is accepted as the working design baseline; the next
+major implementation WP is DF, pending its dedicated design review and authorization.
+The implemented Browser, semantic Navigation, State
+Preservation, read-only RecordPad/Metadata Drawer and verification history remain
+valid work. Editor, Save/Discard, close lifecycle, reconnection and all existing
+TODO identifiers remain unfinished work, not cancelled scope.
+
+The [domain specification](../domain/records.md) covers Log, Document, TODO, Event
+and Habit. Current code still implements Log/Memo/Todo and Directory. Owner,
+Composition, universal Tags, structured content/Commands, Action History,
+Event/Habit, recurrence/quota, Agenda and Semantic Editing are not implemented.
+Normal/Protected/Hidden values exist; secure Vault persistence does not.
+The [coverage/migration plan](plans/domain-integration.md) records reuse and gaps;
+the [decision register](plans/domain-decisions.md) separates accepted direction,
+candidates and future design. Documentation integration establishes no new runtime
+verification or implementation authorization.
+
+## Planning baseline
+
+The [roadmap](roadmap.md) now uses Work Packages and provisional product milestones.
+Foundation-first DF includes real Ownership/Composition validation; Event/Habit
+need not be implemented in DF. A usable Normal Log/Document/TODO application is the
+first product outcome, with scoped Recovery, lifecycle and Editor/draft safety.
+Full temporal/semantic capabilities, Vault and sync do not block initial use.
+This is accepted sequencing, not evidence of implementation or a finalized DF plan.
+Current capabilities and verification below are unchanged.
 
 ## Capability snapshot
 

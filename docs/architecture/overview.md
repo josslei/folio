@@ -61,6 +61,11 @@ hangs. Do not forcibly terminate operation threads or finalize Storage beneath
 active work. Native runtime verification must be reported per platform; macOS
 results do not establish Linux or Windows support.
 
+The evolving [domain model](../domain/records.md) has five Record Types; the
+Entry names above describe current code. [Coverage and migration](../development/plans/domain-integration.md)
+separate that design from implemented behavior. Phase 4.4b TUI implementation is
+paused, with accumulated work and TODOs retained.
+
 ## Read next
 
 - [Principles index](principles.md): precise contracts, code and verification entry points.

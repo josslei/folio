@@ -10,6 +10,12 @@ complete-message transport and admission remain. One Mutation worker preserves
 sequential writes while queries/Loads execute independently through RequestCoordinator.
 See the [unified IPC protocol](ipc.md).
 
+[Ownership and Composition](../domain/ownership.md), [Domain Commands](../domain/content.md)
+and [business lifecycle](../domain/lifecycle.md) define evolving domain meaning.
+Their [integration plan](../development/plans/domain-integration.md) preserves this
+execution/locking/evidence contract. Embedded Commands and compound ownership
+operations are not implemented by the existing Create/Update/Move APIs.
+
 ## Principles and invariants
 
 Failure cause, authoritative outcome, evidence and confirmation are independent.
@@ -229,13 +235,13 @@ Session Marker/Index remain derived-state recovery mechanisms, not mutation rece
 | MUT-04 | Open design | Mutation deduplication and idempotency are absent and need mutation-specific safety rules before replay is considered. |
 | MUT-05 | Open design | Separate `RequestId` is not implemented because present exchanges are sequential; reconsider with concurrent requests or Push Event protocol design. |
 | MUT-06 | Open design / deferred implementation | Revision checking remains undecided; session-local Edit Locks are implemented in 4.3a. Revisit stale-buffer/conflict protection and fresh validation with Recovery; locks do not prove offline drafts conflict-free. |
-| MUT-07 | Deferred implementation | Shared persistent Draft Recovery and correlation using `MutationId` are not implemented. They require retained submission evidence and distinct buffer restoration/application contracts; revisit in Phases 5–6. |
-| MUT-08 | Deferred implementation / security review | Vault-safe Draft and evidence persistence requires encryption and visibility review in Vault/Recovery phases; do not persist sensitive content in plaintext. |
+| MUT-07 | Deferred implementation | Shared persistent Draft Recovery and correlation using `MutationId` are not implemented. They require retained submission evidence and distinct buffer restoration/application contracts; revisit in NA/NR-Draft under the [Work Package roadmap](../development/roadmap.md). |
+| MUT-08 | Deferred implementation / security review | Vault-safe Draft and evidence persistence requires encryption and visibility review in VE/VR; do not persist sensitive content in plaintext. |
 | MUT-09 | Deferred implementation / further design | Compound Move recovery and Delete/Trash semantics require explicit partial-failure resolution in their respective design phases. |
-| MUT-10 | Deferred implementation | Frontend reconnection and concrete notifications belong to Phase 4.4b / Recovery; preserve drafts and do not replay unknown outcomes. |
+| MUT-10 | Deferred implementation | Frontend reconnection and concrete notifications are assigned to NA/NR-Draft (remaining Phase 4.4b work); preserve drafts and do not replay unknown outcomes. |
 | MUT-11 | Not Guaranteed | Exactly-once execution, safe automatic replay of Unknown mutations, and proof of execution from MutationId alone are not provided. Correlation is not a receipt; reconsider only with mutation-specific safety evidence and justified persistence mechanisms. |
 | MUT-12 | Implemented for current Normal operations | Concrete payloads, correlated final results and dispatch are implemented in 4.3a through the existing protocol/queue. Unsupported or malformed wire tags are rejected before acceptance; no fake handler or speculative Delete/Trash payload exists. |
-| MUT-13 | Open design | Internal schema-versioning policy remains undecided before release. Version 1 is retained without negotiation or a separate Mutation version; revisit after Minimum TUI before defining compatibility promises. |
+| MUT-13 | Open design | Internal schema-versioning policy remains undecided before release. Version 1 is retained without negotiation or a separate Mutation version; review actual compatibility changes in DF and release promises in RL before defining compatibility guarantees. |
 
 ## Public arguments and wire requests
 

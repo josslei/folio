@@ -1,106 +1,268 @@
 # Development roadmap
 
-**Purpose:** future sequencing, scope and completion gates. A roadmap does not
-authorize implementation. See [current status](status.md), [completed milestone
-record](reports/phase-4-implementation.md) and the [cleanup plan](documentation-harness-plan.md).
-Stage numbers are planning references, not persistence or IPC schema versions.
-No dates or estimates are implied. Define detailed subtasks when each phase begins.
+This is the canonical high-level development sequence. It establishes planning
+responsibilities and gates, not implementation authorization. The accepted
+[domain specifications](../domain/records.md) own semantics; [status](status.md)
+owns implemented capabilities; [coverage/migration](plans/domain-integration.md)
+and the [domain decision register](plans/domain-decisions.md) retain their distinct
+responsibilities. Subsystem plans own detailed contracts and existing TODOs.
 
-## Remaining Phase 4
+## Strategy and starting point
 
-Documentation and harness cleanup precedes the next feature subphase. Normal
-Mutations and Edit Locks are implemented in 4.3a; do not schedule locks again as
-unimplemented 4.3b work.
+Use foundation-first development, an early usable Normal application and incremental
+capability expansion. Preserve the current UUID, authoritative files, Normal
+Storage, Repository/Coordinator, immutable Catalog, concurrent Access, sequential
+Mutations, typed IPC, lifecycle, locks, evidence, Check/Refresh and Push foundations.
+Reuse Browser/Explorers, semantic Navigation/History, Exact/Resume, State Preservation,
+RecordPad Viewer/Drawer and shared UI. These are implemented starting points, not
+new Work Packages to rebuild.
 
-The [Catalog/concurrent Access refactor](plans/catalog-concurrency.md), Backend
-Check/Refresh and Push delivery are implemented. Browser Push consumption and query
-invalidation are implemented; Editor reactions and Record close lifecycle, reconnection and
-other deferred features retain their own follow-ups. The plan records historical
-design and remaining work; it does not authorize code changes, new dependencies or
-Git operations.
+The starting point is completed Phase 4.4a and partial Phase 4.4b. Phase 4.4b remains
+paused as a standalone implementation sequence; its unfinished work is redistributed
+below, not cancelled. Historical Phase identifiers and
+[implementation/verification reports](reports/phase-4-implementation.md) remain unchanged.
+The next major implementation package is DF, after its separate design review and
+authorization. This revision does not begin that review's detailed plan or any code.
 
-| Stage | Remaining responsibility |
+The first usable application supports daily Log, Document and TODO use. Event,
+Habit, the full Temporal System, recurrence, Agenda, embedded Commands, advanced
+Semantic Editing, Vault and Git Sync do not block it. It is a durable application
+foundation, not a disposable prototype; compatibility, editing and recovery must
+remain useful as capabilities expand. Deferring encryption/sync implementation
+never removes security constraints or authorizes claims of encrypted Normal data.
+
+## Planning vocabulary and detail
+
+- **Milestone:** a meaningful product capability or user-facing outcome.
+- **Work Package (WP):** a coherent engineering responsibility with scope and dependencies.
+- **Task:** a concrete design, implementation, documentation or verification activity within a WP.
+
+Use the short WP identifiers below for future planning. Milestones and WPs are
+not one-to-one; historical phases are not renumbered. No dates or estimates are
+implied. Use rolling-wave planning: before an immediate WP begins, develop its
+objectives, scope, dependencies, gates, subtasks, deliverables, acceptance criteria
+and verification requirements. Later packages retain responsibility/outcome-level
+plans until their concrete use cases justify detail. Resolve only the questions
+needed by the capability being developed, not every future question in advance.
+
+## Work Package map
+
+Dependencies refer to the relevant capabilities, not necessarily completion of an
+entire WP. Co-design and integration are distinct from hard prerequisite edges.
+Milestone letters refer to the provisional definitions below; they are not promises
+that every optional improvement in a package is required for that milestone.
+
+| WP | Responsibility and intended outcome | Principal dependencies | Milestone contribution |
+| --- | --- | --- | --- |
+| **DF — Domain Foundation Refactor** | Evolve Memo→Document and Subtask→Checkbox; shared properties and Tags for implemented Types; real Ownership Foundation; adapt serialization/schema, Storage/Repository, Catalog, Application/IPC and Frontend consumers as needed. Restore coherent tested Log/Document/TODO workflows with stable identity and compatibility. | Current implemented foundations; dedicated DF design review | A; foundation for B–D |
+| **NR-Core — Normal Recovery Foundation** | Recoverable authoritative mutations; compound planning, durable Journal and multi-Record coordination where actual failure modes require them; partial-application reconciliation, evidence, candidates and fault verification. Extend existing Recovery design incrementally. | DF baseline for adapted operations; concrete operation failure analysis | A safety; extended for DO and later work |
+| **NR-Lifecycle — Normal Lifecycle Operations** | Safe Delete/Trash/Restore, temporary retention, manual/automatic cleanup policy, identity/placement conflicts, necessary Directory lifecycle, Catalog/Browser integration and applicable recovery. | DF; required NR-Core guarantees | A; expanded with DO |
+| **NA — Basic Normal Application** | Practical Log/Document/TODO creation, updates, moves, Directory/Tags, search/filter/sort, source editing, buffers, Save/Discard, close lifecycle, locks, uncertain-save presentation, maintenance, reconnection and Browser/Navigation follow-ups. | DF; scoped NR-Core guarantees; NR-Lifecycle for Delete/Restore exposure; co-design with NR-Draft | A |
+| **NR-Draft — Draft and Editing Recovery** | Durable unsubmitted edits, pending-operation reconciliation, save uncertainty, connection loss, isolated draft restoration and user-facing recovery controls without unsafe replay. | Relevant NA Editor design/buffer capabilities; required NR-Core outcome/reconciliation support | A editing safety; extended by VR |
+| **DO — Domain Operations** | Ownership-aware creation/maintenance, Composition validation, Extract Subtree, ownership lifecycle/cascade, Cancel, cross-Record operations and applicable historical facts/propagation with compound safety. | DF; operation-specific NR-Core extensions; NR-Lifecycle where deletion/restoration participates | B |
+| **SC — Semantic Content** | URI Refs/ownership representations/Links, structured blocks, embedded Commands, executed Actions/contextual history, aliases, relevant title/state propagation, section anchors, extraction and Catalog/Query integration. | Corresponding DO capabilities; existing persistence/query foundations | B |
+| **TS — Temporal System** | Shared Occurrence/Scheduled/Deadline, preserved technical types, structured rules, calendar arithmetic, timezone/DST, calendar recurrence, completion-relative intervals, Periodic Quota and evaluation. | DF; concrete TODO/Event/Habit requirements; independent of SC where appropriate | B |
+| **EH — Event and Habit** | New independent Record Types, shared persistence/Catalog/operations and management UI. Event: Start, optional End/Until, recurrence and temporal projections. Habit: calendar/interval/min–max cadence, authoritative Check-ins, quota/weekly N-times and derived progress/consistency. | DF; corresponding TS increments and operation/recovery capabilities; Event and Habit can ship separately | B |
+| **FV — Functional Views** | Agenda, Calendar/Timeline, Habit Tracking/Check-in/quota/basic consistency visualization, ownership inspection, expanded search/filter and basic structured Query. Deliver independent View slices. | Only the domain/Backend capabilities consumed by each View; e.g. Event for Calendar, Habit for tracking, SC extraction for structured Query | B; slices can arrive earlier |
+| **SE — Semantic Editing** | Extend the usable Editor with completion, diagnostics, reference/ownership/Composition/Privacy validation, warnings, content-to-Mutation mapping and interactive Frontend–Backend analysis. | NA Editor; relevant DO/SC and Backend validation | B minimum remains open; later extensions possible |
+| **VE — Vault and Encryption** | Three Privacy levels, compatibility/inheritance, authenticated persistence, key lifecycle, public/private projections, lock visibility, cross-Privacy representations, encrypted-draft capability and compatibility/migration. | Established Normal foundations and relevant domain operations; full Vault/Ownership security review | C |
+| **VR — Vault-aware Recovery** | Encrypted recovery/drafts, lock/key constraints, Vault and cross-Normal/Vault compound preparation and interruption reconciliation. | VE capabilities; necessary NR-Core/NR-Draft foundations | C |
+| **VA — Vault Application Integration** | Lock/unlock, Protected/Hidden visibility, Privacy-aware operations/representations, editing and recovery UI using Backend enforcement. | Relevant VE/VR capabilities; established NA application | C |
+| **GS — Git Sync** | Normal/Vault branches/worktrees, sync/status, exclusions, semantic conflicts, identity/ownership consistency, Recovery coordination, Vault Index coherence and approved history maintenance/compaction. | Necessary application, persistence, Privacy and Recovery capabilities, including VA/VR for Vault workflows | D |
+| **RL — Release Preparation** | Native platform verification, packaging/install, security/performance/resource/crash/fault review, migration coverage, user/developer docs, release policy and reproducible builds. | Capabilities included in the release; GS for cross-device v1.0; continuous checks throughout all WPs | D; gates also apply to earlier use |
+
+### DF — Domain Foundation Refactor
+
+The foundation accommodates five target Types without implementing Event/Habit or
+adding nonfunctional placeholder Types. It reuses the current identity, execution,
+persistence, Catalog and navigation architecture, and keeps working Frontend flows
+through the refactor. Directory remains an independent, single-level physical
+organization Entry, not business Ownership.
+
+Ownership Foundation is required in DF: authoritative Owner representation,
+conceptual Folio Root, rooted acyclic structure, Composition Schema, structural
+invariants and permissible-relationship validation, with necessary serialization,
+Storage and Catalog support. Existing Records need a compatible representation,
+including migration to Root-owned Records where appropriate. This is more than a
+placeholder Owner field. Preserve unresolved Composition cells until their Types
+or supported relationships need decisions; never invent permissions.
+
+DF does not require ownership-aware compound creation, extraction, cascade,
+embedded ownership Commands, propagation or cross-Privacy compounds. Those move
+to DO and relevant later packages. Full Event/Habit, recurrence, semantic parser,
+interactive Semantic Editing, Vault and sync are also outside DF. Completion means
+coherent tested existing-Type workflows and foundations extensible to new Types,
+not completion of every domain capability. The concrete DF representation,
+compatibility strategy, task breakdown and tests belong to a separate design plan.
+
+## First usable application critical path
+
+```text
+DF: reviewed domain and Ownership Foundation
+                 |
+       +---------+--------------------+
+       |                              |
+NR-Core: required guarantees     NA: basic Editor design
+       |                              |
+NR-Lifecycle: Delete/Restore     NA: Editor implementation
+       |                              |
+       +--------------+---------------+
+                      |
+            NR-Draft + NA integration
+                      |
+              A: Usable Normal Folio
+```
+
+This is a capability path, not a ban on interleaving: draft design starts alongside
+Editor design, and Recovery evolves with operation requirements. NR-Draft need not
+wait for all NA implementation. A completes only when both editing/draft safety
+and authoritative-data safety are appropriate for exposed operations.
+
+Early creation may be Root-owned only, on DF's validated Ownership Foundation.
+Full interactive ownership operations do not block A and must not be exposed before
+their invariants and recovery are supported. Likewise, generalized Recovery for
+all future compounds is not required before A. Every exposed create/update/move,
+Delete/Restore or Directory operation must meet its actual failure/recovery needs;
+sequential execution alone is insufficient. Unsupported operations stay unavailable.
+
+Basic source editing reuses the existing RecordPad and one editing session with
+buffers, Save/Discard and close lifecycle. It need not wait for Command completion,
+continuous semantic analysis, advanced rendering, section navigation, configurable
+Viewer layouts or IDE-like Semantic Editing. Future extensions must preserve its
+data and editing foundations.
+
+## Dependency and incremental delivery rules
+
+- DF precedes dependent domain implementations. Design preparation can overlap
+  where it does not preselect unresolved DF decisions.
+- DO extends NR-Core for the operations it exposes; SC reuses those operations,
+  never a parser-owned execution engine. Business operations do not depend on Markdown.
+- TS can proceed after DF independently of SC. A possible progression is basic
+  semantics → calendar recurrence → Event integration → interval/quota → Habit →
+  TODO repeaters. This is illustrative, not a fixed internal sequence; TS/EH
+  co-development is incremental rather than a circular whole-package prerequisite.
+- FV is not indivisible: Calendar follows Event, Habit Tracking follows Habit,
+  structured Query follows extraction and ownership inspection follows Owner/Catalog
+  support. Browser remains metadata-only physical browsing, not an ownership tree.
+- EH and relevant FV slices jointly deliver weekly N-times and basic consistency
+  visualization for Normal MVP. Neither requirement is postponed as an advanced feature.
+- SE follows the corresponding Editor, operation/content and validation capabilities;
+  it does not gate A. VE/VR/VA preserve security requirements while deferring implementation.
+- GS follows the foundations required by synchronized workflows. RL integrates release
+  gates without becoming the first place safety, compatibility or performance is checked.
+
+No dependency on all SC is imposed on TS/EH, no complete FV dependency is imposed
+on independent Views, and no completion of all future Recovery is imposed on NA.
+The displayed WP order is recommended progression, not a total execution order.
+
+## Provisional product milestones
+
+These are planning baselines, not final release/acceptance contracts. Refine names,
+minimum scopes and verification criteria when planning the relevant delivery.
+
+| Milestone | User-facing outcome | Included capability baseline |
+| --- | --- | --- |
+| **A — Usable Folio** | Practical Normal application for initial real-world use | Log/Document/TODO, stable compatible foundation, Record/Directory management, basic Tags and search/filter/sort, Markdown source Editor, Save/Discard, safe contexts, Delete/Trash/Restore and appropriate authoritative/draft Recovery. No encryption/sync requirement. |
+| **B — Normal MVP** | Main target Normal domain capabilities usable | A plus Ownership Operations, Semantic Content, unified time, Event/Habit, Agenda, Habit Tracking, weekly N-times, basic consistency visualization and relevant SE capabilities; minimum SE scope remains to be finalized. |
+| **C — Private MVP** | Secure private-data workflows | B plus VE/VR/VA: encryption, Protected/Hidden, secure operations, recovery and application integration. |
+| **D — v1.0** | Release-ready cross-device application | Necessary prior product foundations, Git Sync and semantic conflict handling, release hardening, packaging/docs and required native platform verification. |
+
+Do not assign every advanced/deferred feature to v1.0. Additional Viewer layouts,
+advanced recurrence/exceptions, advanced statistics, Archive, Clocking, resources,
+LLM and scripting retain their [existing future-design status](plans/domain-decisions.md#deferred-features).
+
+## Design gate map
+
+The [domain decision register](plans/domain-decisions.md) remains the canonical
+source of unresolved domain definitions. This table schedules review, not answers
+or duplicate specifications. Each implementation increment needs explicit scope,
+acceptance criteria and verification, with further authorization before code.
+
+| WP | Gate before dependent implementation / exposure |
 | --- | --- |
-| Cleanup | Documentation structure/instructions, harness tooling, code documentation and navigation/enforcement checks |
-| Pre-4.3b refactor — implemented baseline | Immutable Catalog views, ownership-only acquisition and concurrent Access with short RequestCoordinator scheduling; one Mutation worker, bounded Loads and integrated conflict/drain verification |
-| 4.3b — Consistency Checking & Catalog Refresh | Backend Check, explicit Scoped/Full Refresh and reconciliation are implemented; automatic TUI navigation Checks and Refresh controls remain deferred |
-| 4.4a — implemented transport | Paired-session Push/ACK, bounded safe broadcast invalidations, request-time retention, lock cleanup and Report delivery; Mutation final results remain separate; remaining UI handling belongs to 4.4b |
-| 4.4b | Explorer browsing, ListView, session preservation, Exact/Resume, Browser invalidation and the read-only Record Viewer/Drawer are integrated; History Back binding, Editor reactions and Record close lifecycle, bounded reconnection, buffers and outcome presentation remain |
+| DF | Dedicated review of concrete refactor scope, Record representation, real Owner/tree/Composition validation, affected boundaries and compatibility/migration. Open Habit cells do not justify placeholder Types or guessed permissions. Detailed DF plan follows this revision. |
+| NR-Core | Analyze failures/guarantees of operations planned for early use; select necessary Journal/compound/reconciliation capabilities and fault verification. Extend at later operation gates. |
+| NR-Lifecycle | Delete/Trash/Restore, retention/cleanup, identity/placement conflicts, Directory behavior and recovery. Full ownership cascade waits for DO before exposing non-root lifecycle workflows. |
+| NA | Editor model/contexts, buffer isolation, tabs/external-editor scope, Save/Discard, close vs departure, lock/outcome presentation, reconnect and supported source workflows; existing alert/navigation gates retained. |
+| NR-Draft | Durable unsubmitted edits, pending evidence, restoration vs authoritative Apply, uncertain saves, reconnect reconciliation and safe retry; co-design with Editor, no automatic replay guarantee. |
+| DO | Detailed ownership creation/transfer/extraction, previous representation, removal/cascade/Cancel, historical consequences, validation, compound visibility and Recovery. |
+| SC | URI/block/annotation grammar, aliases/anchors, execution triggers and failures, historical/live representations, extraction/query scope and propagation. Reading/render/rebuild/sync never re-executes Commands. |
+| TS | Rule representation/evaluation, existing precision/context preservation, timezone/DST, all-day/range boundaries and Type interpretations; advanced rules/scripting remain deferred. |
+| EH | Event/Habit integration and lifecycle; quota boundaries/same-day counting with TS; support shared recurrence, weekly quota and basic consistency requirements. |
+| FV | Per-View input capabilities, projection/query cost, interaction and meaningful acceptance; no fabricated Records for generated occurrences/opportunities. |
+| SE | Analysis responsibility, local/Backend validation, communication/intermediate state, diagnostics, preview/confirmation, representation removal and Mutation generation. No concrete analysis architecture selected here. |
+| VE | Existing Vault/security plan plus Ownership/Ref/history/propagation/lifecycle; Privacy matrix and candidate Hidden restriction, encryption/key/draft/visibility/migration design. |
+| VR | Lock/key constraints, encrypted drafts/evidence, cross-domain durable preparation, reconciliation, fault and leakage verification. |
+| VA | Secure application/representation behavior, lock/unlock and recovery UX, enforced by Backend capabilities. |
+| GS | Existing Git plan plus ownership/multi-Record conflicts, synchronization/recovery coordination, Vault data/Index coherence, history/security and compatibility. |
+| RL | Supported platforms/releases, packaging, reproducibility and actual native/security/fault/migration/performance evidence; unresolved gates must be resolved or affected support omitted. |
 
-The [approved Consistency Checking & Catalog Refresh design](plans/catalog-refresh.md) keeps Access
-running while Refresh excludes Mutations, with nonblocking coordination and
-completion-first dispatch. Scope semantics, navigation triggers and explicit user
-Refresh contracts are implemented. Scoped publication preserves global Inconsistent state.
-Automatic TUI navigation Checks and user-facing Refresh controls remain deferred.
-**Important next scheduling design: CONS-03 priority system, with Refresh at highest
-priority**; combined fairness/starvation policy remains open. Checks initially
-use ordinary eligible selection without a special priority rule.
+## Existing obligation redistribution
 
-## Deferred obligations and guarantees
+This is a scheduling index. Linked documents retain substantive TODO definitions,
+status, evidence and identifiers. Implemented mechanisms and completed decisions
+are preserved, not rescheduled. Limits marked Not Guaranteed are not promises to
+implement the missing guarantee.
 
-[MUT follow-ups](../contracts/mutations.md#traceable-follow-up-work) own MutationId,
-receipts/status lookup, deduplication/idempotency, RequestId, revision, evidence and
-Draft/compound Recovery obligations. [IPC follow-ups](../contracts/ipc.md#deferred-decisions)
-own remaining notification/UI integration, Batch Recovery preparation,
-cancellation and native verification. Keep these identifiers; do not create
-parallel TODO definitions here.
+| Existing owner / obligation | Assigned WP or continuing obligation |
+| --- | --- |
+| [Application/Phase 4.4b](plans/application.md): Editor, buffers, locks, Push reactions, reconnection, outcome presentation | NA with NR-Draft; later semantic interaction SE, private interaction VA |
+| [ALERT-03/06](plans/application.md#classified-implementation-todos): close/departure and Editor outcome lifecycle | NA design gate with NR-Draft; retain implemented ALERT-01/02/05 |
+| ALERT-04 maintenance controls; [automatic navigation Checks and Refresh](plans/catalog-refresh.md#consistency-check-and-navigation) | NA; existing Backend APIs reused, no scans added to listing |
+| ALERT-07 Inspect Stored Record | NA/NR-Draft recovery review; optional workflow, not automatically an A blocker |
+| History controls, Back binding, configurable keys, Browser/RecordPad and Directory follow-ups | Relevant NA slices; preserve existing Navigation/Exact/Resume/state architecture |
+| [TIME-01/02](plans/application.md#shared-frontend-time--current-boundary-and-deferred-policy) | NA contextual-display needs, coordinated with TS where shared semantics matter; full TS does not block NA and no TUI-only time infrastructure |
+| VIEWER-COPY-01; UI-RESPONSIVENESS-01 | NA relevant terminal/performance verification; RL broader platform/release evidence |
+| [CONS-02/03/04](plans/catalog-refresh.md#traceable-follow-ups) | NR-Core/NA maintenance scheduling review, extended with DO compound work. Keep Refresh-highest-priority direction; fairness/starvation/scoped readiness unresolved, no priority guarantee inferred from current selection. CONS-02 revisited only for demonstrated need. |
+| CONS-05; CONS-06 | VE/VA checking design; existing count/Refresh limits remain continuous. Separate CONS-06 observer-initialization follow-up reviewed in DF/NR-Core as relevant; existing duplicate ID retained, not renumbered. |
+| [MUT-01/02/09](../contracts/mutations.md#traceable-follow-up-work) | NR-Core/NR-Lifecycle evidence, durability and partial Move/Trash handling; extend with DO/VR; native verification RL |
+| MUT-03/04/11 | NR-Core/NR-Draft reconciliation design, later DO/VR as needed; receipts/idempotency only with justified design, no exactly-once or safe automatic replay promise |
+| MUT-05 | Revisit RequestId only with concrete request concurrency/protocol need; affected WP review, not a new prerequisite for A |
+| MUT-06/07/10 | NA + NR-Draft stale-buffer/draft/reconnect design; existing locks retained |
+| MUT-08 | VE/VR encrypted drafts/evidence; VA integration |
+| MUT-12/13 | Implemented dispatch retained through DF; version policy review for actual compatibility changes in DF and release promises in RL |
+| [IPC-03/04/06](../contracts/ipc.md#deferred-decisions), [PUSH-03/05](plans/application.md#cross-connection-ordering-and-remaining-decisions) | Remaining NA/NR-Draft UI and reconnect/lock-status needs; transport, Browser/Viewer handoff already implemented |
+| IPC-05 | Required durable Batch preparation in NR-Core/DO/VR before dependent authoritative changes, inside execution rather than as a condition of Accepted |
+| IPC-07 | Operation-specific cancellation only when affected WP requires it; separate review, no disconnect-implies-cancel semantics |
+| IPC-01/08, PUSH-REPORT-01 | Preserve implemented lifecycle/report boundaries; native verification continuously and RL support gate |
+| PUSH-01/02/04 | Keep implemented pairing/limits; subscriptions/coalescing only on measured need in NA/FV/VA; delivery/replay limitations retained |
+| [APP-QUERY-SEPARATION](plans/application.md#query-responsibility-follow-up), [CAT-LOAD-FORWARDING](plans/catalog-concurrency.md#implementation-review-gates-and-deferred-work) | SC/FV concrete query/content needs or measured duplicate loads; optional boundary/performance review, not automatic framework/cache extraction in DF |
+| [ENTRY-COMPAT-01/02/03/04, ENTRY-MIG-01/02](../contracts/storage.md#compatibility-follow-up-work) | DF compatibility/migration review, NA read-only UI, NR-Core failure recovery, VE/VR private migration and RL coverage; continuous for every schema change |
+| [Recovery](plans/recovery.md) | NR-Core authoritative safety; NR-Lifecycle retention; NR-Draft editing; DO compounds; VR encryption/cross-domain extensions |
+| [Vault](plans/vault.md), [Git Sync](plans/git-sync.md) | VE/VR/VA and GS respectively; retained security boundaries apply earlier |
+| [Harness cleanup](documentation-harness-plan.md), BACKEND-01/02 and platform policy in [status](status.md) | Continuous documentation/discovery/verification and failure-safety obligations; RL support gates. Completed reviews and agreed hang limits are not reopened without concrete requirements. |
 
-Scheduling remains session-only, not persistent Recovery. Required future Batch
-Recovery preparation belongs inside execution before its dependent authoritative
-changes, not before Accepted. No exactly-once or safe automatic replay guarantee
-exists. [Hang limits and platform release policy](status.md) remain explicit gates.
+CONS-03 is the next maintenance-scheduling design review when that work is planned,
+not an instruction to implement priority during this roadmap revision or a reason
+to delay unrelated DF design. Precise placement follows operation dependencies.
+Unassigned optional traffic/performance/cancellation improvements remain conditional
+reviews rather than silently becoming milestone requirements.
 
-## Normal Recovery — planned
+## Continuous engineering obligations
 
-After Public Application contracts, implement Normal Trash/Restore, compound-operation planning, a durable Recovery Journal, RecoveryCandidate/Service support, and Frontend pending-operation and draft recovery.
+- **Compatibility/migration:** preserve Entry compatibility/read-only safeguards,
+  unknown-field write protection, ENTRY-COMPAT and ENTRY-MIG-01/02, independent
+  Entry/Index/IPC versions and conversion-failure recovery. Real use makes data
+  preservation ongoing. Choose migration support for each change rather than
+  assuming every schema change needs the same conversion mechanism.
+- **Data safety:** analyze every exposed operation; preserve atomic persistence vs
+  publication/durability, outcomes/evidence vs unconfirmed results, session scheduling
+  vs durable Recovery and safe reconciliation vs replay. Expand guarantees with scope.
+- **Verification:** preserve tests and exact user-approval requirements for
+  Snapshot coverage/indexed-excluded guards. Each WP supplies task-relevant tests,
+  faults and documented limits; never weaken guards to complete a refactor.
+- **Documentation/harness:** keep conceptual specs, status, plans, instructions and
+  historical evidence distinct and accurate. Retain TODO IDs and approval boundaries.
+- **Performance/resources:** maintain metadata-only Browser cost, immutable-view
+  retention bounds, resource limits, concurrency safety and bounded Backend contention.
+- **Privacy/security:** preserve Backend enforcement and existing Vault/non-disclosure
+  requirements before encryption exists; never describe early Normal storage as secure
+  encrypted storage or use UI hiding as plaintext protection.
+- **Platforms/release:** retain [native support policy and hang limits](status.md).
+  Cross-compilation is not native runtime evidence; unsupported/unverified Windows
+  can be omitted from the first release under existing policy. RL does not defer
+  earlier operational safety or imply completion/shutdown time bounds.
 
-Resolve nonempty Directory semantics, identity/path conflicts, intent/progress states, acknowledgment reconciliation, retention, and durable recovery locations. Completion requires fault-injection coverage and safe handling of unsubmitted edits, unknown outcomes, and acknowledged persistence without blind retries or ambiguous automatic repair. Simple single-file atomic writes do not require a blanket Journal.
-
-## Minimal Normal TUI/editor — planned
-
-After Normal Recovery, provide Directory navigation, Catalog search/filter/sort, editing contexts, saving, moves, Trash/Restore, and draft/reconnection recovery through the Public Application API.
-
-Resolve the editor model, tabs, and external-editor policy before implementation. Completion requires a usable Normal workflow with isolated buffers and permission/revision-safe saves. The TUI must not call private Storage or claim Vault security before Vault exists.
-
-## Vault/encryption — planned
-
-After the Normal workflow, implement Vault initialization and key protection, authenticated Entry persistence, Public/Private indexes, lock/unlock and privacy visibility, and Frontend encrypt-only recovery drafts.
-
-Review Argon2id/master-key protection, envelopes/versioning, key lifecycle, authoritative Directory representation, locked metadata exposure, and Index synchronization before implementation. The draft-encryption mechanism and key distribution remain deferred. Completion requires authenticated persistence for all Entry types, the agreed locked visibility, and no sensitive plaintext in durable recovery state or logs. Frontends must not possess Vault decryption keys.
-
-## Vault-aware Recovery — planned
-
-Extend Normal Recovery after Vault implementation with encrypted recovery data, cross-Normal/Vault operations, and pending Vault draft reconciliation.
-
-Resolve lock-state/key availability and two-sided preparation/reconciliation contracts. Both sides must be durably prepared before coordinated mutation begins. Completion requires fault-injection coverage across mutation boundaries and safe reconnect/unlock recovery without plaintext Journal leakage or duplicate operations.
-
-## Complete TUI — planned
-
-After Vault-aware Recovery, integrate Vault lock/unlock, privacy placeholders, complete Recovery UI, full editing behavior, and search/filter/sort/navigation refinements. Review presentation and Public API requirements before implementation. Completion means end-to-end workflows reuse Backend rules rather than duplicating them.
-
-## Git Sync — planned
-
-After the complete application foundations, implement single-repository Normal/Vault branches and worktrees, local-only exclusions, status/sync, semantic conflict handling, and approved Vault Index coherence and history maintenance/compaction.
-
-Resolve concurrent-operation/Recovery coordination, conflict rules, key availability, interrupted-sync recovery, and compatibility before implementation. Completion requires synthetic-repository tests preserving UUID identity and encryption boundaries. See [Git design](plans/git-sync.md).
-
-## Entry compatibility and Migration — required future work
-
-Follow the [Entry compatibility contract](../contracts/storage.md#entry-compatibility-and-version-domains).
-Field-based bidirectional decoding and Repository write protection are implemented;
-unknown properties remain readable but cannot be rewritten. The Catalog and Index
-retain the Backend assessment, and Load responses expose read-only warnings.
-ENTRY-COMPAT-01 tracks complete Frontend UI integration; ENTRY-COMPAT-04 tracks incompatible-file scan policy.
-These are independent of IPC versions.
-Historical Migration (ENTRY-MIG-01) is required when compatible decoding is
-insufficient, not an optional optimization. Vault-aware Migration (ENTRY-MIG-02)
-requires its access/protection design. Establish concrete supported schemas,
-preservation and conversion-failure recovery before implementing those paths;
-this roadmap does not authorize implementation.
-
-## Hardening and release — planned
-
-Expand macOS/Linux/Windows filesystem, process, and IPC verification; complete crash/fault, migration/compatibility, performance/resource-limit, and security coverage; and provide packaging/install and user/developer documentation.
-
-Resolve supported platforms/versions and release/migration policy first. Completion requires documented reproducible builds and validated failure behavior. Fundamental data safety remains a gate at every earlier stage, not deferred until release.
-
+The next discussion establishes the dedicated DF design and plan. No detailed DF
+implementation plan, domain decision, new interface or implementation is approved
+by this roadmap alone.

@@ -6,6 +6,12 @@ workflows remain deferred. Viewing and future editing are modes of one
 `RecordPadPage`. The Page coordinates mode and lifecycle; View and future Edit
 presentation may differ and compose useful shared components.
 
+The [domain specification](../domain/records.md) describes expanded Record Types
+and shared Tags/content semantics. The implementation details below retain current
+Log/Memo/Todo fields and source presentation; [coverage/migration](../development/plans/domain-integration.md)
+is separate. [Semantic Editing](../domain/content.md#semantic-editing) adds a future
+design topic without resuming Editor work or replacing Navigation/State Preservation.
+
 ## Page and data ownership
 
 Explorer Enter opens a Record using Exact Cross Push. Shell retains BrowserPage

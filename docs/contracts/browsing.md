@@ -5,6 +5,12 @@ automatic navigation Checks, maintenance controls and a History Back keybinding
 remain deferred. History Back/Forward operations exist; the dedicated Back binding
 must be selected before implementation. Escape remains Contextual Back.
 
+[Domain organization and Views](../domain/records.md#physical-organization-and-views)
+keep physical browsing, business Ownership and presentation separate. Expanded
+Record Types and functional Views reuse this navigation architecture; domain
+Ownership is not a Navigation parent. Coverage and the Phase 4.4b pause live in
+[development status](../development/status.md#domain-integration-and-phase-44b-pause).
+
 ## Responsibilities and identity
 
 Navigation Manager owns semantic Current Location, History and transition commit.

@@ -5,6 +5,13 @@ marked below. Current execution behavior also follows the
 [IPC contract](../../contracts/ipc.md#scheduling-and-lifecycle). Frontend navigation
 and prompt integration remain later work; Push transport and Refresh invalidations are implemented.
 
+The [WP roadmap](../roadmap.md#existing-obligation-redistribution) assigns unfinished
+navigation Checks/Refresh UI to NA. CONS-03 scheduling/priority and fairness review
+belongs with NR-Core/NA maintenance needs and later DO compounds; current Backend
+Check/Refresh and Full Refresh sharing are already implemented. CONS-05 feeds
+VE/VA. Existing limits and numbered follow-ups below keep their canonical meaning;
+this update does not implement scheduling changes or authorize a resumed phase.
+
 ## Terminology
 
 - **Consistency Check:** a low-cost, potentially heuristic test for discrepancies
@@ -271,7 +278,7 @@ Successful Refresh publication produces a Push invalidation so
 Frontends can update/dismiss obsolete Refresh prompts while still listening for
 events. Full Refresh completion means another Full Refresh is not required solely
 because of the earlier stale-location prompt; it does not prove an uncertain
-Mutation executed. Push delivery is implemented; prompt integration remains 4.4b.
+Mutation executed. Push delivery is implemented; remaining prompt integration is assigned to NA.
 
 **Accepted race / Not Guaranteed:** a user can submit another Full Refresh after
 the previous execution completes but before receiving its Push notification. That
@@ -363,7 +370,7 @@ continue to own later features. They do not authorize implementation.
 | CONS-06 | Not Guaranteed | Count equality is not full verification; Refresh is not authoritative repair or proof of Mutation execution. Preserve these limits in APIs and future UI. |
 
 Push transport distribution/retention is implemented; complete UI application remains later work under the [handoff contract](catalog-concurrency.md#query-results-and-push-handoff);
-Frontend navigation presentation and UI/IPC worker integration remain 4.4b.
+Remaining Frontend navigation/maintenance UI is assigned to NA; implemented UI/IPC workers are retained.
 [Recovery](recovery.md), uncertain Mutation resolution and compound-operation
 recovery remain separate later work. Undo/Redo and cancellation are deferred/open
 in their respective future designs; this phase introduces none. Existing

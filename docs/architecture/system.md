@@ -22,6 +22,11 @@ Persistent authority: Entry files, not Catalog or Index
 Both roles link shared code; neither role links the other's implementation as an
 API dependency. Shared deployment does not authorize direct Frontend Storage access.
 
+The [domain specification](../domain/records.md) owns the evolving conceptual model.
+The baseline below describes current implementation names and structures; see the
+[coverage/migration mapping](../development/plans/domain-integration.md) before extending it.
+Business Ownership is distinct from resource ownership in the runtime diagrams.
+
 ## Domain baseline — Implemented
 
 ```text

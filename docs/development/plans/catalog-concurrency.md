@@ -5,7 +5,7 @@ views, ownership-only Edit Lock acquisition, short request coordination, concurr
 query/Load execution and one sequential Mutation worker. Current guarantees live in
 [IPC](../../contracts/ipc.md), [Access](../../contracts/access.md),
 [Mutations](../../contracts/mutations.md) and [Storage](../../contracts/storage.md).
-Browser Push consumption is implemented; Record/editor reactions, caching and other later directions remain deferred; recording
+Browser Push consumption and read-only Viewer reloads are implemented; Editor reactions, caching and other later directions remain deferred; recording
 them does not authorize implementation.
 
 ## Work sequence and scope
@@ -33,7 +33,7 @@ to implement subsequent work without the user's instruction.
 | 6. Integrated baseline review — combined with Step 5 | Verify queries/updates, Load/Move ordering, locks, failures and shutdown; measure retained memory/responsiveness and resolve findings before returning to the roadmap |
 | 7. Consistency Check/Refresh — implemented | Public Check, explicit Scoped/Full Refresh and Directory-count checks integrated with immutable publication/execution coordination |
 | 8. 4.4a Push Notifications — implemented | Distribution, connection retention, result/event ordering, bounded delivery state and invalidations |
-| 9. 4.4b Frontend integration — partially implemented | Browser view updates/requery are implemented; remaining Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
+| 9. 4.4b Frontend integration — partially implemented | Browser view updates/requery are implemented; remaining Editor reactions, bounded reconnection, buffers and outcome presentation remain |
 
 The combined Steps 5–6 stage may be subdivided after code inspection. Do not enable concurrency before
 the safety mechanisms required by that increment are complete. Reviews may lead
@@ -51,16 +51,20 @@ Later work is scheduled by demonstrated need and its own design/authorization:
 - Asynchronous public submission: optional separate API decision.
 
 These optional items are not automatic prerequisites for later roadmap stages.
-After Phase 4, follow the existing roadmap: Normal Recovery → Minimal Normal
-TUI/editor → Vault → Vault-aware Recovery → Complete TUI → Git Sync → release
-hardening. Preserve each stage's own design gates and authorization.
+The [Work Package roadmap](../roadmap.md) replaces the former strict post-Phase-4
+sequence. DF preserves these foundations; NR-Core expands safety as required,
+NA/NR-Draft co-develop the usable Editor, and DO adds compound domain operations.
+TS/EH, SC and per-capability FV work need no invented total order. VE/VR/VA and GS
+retain later security/sync responsibilities. The sequence above remains historical
+implementation context; its outstanding UI work is assigned to NA/NR-Draft.
+Each WP retains its own design gate and authorization.
 
 ### Implementation timing
 
 | Scope | Placement |
 | --- | --- |
 | Catalog state/view refactor, execution/ownership coordination and split lock API | Implemented before Check/Refresh |
-| Query/notification ordering, distribution, connection-side retention and delivery | Push transport and Browser consumption are implemented; remaining Record/editor reactions retain their own gates |
+| Query/notification ordering, distribution, connection-side retention and delivery | Push transport and Browser consumption are implemented; remaining Editor reactions retain their own gates |
 | Frontend UI/IPC worker, event-driven requery and reconnect presentation | Workers and Browser requery are implemented; bounded reconnection and remaining presentation remain |
 | Forwarding, content caching, query extraction, Batch/Recovery and parallel Mutations | Deferred or open under their follow-ups; not prerequisites for 4.3b |
 
@@ -398,7 +402,7 @@ lock every member; inspect concrete conflicts before adding broad reservations.
 ## Query results and Push handoff
 
 **Timing:** Push coverage/retention is implemented in 4.4a; Frontend
-integration in 4.4b. This section does not expand the pre-4.3b refactor scope.
+integration, now assigned to NA/NR-Draft. This section does not expand the historical pre-4.3b refactor scope.
 
 A query uses one coherent captured Catalog view; it does not chase every change
 until completion. This replaces the earlier requirement that the initial result
@@ -426,7 +430,7 @@ with result-before-retained-event ordering. The subsequently approved
 [paired-session design](application.md#paired-push-and-request-connections--implemented)
 uses separate Request and Push connections with dedicated I/O workers under one
 session. Cross-stream arrival order is not guaranteed: receipt ACK remains prompt
-while event application may need Frontend retention; the implemented receiver retains request-time events; 4.4b must serialize UI result/event application.
+while event application may need Frontend retention; the implemented receiver retains request-time events; remaining NA/NR-Draft work must preserve serialized UI result/event application.
 One connection is not synonymous with one Frontend process. Separate submission/completion APIs remain an optional open
 decision, not a required part of this refactor.
 

@@ -7,6 +7,11 @@ Implemented for Normal Entries. Frontends use `BackendConnectionHandle` through
 IPC; they never own a Catalog or pass physical Entry locators. Business methods
 return `AccessResult<T>`, without private Storage or transport errors.
 
+The evolving [Record/View model](../domain/records.md#physical-organization-and-views)
+retains metadata-only listings and separate targeted content loading. New Types,
+Agenda and structured queries extend this boundary; their
+[coverage](../development/plans/domain-integration.md) is distinct from these APIs.
+
 ## Principles and invariants
 
 Metadata navigation reuses the Catalog without body reads or implicit verification

@@ -26,6 +26,7 @@ __pycache__/
 *.py[cod]
 
 # IDE and editor files
+.DS_Store
 .cache/
 .idea/
 .vscode/

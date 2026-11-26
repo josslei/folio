@@ -74,6 +74,8 @@ multi-configuration generators and platform paths.
 
 ## Architecture and development status
 
-Core, Normal Storage, Backend/IPC, public Normal Access/Mutation operations and Entry Edit Locks are implemented. The executable opens the Browser TUI for Logs, Memos and Todos; Record Viewer/Editor integration, persistent Recovery, Vault encryption and Git Sync remain unfinished.
+Core, Normal Storage, Backend/IPC, public Normal Access/Mutation operations and Entry Edit Locks are implemented. The executable opens the Browser TUI for Logs, Memos and Todos. The read-only RecordPad Viewer and Metadata Drawer are integrated; Editor/Save/Discard, persistent Recovery, Vault encryption and Git Sync remain unfinished. Phase 4.4b TUI implementation is paused during domain-design integration.
+
+The evolving [domain design](docs/domain/records.md) covers Log, Document, TODO, Event and Habit; [coverage and migration](docs/development/plans/domain-integration.md) distinguish it from current implementation names and capabilities.
 
 Start with the [documentation index](docs/README.md), [compact architectural baseline](docs/architecture/overview.md), [roadmap](docs/development/roadmap.md), and [decision register](docs/architecture/decisions.md). See [Storage contracts](docs/contracts/storage.md) for current persistence details, and [Application lifecycle](docs/contracts/backend-lifecycle.md) plus future [Recovery](docs/development/plans/recovery.md), [Vault](docs/development/plans/vault.md), and [Git Sync](docs/development/plans/git-sync.md) designs for future boundaries.

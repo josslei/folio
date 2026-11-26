@@ -15,6 +15,21 @@ contract owners, code and verification.
 | [Principles](architecture/principles.md) | Concise contract/evidence navigation; not independent rule definitions |
 | [Decision register](architecture/decisions.md) | Accepted rationale, consequences and unresolved extensions |
 
+## Domain design
+
+The integrated domain specification defines conceptual requirements, not current
+C++ or persisted formats. Read its [coverage/migration plan](development/plans/domain-integration.md)
+and [open-decision/future-work register](development/plans/domain-decisions.md)
+separately to determine implementation coverage and unresolved choices.
+
+| Canonical document | Responsibility |
+| --- | --- |
+| [Records and properties](domain/records.md) | Entry/Record distinction, five Types, universal Tags and organization/View boundaries |
+| [Ownership and Composition](domain/ownership.md) | Rooted tree, creation permissions, extraction and Privacy direction |
+| [Relations and content](domain/content.md) | Commands, Domain Actions/history, structured blocks, URIs and Semantic Editing |
+| [Temporal system](domain/temporal.md) | Business semantics, shared recurrence/quota and Agenda inputs |
+| [Lifecycle](domain/lifecycle.md) | Cancel, Delete, Trash, Archive and compound consistency boundary |
+
 ## Find the affected contract
 
 | Task involves… | Authoritative detail |
@@ -31,8 +46,11 @@ contract owners, code and verification.
 | Process diagnostics, privacy or logging failures | [Logging](contracts/logging.md) |
 | Generic bytes, paths or atomic publication/durability | [I/O](contracts/io.md) |
 
-Contracts describe implemented Normal behavior and mark planned extensions
-locally. They favor precise, context-efficient prose while remaining human-readable;
+Runtime contracts describe the current Normal baseline and required engineering
+semantics. Domain concepts have one canonical owner above; coverage, migration,
+sequencing and unresolved choices live in development material. Existing locally
+marked engineering follow-ups retain their identifiers and authority. Contracts
+favor precise, context-efficient prose while remaining human-readable;
 illustrations remain where they clarify an important contract. They are not AGENTS.md
 files and are not necessarily paired with duplicate human versions.
 
@@ -55,14 +73,14 @@ for cross-directory tasks; automatic discovery is not assumed verified.
 
 - [Current status](development/status.md): implemented capabilities, known limits,
   scoped verification evidence and platform release policy.
-- [Roadmap](development/roadmap.md): future sequencing and gates, not authorization.
+- [Roadmap](development/roadmap.md): canonical Work Packages, capability dependencies, provisional product milestones, design gates and existing-obligation assignments; not implementation authorization.
 - [Documentation/harness plan](development/documentation-harness-plan.md): agreed
   audiences, knowledge ownership, sequence and pending cleanup work.
 - Active plans: [Application integration](development/plans/application.md),
   [Consistency Checking & Catalog Refresh](development/plans/catalog-refresh.md)
   (implemented Normal maintenance contracts; linked follow-ups distinguish open/later work),
   [Catalog views and concurrent Access](development/plans/catalog-concurrency.md)
-  (implemented concurrent baseline and Push transport; Record/editor reactions and reconnection remain deferred),
+  (implemented concurrent baseline, Push transport and read-only Viewer reloads; Editor reactions and reconnection remain deferred),
   [Recovery](development/plans/recovery.md), [Vault](development/plans/vault.md),
   [Git Sync](development/plans/git-sync.md). Accepted direction is distinguished
   from open decisions; these are not implemented capabilities.
@@ -78,7 +96,9 @@ behavior; approved contracts define required semantics. A discrepancy is an
 inconsistency to investigate, not automatic proof that either code or prose is
 correct. Give each contract one owner, allowing linked summaries elsewhere.
 
-Distinguish **Implemented**, **Approved but not implemented**, **Open/Deferred**,
+Keep conceptual design prose separate from implementation/status marks. Use linked
+development status, coverage/migration plans and decision registers rather than
+marking every domain paragraph. Distinguish **Implemented**, **Approved but not implemented**, **Open/Deferred**,
 and **Historical/Superseded** as appropriate to a document or section. Historical
 verification totals are not live counts or guarantees. Preserve rationale and
 future TODOs when updating current contracts. Additional indexes or reference

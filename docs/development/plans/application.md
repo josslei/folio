@@ -6,6 +6,34 @@ Normal Access, Mutations and Edit Locks already exist. Their current contracts a
 [Access](../../contracts/access.md), [Mutations](../../contracts/mutations.md),
 [IPC](../../contracts/ipc.md) and [lifecycle](../../contracts/backend-lifecycle.md).
 
+Phase 4.4b remains paused as an independent implementation sequence. The accepted
+[roadmap](../roadmap.md) assigns Basic Normal Application to NA, co-designed with
+NR-Draft, and advanced semantic interaction to SE after relevant DO/SC capabilities.
+This plan remains the owner of UI/editor decisions and TODOs below. Existing
+Viewer/Drawer/Navigation work is reused; no completed feature is rescheduled.
+
+Basic source Editor design need not wait for full Semantic Editing or generalized
+Recovery. Required authoritative-data safety is scoped through NR-Core and
+NR-Lifecycle; draft safety is designed alongside buffers/Save/Discard in NR-Draft.
+Root-owned workflows may suffice for early use on DF's full Ownership Foundation.
+No unsupported ownership mutation is exposed. Detailed Editor model, contexts,
+close/reconnect behavior and supported workflows remain NA design gates; this
+planning update does not resume implementation.
+
+## Semantic Editing design boundary
+
+[Semantic Editing](../../domain/content.md#semantic-editing) introduces future
+ownership-aware diagnostics, completion and interactive validation before Apply.
+The existing edit workflow does not yet specify continuous/intermediate semantic
+analysis. Investigate extensions to existing Access/Mutation separation,
+asynchronous communication and typed IPC before proposing replacement architecture.
+No concrete protocol, additional worker framework or analysis service is selected.
+Analysis responsibility, communication timing, local/Backend validation,
+intermediate state, representation-removal semantics and warning/confirmation
+behavior are tracked in the [design register](domain-decisions.md#ownership-and-semantic-editing).
+Editor drafts and Save/Discard remain one editing session; Semantic Editing does
+not introduce an independent metadata or domain-edit session.
+
 ## Frontend integration and events
 
 Public calls submit asynchronously. The Frontend session has continuous Push reception; its Request Worker owns blocking Request I/O
@@ -49,9 +77,9 @@ The Frontend provides event-driven wait/drain APIs without implementing view ref
 | --- | --- | --- |
 | PUSH-01 | Implemented baseline | One-use secure pairing, bounded initialization, sequence receipts, timeout, independent I/O and resource limits are implemented. Revisit concrete defaults if operational measurements justify changing them. |
 | PUSH-02 | Open Design Decision / Deferred Implementation | Recipient filtering/subscriptions and coalescing remain absent; reconsider when real UI traffic demonstrates need. Initially broadcast safe invalidations including to the initiator. No generic event bus. |
-| PUSH-03 | Deferred Implementation | Complete serialized UI result/event handling, refresh decisions, Draft preservation, bounded reconnection and current-view initialization in 4.4b. The transport coverage/retention boundary is implemented; it must not be defeated by unordered UI callbacks. |
+| PUSH-03 | Deferred Implementation | Complete serialized UI result/event handling, refresh decisions, Draft preservation, bounded reconnection and current-view initialization in NA/NR-Draft (remaining historical 4.4b work). The transport coverage/retention boundary is implemented; it must not be defeated by unordered UI callbacks. |
 | PUSH-04 | Not Guaranteed | Report delivery has one bounded best-effort window. No persistent delivery, cross-restart replay, UI processing acknowledgment or exactly-once guarantee; revisit only with a separately justified persistence design. |
-| PUSH-05 | Open Design Decision | Edit Lock invalidations expose an Entry ID without owner identity. Decide any additional read-only lock-status presentation/API when 4.4b requires it; acquiring still requires an explicit operation. |
+| PUSH-05 | Open Design Decision | Edit Lock invalidations expose an Entry ID without owner identity. Decide any additional read-only lock-status presentation/API when NA requires it; acquiring still requires an explicit operation. |
 
 ## Navigation and verification
 
