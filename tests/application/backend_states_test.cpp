@@ -7,7 +7,7 @@
 #include <fstream>
 #include <future>
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include "push_fixture.hpp"
 #include <stdexcept>
 

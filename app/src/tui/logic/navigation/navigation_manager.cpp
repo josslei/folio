@@ -12,9 +12,8 @@ Manager::Manager(INavigable& shell, Location history_start,
   // the permanent initial history location.
   transition(history_start_);
 }
-Result Manager::transition(Location target, std::optional<CrossMode> mode,
-                           std::optional<std::size_t> restore_cursor, EntryBehavior entry,
-                           ForwardPolicy forward) {
+Result Manager::transition(Location target, HistoryPolicy history,
+                           std::optional<std::size_t> restore_cursor, EntryBehavior entry) {
   if (target.empty()) throw std::logic_error("Empty navigation destination");
 
   // Resolution is read-only. Reuse live ancestry, then look up any existing suffix.
@@ -104,7 +103,7 @@ Result Manager::transition(Location target, std::optional<CrossMode> mode,
   // Prepare only the affected Location. Never copy the History deque. For Push,
   // append provisionally before hosting; failures remove that uncommitted tail.
   Location replacement;
-  const bool push = changed && !restore_cursor && mode == CrossMode::Push;
+  const bool push = changed && !restore_cursor && history.edit == HistoryEdit::Push;
   if (changed && !restore_cursor && !push) replacement = target;
   resolved.reserve(target.size());
   ancestors.reserve(target.size());
@@ -133,44 +132,50 @@ Result Manager::transition(Location target, std::optional<CrossMode> mode,
   }
   if (!restore_cursor) {
     if (push) {
-      // The appended slot becomes adjacent to the old cursor; remove old Forward.
-      history_[cursor_ + 1].swap(history_.back());
-      history_.resize(cursor_ + 2);
+      if (history.forward == ForwardPolicy::Preserve) {
+        // Move the prepared entry before Forward without copying any Location.
+        for (auto i = history_.size() - 1; i > cursor_ + 1; --i)
+          history_[i].swap(history_[i - 1]);
+      } else {
+        history_[cursor_ + 1].swap(history_.back());
+        history_.resize(cursor_ + 2);
+      }
       cursor = cursor_ + 1;
     } else {
       if (changed) history_[cursor].swap(replacement);
-      if (forward == ForwardPolicy::Discard) history_.resize(cursor + 1);
+      if (history.forward == ForwardPolicy::Discard) history_.resize(cursor + 1);
     }
   }
   resolved_.swap(resolved);
   navigable_ancestors_.swap(ancestors);
   current_.swap(target);
   cursor_ = cursor;
-  if (changed_ && (changed || prepared || continuation)) {
-    changed_(current_);
-  }
+  // An explicit arrival still applies when its Location equals Current Location:
+  // local interaction may have moved a cursor since the previous arrival. This
+  // also activates distinct History entries containing equal Location values.
+  if (changed_) changed_(current_);
   return changed ? Result::Changed : Result::Unchanged;
 }
 Result Manager::down(const Target& target) {
-  if (target.mode() || target.source() != current_)
+  if (target.operation() != Operation::Down || target.source() != current_)
     throw std::logic_error("Structural target used outside its declared source context");
-  return transition(target.destination(), {}, {}, target.entry(), target.forward());
+  return transition(target.destination(), target.history_policy(), {}, target.entry());
 }
-Result Manager::up() {
+Result Manager::up(EntryBehavior entry, HistoryPolicy history) {
   for (auto depth = current_.size(); depth > 1;) {
     --depth;
     if (!navigable_ancestors_[depth - 1]) continue;
     auto target = current_;
     target.erase(target.begin() + static_cast<std::ptrdiff_t>(depth), target.end());
-    return transition(std::move(target));
+    return transition(std::move(target), history, {}, entry);
   }
   return Result::Unchanged;
 }
 Result Manager::cross(const Target& target) {
-  if (!target.mode() || target.source() != current_)
+  if (target.operation() != Operation::Cross || target.source() != current_)
     throw std::logic_error(
         "Cross target used outside its declared source context or is structural");
-  return transition(target.destination(), target.mode(), {}, target.entry(), target.forward());
+  return transition(target.destination(), target.history_policy(), {}, target.entry());
 }
 Result Manager::history_back() {
   // TODO(Navigation): Once destinations expose explicit validity, skip confirmed
@@ -190,12 +195,12 @@ Result Manager::contextual_back() {
   // else if editing, request safe Editor exit to Viewer, confirming unsaved
   // Drafts; cancellation must leave Location and History unchanged;
   // else if viewing a Record, restore its Cross Push source through History;
-  // else in Browser content, perform semantic structural Up (also for virtual
-  // positions), including Section Root -> Top Bar under our approved rule;
+  // else in Browser content, perform Structural Up; Section Roots are presented
+  // by their corresponding TopBar sections;
   // else at Top Bar, consume Escape as a no-op.
-  // Only Browser/Top Bar contexts exist today. Their saved navigable ancestry
-  // supplies Up, or no parent at Top Bar. Do not extend this into a universal
-  // Up-first fallback when future contexts are added.
+  // Shell handles Record alerts, Drawer and exact History return before this
+  // structural fallback. BrowserPage reflects committed roots as TopBar focus.
+  // Do not extend this into a universal Up-first policy for future contexts.
   return up();
 }
 } // namespace folio::tui::navigation

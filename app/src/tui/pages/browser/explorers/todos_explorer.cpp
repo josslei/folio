@@ -1,6 +1,6 @@
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
-#include "tui/logic/ui_services.hpp"
-#include "tui/formatting/date_time.hpp"
+#include "tui/shell/ui_services.hpp"
+#include "frontend/time/date_time.hpp"
 namespace folio::tui {
 std::shared_ptr<navigation::INavigable>
 TodosExplorer::construct(const navigation::ConstructionContext& context) {
@@ -43,9 +43,9 @@ std::string TodosExplorer::record_cell(std::size_t index, int column) const {
     return std::visit(
         [](const auto& due) {
           if constexpr (std::is_same_v<std::decay_t<decltype(due)>, core::DateContext>)
-            return formatting::date_text(due.date);
+            return application::time::date_text(due.date).value_or("—");
           else
-            return formatting::timestamp_text(due);
+            return application::time::local_timestamp_text(due.timestamp).value_or("—");
         },
         *value.due_date);
   return "—";

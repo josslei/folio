@@ -437,7 +437,7 @@ The Frontend event loop applies each completed request result before calling
 depend on that consumption. This closes the transport handoff without a shared
 cross-stream arrival order or RequestId. An old immutable query view may complete;
 retained invalidations then invalidate that result. Browser query invalidation and
-requery use this ordering. Remaining Record Viewer/Editor reactions must preserve
+requery use this ordering. Read-only Viewer reloads use the same ordering. Remaining Editor reactions must preserve
 it. Push never writes buffers or initiates Query/Load automatically.
 
 ### Report and Finish
@@ -477,10 +477,10 @@ connection monitor has been replaced by this event-driven integration.
 | ID | Status | Missing capability / revisit condition |
 |---|---|---|
 | IPC-02 | Implemented for current Normal operations | Phase 4.3a adds execution, current-state/lock preconditions, final evidence and MutationId validation. Admission rejection remains local SubmissionState::Rejected; Accepted without final confirmation remains distinct. Future operations extend the same infrastructure. |
-| IPC-03 | Implemented transport and Browser consumption; remaining UI/reconnection deferred | Paired Push/ACK, shared lifecycle notifications and Event Loop consumption are implemented, including Browser query invalidation. Record Viewer/Editor reactions and reconnection remain unfinished; preserve request-specific error isolation. |
+| IPC-03 | Implemented transport and Browser consumption; remaining UI/reconnection deferred | Paired Push/ACK, shared lifecycle notifications and Event Loop consumption are implemented, including Browser query invalidation. Read-only Viewer reloads are integrated; Editor reactions and reconnection remain unfinished; preserve request-specific error isolation. |
 | IPC-04 | Implemented worker/completion integration; reconnection deferred | Frontend Request Worker and Push Notification Worker ownership and completion events are implemented. Bounded reconnection and ordinary state initialization on a new connection remain deferred. Blocking methods run off the UI thread; the planned reconnect flow must not require a manual Refresh solely because of reconnecting. |
 | IPC-05 | Deferred Implementation | Durable Batch Recovery preparation before protected authoritative changes; revisit Batch/Recovery design. Acceptance does not require persistence. Frontend Draft Persistence remains separate in Recovery phases. |
-| IPC-06 | Implemented transport handoff and Browser application | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator with one sequential Mutation worker; ownership, conflict reservations and draining are integrated. Paired-session coverage, request-time event retention and serialized Browser completion/invalidation handling are implemented; Record Viewer/Editor integration remains unfinished. |
+| IPC-06 | Implemented transport handoff and Browser application | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator with one sequential Mutation worker; ownership, conflict reservations and draining are integrated. Paired-session coverage, request-time event retention and serialized Browser completion/invalidation handling are implemented; read-only Viewer Loads/reloads are integrated; Editor integration remains unfinished. |
 | IPC-07 | Open Design Decision | Request cancellation semantics need operation-specific safety rules. Ceasing to wait or disconnecting does not cancel accepted work. |
 | IPC-08 | Deferred Verification | Linux/Windows runtime, access controls, overlapped I/O cancellation and shutdown need native verification before claiming support for that platform is verified. Linux testing awaits an environment; Windows may be deferred to release preparation and omitted from the first release if not verified. |
 

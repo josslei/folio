@@ -4,7 +4,7 @@
 #include "tui/theme/color_scheme.hpp"
 #include "tui/layouts/virtual_rows.hpp"
 #include <algorithm>
-#include "tui/logic/browser/browser_query_controller.hpp"
+#include "tui/pages/browser/browser_query_controller.hpp"
 #include "tui/logic/navigation/virtual_subtree.hpp"
 #include "tui/pages/browser/browser_page.hpp"
 #include "tui/shell/tui_shell.hpp"
@@ -15,6 +15,24 @@
 #include <ftxui/screen/screen.hpp>
 #include <gtest/gtest.h>
 #include <future>
+
+namespace {
+class StatusPage : public ftxui::ComponentBase, public folio::tui::Page {
+public:
+  StatusPage(ftxui::Component body, std::string status)
+      : status(std::move(status)), body_(std::move(body)) {
+    Add(body_);
+  }
+  ftxui::Element OnRender() override { return body_->Render(); }
+  std::vector<folio::tui::ColumnLayout::Column> status_columns() override {
+    return {{ftxui::text(status), 0}};
+  }
+  std::string status;
+
+private:
+  ftxui::Component body_;
+};
+} // namespace
 
 TEST(TuiLoadingStatusTest, NavigationResetsOldIndicator) {
   using namespace folio;
@@ -86,8 +104,9 @@ TEST(TuiLoadingStatusTest, FastCompletionDoesNotShowFeedback) {
 
 TEST(TuiShellTest, QuitIsGlobalAndPlainQDoesNotExit) {
   bool quit = false;
-  auto page = ftxui::Renderer([] { return ftxui::text("Page content"); });
-  folio::tui::TuiShell shell(page, [] { return ftxui::text("Feedback"); }, [&] { quit = true; });
+  auto page = std::make_shared<StatusPage>(
+      ftxui::Renderer([] { return ftxui::text("Page content"); }), "Feedback");
+  folio::tui::TuiShell shell(page, [&] { quit = true; });
   shell.OnEvent(ftxui::Event::Character('q'));
   EXPECT_FALSE(quit);
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::CtrlQ));
@@ -105,11 +124,39 @@ TEST(TuiShellTest, QuitIsGlobalAndPlainQDoesNotExit) {
   EXPECT_EQ(screen.CellAt(0, 23).background_color, folio::tui::default_color_scheme().surface());
 }
 
+TEST(TuiShellTest, PageContractSuppliesLiveStatusAlongsideGlobalNotices) {
+  using namespace folio::tui;
+  auto page = std::make_shared<StatusPage>(ftxui::Renderer([] { return ftxui::text("Body"); }),
+                                           "Page ready");
+  bool disconnected = false;
+  TuiShell shell(
+      page, [] {}, default_color_scheme(), {}, {},
+      [&]() -> ftxui::Element {
+        return disconnected ? ftxui::text("Disconnected") : ftxui::Element{};
+      });
+  auto render = [&] {
+    ftxui::Screen screen(80, 24);
+    ftxui::Render(screen, shell.Render());
+    return screen.ToString();
+  };
+  EXPECT_NE(render().find("Page ready"), std::string::npos);
+  page->status = "Page changed";
+  disconnected = true;
+  const auto updated = render();
+  EXPECT_NE(updated.find("Page changed"), std::string::npos);
+  EXPECT_EQ(updated.find("Page ready"), std::string::npos);
+  EXPECT_NE(updated.find("Disconnected"), std::string::npos);
+  EXPECT_NE(updated.find("C-q Quit"), std::string::npos);
+  disconnected = false;
+  EXPECT_EQ(render().find("Disconnected"), std::string::npos);
+}
+
 TEST(TuiTopBarTest, MovingCursorDoesNotActivateUntilEnter) {
   using namespace folio;
   int calls = 0;
   tui::BrowserKind selected = tui::BrowserKind::Logs;
   auto bar = std::make_shared<tui::TopBar>(
+      tui::BrowserPage::top_bar_identity(),
       [&](tui::BrowserKind type) {
         ++calls;
         selected = type;
@@ -123,10 +170,11 @@ TEST(TuiTopBarTest, MovingCursorDoesNotActivateUntilEnter) {
 }
 
 TEST(TuiTopBarTest, CursorAndSelectionHaveDistinctStyles) {
-  auto bar = std::make_shared<folio::tui::TopBar>([](folio::tui::BrowserKind) {},
-                                                  [] { return folio::tui::BrowserKind::Logs; });
-  auto page = ftxui::Container::Vertical({bar});
-  folio::tui::TuiShell shell(page, [] { return ftxui::text(""); }, [] {});
+  auto bar = std::make_shared<folio::tui::TopBar>(
+      folio::tui::BrowserPage::top_bar_identity(), [](folio::tui::BrowserKind) {},
+      [] { return folio::tui::BrowserKind::Logs; });
+  auto page = std::make_shared<StatusPage>(ftxui::Container::Vertical({bar}), "");
+  folio::tui::TuiShell shell(page, [] {});
   ftxui::Screen initial(80, 5);
   ftxui::Render(initial, shell.Render());
   EXPECT_EQ(initial.CellAt(1, 1).character, "[");
@@ -393,10 +441,37 @@ TEST(TuiNavigationTest, VirtualSubtreeAliasPinsOwnerWithoutCycleAndPathReconstru
   EXPECT_FALSE(host.mounted->represents(navigation::Anchor{42}, {saved, 1}));
 }
 
+TEST(TuiTopBarTest, OwnerIdentitiesPreserveIndependentStateWithoutNavigation) {
+  using namespace folio::tui;
+  static const char first_unit = 0, second_unit = 0;
+  auto state = std::make_shared<StatePreservation>();
+  for (auto identity : {&first_unit, &second_unit}) {
+    auto bar = std::make_shared<TopBar>(
+        identity, [](BrowserKind) {}, [] { return BrowserKind::Logs; }, default_color_scheme(),
+        state);
+    bar->restore();
+    ASSERT_TRUE(bar->OnEvent(ftxui::Event::ArrowRight));
+    if (identity == &second_unit) ASSERT_TRUE(bar->OnEvent(ftxui::Event::ArrowRight));
+  }
+  for (auto identity : {&first_unit, &second_unit}) {
+    BrowserKind activated = BrowserKind::Logs;
+    auto bar = std::make_shared<TopBar>(
+        identity, [&](BrowserKind kind) { activated = kind; }, [] { return BrowserKind::Logs; },
+        default_color_scheme(), state);
+    EXPECT_FALSE(state->empty<TopBarState>(identity));
+    bar->restore();
+    EXPECT_TRUE(state->empty<TopBarState>(identity));
+    ASSERT_TRUE(bar->OnEvent(ftxui::Event::Return));
+    EXPECT_EQ(activated, identity == &first_unit ? BrowserKind::Memos : BrowserKind::Todos);
+  }
+}
+
 TEST(TuiNavigationTest, StaticTargetsRequireDeclaredChildAtCompileTime) {
   using namespace folio::tui;
-  static_assert(navigation::declares_child<BrowserPage, TopBar>());
-  static_assert(!navigation::declares_child<TopBar, BrowserPage>());
+  static_assert(navigation::declares_child<BrowserPage, LogsExplorer>());
+  static_assert(navigation::declares_child<BrowserPage, MemosExplorer>());
+  static_assert(navigation::declares_child<BrowserPage, TodosExplorer>());
+  static_assert(!std::is_base_of_v<navigation::INavigable, TopBar>);
   static_assert(!std::is_constructible_v<navigation::Target, navigation::Anchor>);
   static_assert(!std::is_invocable_v<decltype(&navigation::Manager::down), navigation::Manager&,
                                      navigation::Anchor>);
@@ -432,6 +507,32 @@ TEST(TuiNavigationTest, SwitchKeepsHistoryStartWithoutFalseBackAndPushSavesActua
   EXPECT_EQ(manager.history_forward(), navigation::Result::Unchanged);
   EXPECT_EQ(manager.history_start(), anchor);
   EXPECT_EQ(manager.history()[manager.history_cursor()], manager.current_location());
+}
+
+TEST(TuiNavigationTest, EqualDestinationsAndEqualHistoryEntriesStillActivate) {
+  NavigationOwner owner;
+  const navigation::Location first{navigation::Anchor{TestChild::First}};
+  int arrivals = 0;
+  navigation::Manager manager(owner, first, [&](const auto&) { ++arrivals; });
+  EXPECT_EQ(arrivals, 1);
+  auto cross = [&](TestChild value, navigation::CrossMode mode) {
+    return manager.cross(owner.declared_cross(value, mode, {manager.current_location(), 0}));
+  };
+  EXPECT_EQ(cross(TestChild::First, navigation::CrossMode::Switch), navigation::Result::Unchanged);
+  EXPECT_EQ(arrivals, 2);
+  EXPECT_EQ(manager.history().size(), 1u);
+  cross(TestChild::Second, navigation::CrossMode::Push);
+  cross(TestChild::First, navigation::CrossMode::Switch);
+  ASSERT_EQ(manager.history().size(), 2u);
+  ASSERT_EQ(manager.history()[0], manager.history()[1]);
+  const auto before = arrivals;
+  EXPECT_EQ(manager.history_back(), navigation::Result::Unchanged);
+  EXPECT_EQ(manager.history_cursor(), 0u);
+  EXPECT_EQ(arrivals, before + 1);
+  EXPECT_EQ(manager.history_forward(), navigation::Result::Unchanged);
+  EXPECT_EQ(manager.history_cursor(), 1u);
+  EXPECT_EQ(arrivals, before + 2);
+  EXPECT_EQ(manager.current_location(), first);
 }
 
 TEST(TuiNavigationTest, CrossActionsToSameDestinationExecuteTheirDeclaredModes) {
@@ -773,7 +874,7 @@ TEST(TuiStatePreservationTest, StaticDeclarationsSeparateUnitsOfOneClassAcrossRe
 }
 
 TEST(TuiListViewTest, GenericColumnsRemainClippedAndInputDoesNotRequireNavigation) {
-  ListViewState state;
+  ListView::State state;
   auto list = std::make_shared<ListView>(state);
   int cells = 0;
   list->columns({{"Name", 0, ListView::Alignment::Left,
@@ -864,4 +965,78 @@ TEST(TuiNavigationTest, FailedHostingReturnsConsumedStateAndPreservesHistory) {
   EXPECT_EQ(manager.current_location(), navigation::Location{navigation::Anchor{1}});
   ASSERT_FALSE(host.slot->empty<Payload>(&unit));
   EXPECT_EQ(host.slot->restore<Payload>(&unit)->value, 42);
+}
+
+TEST(TuiNavigationTest, StructuralHistoryPolicyPreservesForwardAndCanPushIndependently) {
+  class Owner final : public PolicyOwner {
+  public:
+    std::shared_ptr<navigation::INavigable> self{this, [](auto*) {}};
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return self;
+    }
+    std::optional<navigation::Location> resume(const navigation::Context& context) const override {
+      auto destination = context.path;
+      destination.push_back(navigation::Anchor{5});
+      return destination;
+    }
+    navigation::Target down_action(const navigation::Context& context,
+                                   navigation::HistoryPolicy policy) {
+      return target(navigation::Anchor{4}, context, navigation::EntryBehavior::Exact, policy);
+    }
+  } owner;
+  navigation::Manager manager(owner, {navigation::Anchor{1}});
+  manager.cross(owner.action({navigation::Anchor{2}}, navigation::CrossMode::Push,
+                             {manager.current_location(), 0}));
+  manager.history_back();
+  const navigation::HistoryPolicy preserve{navigation::HistoryEdit::Replace,
+                                           navigation::ForwardPolicy::Preserve};
+  const auto root = manager.current_location();
+  manager.down(
+      owner.down_action({manager.current_location(), manager.current_location().size()}, preserve));
+  const auto drawer = manager.current_location();
+  EXPECT_EQ(manager.history().size(), 2u);
+  manager.history_forward();
+  manager.history_back();
+  EXPECT_EQ(manager.current_location(), drawer);
+  manager.up(navigation::EntryBehavior::Exact, preserve);
+  EXPECT_EQ(manager.current_location(), root);
+  EXPECT_EQ(manager.history().size(), 2u);
+  manager.down(
+      owner.down_action({manager.current_location(), manager.current_location().size()},
+                        {navigation::HistoryEdit::Push, navigation::ForwardPolicy::Preserve}));
+  EXPECT_EQ(manager.history().size(), 3u);
+  EXPECT_EQ(manager.history_cursor(), 1u);
+  manager.history_forward();
+  EXPECT_EQ(manager.current_location(), navigation::Location{navigation::Anchor{2}});
+  manager.history_back();
+  manager.up(navigation::EntryBehavior::Resume, preserve);
+  auto resumed_parent = root;
+  resumed_parent.push_back(navigation::Anchor{5});
+  EXPECT_EQ(manager.current_location(), resumed_parent);
+  EXPECT_EQ(manager.history().size(), 3u);
+}
+
+TEST(TuiNavigationTest, VirtualActionsDeclareOperationEntryAndHistoryIndependently) {
+  static const navigation::UnitDeclaration unit{};
+  navigation::VirtualSubtree<int> subtree(unit);
+  const navigation::Location source{navigation::Anchor{1}};
+  const navigation::Context context{source, 1};
+  const navigation::HistoryPolicy policy{navigation::HistoryEdit::Push,
+                                         navigation::ForwardPolicy::Preserve};
+  const auto child = subtree.child(2, context, navigation::EntryBehavior::Resume, policy);
+  EXPECT_EQ(child.operation(), navigation::Operation::Down);
+  EXPECT_EQ(child.entry(), navigation::EntryBehavior::Resume);
+  EXPECT_EQ(child.history_policy().edit, navigation::HistoryEdit::Push);
+  EXPECT_EQ(child.history_policy().forward, navigation::ForwardPolicy::Preserve);
+  const auto cross =
+      subtree.cross({navigation::Anchor{3}}, context, navigation::EntryBehavior::Resume, policy);
+  EXPECT_EQ(cross.operation(), navigation::Operation::Cross);
+  EXPECT_EQ(cross.entry(), navigation::EntryBehavior::Resume);
+  EXPECT_EQ(cross.history_policy().edit, navigation::HistoryEdit::Push);
+  EXPECT_EQ(cross.history_policy().forward, navigation::ForwardPolicy::Preserve);
+  const auto defaults = subtree.cross({navigation::Anchor{3}}, context);
+  EXPECT_EQ(defaults.entry(), navigation::EntryBehavior::Exact);
+  EXPECT_EQ(defaults.history_policy().edit, navigation::HistoryEdit::Replace);
+  EXPECT_EQ(defaults.history_policy().forward, navigation::ForwardPolicy::Discard);
 }

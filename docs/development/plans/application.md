@@ -128,13 +128,13 @@ A **section** is a product area such as Logs, Memos, Todos or Settings.
 
 | Term | Meaning |
 | --- | --- |
-| Top Bar | Switches between product sections; absent on focused Record Pages |
+| Top Bar | Switches between product sections; absent on focused RecordPad Pages |
 | Browser Page | Browsing Page Type with Logs/Memos/Todos contexts, initially using Full View |
 | Location Bar | Back, Forward and the current logical path; Back does not necessarily mean Parent |
 | Query Controls | Filtering and sorting of the Entries Display without navigating to an unrelated page |
 | Entries Display | The resulting Entries; not restricted to a list or one shared layout across sections |
 | Bottom Bar | Persistent bottom region for shortcut reminders, feedback and potentially future command input |
-| Record Page | Focused Record viewing/editing page; Back and title share a row |
+| RecordPad | Focused Record viewing/editing page; Back and title share a row |
 
 **Navigation** means changing the current section, logical location or page.
 Filtering, sorting and scrolling are not navigation. Explorer highlight movement
@@ -164,10 +164,25 @@ Revisit its interaction and focus design when command support is authorized.
 "Bottom Bar" names the region without restricting it to status messages.
 These terminology decisions do not rename existing C++ interfaces by themselves.
 
+**Deferred Implementation — UI-NAV-01:** Implement Shell-level History Back (◀),
+History Forward (▶), and Contextual Back (↑, equivalent to existing Escape)
+controls in the reserved first row, available across Pages. Page-specific headers
+follow immediately below it, without an additional blank row. This Viewer layout work
+reserves the region only; it does not add controls or select new shortcuts.
+The final Shell row is reserved for a future command line and currently remains
+a bottom margin. The Metadata Drawer leaves that row, the Status Bar and the
+first Shell row uncovered; it overlays the entire Page region between them.
+
 ### Delayed loading — implemented query slice
 
-`LoadingStatus` owns its timing, display text and FTXUI rendering. The page
-provides a feedback element; the Bottom Bar only arranges it beside the Quit hint.
+`LoadingStatus` owns its timing, display text and FTXUI rendering. Pages provide
+status columns through the Navigation-independent `Page::status_columns()`
+contract; Shell forwards the active Page's columns to BottomBar, which arranges
+them using ColumnLayout beside the Quit hint. Global connection notices augment
+Page content rather than replacing it. Browser currently supplies a feedback element as its flexible column.
+RecordPad supplies informational type/context and notices instead of a separate
+footer. Info lives in the Page header beside VIEW; the Status Bar currently has no
+keyboard focus targets.
 
 TUI LoadingStatus constructor settings control the initial delay (100 ms) and completed
 `Loaded` feedback duration (1 second); these are not configuration-file settings yet.
@@ -231,24 +246,31 @@ their column alignment, with two-cell inter-column gaps.
 
 ### Logical Cursor — approved design
 
-Each active Page or Dialog maintains one valid Logical Cursor targeting a keyboard-interactable element. Arrow keys and Tab move it; Enter activates the target. Cursor, FTXUI focus, selection and activation are distinct: moving over a Browser Top Bar item must not change the active module. Mouse activation must not move or reset the Logical Cursor. Page transitions and removal of targets must leave a valid target. Text editing uses a separate insertion caret, with arrow keys directed to that caret while editing.
+Each active Page or Dialog maintains one valid Logical Cursor targeting a keyboard-interactable element. Arrow keys and Tab move it; Enter activates the target. Cursor, FTXUI focus, selection and activation are distinct: moving over a Browser Top Bar item must not change the active module. Mouse activation of commands must not move or reset the Logical Cursor. Direct text positioning updates its local reading/editing caret. Page transitions and removal of targets must leave a valid target. Text editing uses a separate insertion caret, with arrow keys directed to that caret while editing.
 
-Navigation relationships belong to each context under `app/tui/`; no global coordinate-based cursor is required. Integrate with FTXUI focus instead of creating competing focus systems. **Implemented:** the Browser Top Bar separates keyboard cursor movement from module activation; mouse activation preserves the keyboard cursor. The active module uses the configured theme's active-tab colors, while brackets mark the keyboard cursor. **Implemented:** Browser Pages compose the Top Bar and Entries Display through an FTXUI vertical focus container. Tab/Shift-Tab move between these regions; Left/Right move the tab cursor, and Up/Down move the entry cursor without wrapping. Up on the first entry returns to the Top Bar; Down from the Top Bar returns to the remembered entry. Down on the last entry stays there. The focused entry uses the configured theme's cursor-row colors and FTXUI scrolling to stay visible. Each module list retains its Record UUID and falls back to the nearest remaining position if that Record disappears. Empty, failed, or pending query results are not cursor targets. Enter does not open Records yet; mouse interaction does not move the Logical Cursor.
+Navigation relationships belong to each context under `app/tui/`; no global coordinate-based cursor is required. Integrate with FTXUI focus instead of creating competing focus systems. **Implemented:** the Browser Top Bar separates keyboard cursor movement from module activation; mouse activation preserves the keyboard cursor. The active module uses the configured theme's active-tab colors, while brackets mark the keyboard cursor. **Implemented:** Browser Pages compose the Top Bar and Entries Display through an FTXUI vertical focus container. Tab/Shift-Tab move between these regions; Left/Right move the tab cursor, and Up/Down move the entry cursor without wrapping. Up on the first entry returns to the Top Bar; Down from the Top Bar returns to the remembered entry. Down on the last entry stays there. The focused entry uses the configured theme's cursor-row colors and FTXUI scrolling to stay visible. Each module list retains its Record UUID and falls back to the nearest remaining position if that Record disappears. Empty, failed, or pending query results are not cursor targets. Enter opens Records through Exact Cross Push; mouse interaction does not move the Logical Cursor.
 
 The component tree serves as registration for component-level cursor targets, rather than a separate anchor registry or focus system. Repeated row targets stay local to each list; no Component per Record is required. Extract shared cursor helpers only when actual repeated behavior warrants it.
 
-**Deferred Implementation:** Record activation, dialogs and text editors. The reported TODOS cursor lag exposed full-list DOM construction on every redraw. Lists now materialize only clipped visible rows through `VirtualRows`, preserving the complete metadata result and FTXUI frame/scrollbar behavior. `VirtualRows` is a DOM layout primitive derived from FTXUI Node; the owning list remains a ComponentBase and owns input/cursor state. Formatting and row construction on ordinary redraws scale with viewport height rather than total results. Query decoding and result replacement still process the complete result; this does not implement Backend pagination.
+**Implemented:** Record activation and reusable Viewer alerts. RecordPad now uses one local
+title/body cursor surface shared across the three type-specific layouts. Explicit
+content addresses resolve through RecordPadContent's VirtualSubtree using the Page's
+factory; local cursor movement does not update Navigation or History. Address
+delivery waits for matching loaded content and is consumed once. See the
+[RecordPad cursor contract](../../contracts/record-pad.md#local-cursor-and-explicit-content-addresses).
+Text editors remain deferred. The reported TODOS cursor lag exposed full-list DOM construction on every redraw. Lists now materialize only clipped visible rows through `VirtualRows`, preserving the complete metadata result and FTXUI frame/scrollbar behavior. `VirtualRows` is a DOM layout primitive derived from FTXUI Node; the owning list remains a ComponentBase and owns input/cursor state. Formatting and row construction on ordinary redraws scale with viewport height rather than total results. Query decoding and result replacement still process the complete result; this does not implement Backend pagination.
 
 ## TUI ownership — implemented
 
 `TuiShell` owns the active page composition, persistent `BottomBar` and global
-Quit handling. It renders the page first, then reads its feedback through a small
-callback and renders the Bottom Bar. No generic page/event framework is added.
+Quit handling. It renders the Page first, then obtains its columns through the
+Navigation-independent `Page::status_columns()` contract and renders the Bottom Bar.
 
 `BrowserPage` owns its Browser-specific `TopBar`, active Explorer content container
-and `LoadingStatus`. TopBar retains the lazy logical Explorer children. `BrowserQueryController` coordinates asynchronous Browser queries, module
+and `LoadingStatus`. TopBar retains the lazy Explorer instances without a semantic Location; BrowserPage declares them as direct navigable children. `BrowserQueryController` coordinates asynchronous Browser queries, module
 selection, per-module result retention and relevance generations. It lives under
-`tui/logic/browser/`, separate from presentation and shared Frontend communication. `tui.cpp` wires
+`tui/pages/browser/` as supporting Page behavior, separate from rendering and
+shared Frontend communication. `tui.cpp` wires
 Backend communication, query lifetime, screen and Shell.
 
 ```text
@@ -257,28 +279,44 @@ app/{include,src}/tui/
   shell/
     tui_shell.*
     bottom_bar.*
-  logic/browser/
-    browser_query_controller.*
+  logic/
+    navigation/
+    state/
   pages/browser/
     browser_page.*
     top_bar.*
+    browser_query_controller.*
+    browse_position.hpp
     explorers/
       explorer.*
+      explorer_model.*
       logs_explorer.*
       memos_explorer.*
       todos_explorer.*
+  pages/record_pad/
+    record_pad_page.*
+    record_pad_view.*
+    record_pad_content.*
+    content/
+      log_content.*
+      memo_content.*
+      todo_content.*
   components/
     loading_status.*
 ```
 
-`layouts/` is an explicit architectural category for reusable compositions and
-arrangement rules. No current composition warrants a separate implementation,
-so no empty directory or placeholder Layout is created. Record and Settings
-Pages and global dialog overlays remain future increments, not placeholder classes.
+`layouts/` contains independently reusable arrangement/materialization primitives:
+`VirtualRows` for visible-row materialization and `ColumnLayout` for element-based
+column allocation, alignment and clipping. ListView owns list behavior and supplies
+its header/row elements. Drawer is a reusable interaction component with private
+geometry; RecordPadPage owns its metadata and navigation policy. The read-only Record
+Page and general alerts are implemented; Settings and Editor remain deferred.
 
-Frontend communication, launcher and process helpers remain at their existing
-`app/{include,src}/` paths. They are reusable communication facilities; this change
-does not relocate them or extract a speculative generic request worker.
+Reusable Frontend facilities are grouped under `app/{include,src}/frontend/` by
+connection (including Backend startup), access and time responsibilities. OS process helpers remain
+role-private in app/. Page-specific TUI view policy stays with its Page under
+`tui/pages/`; `tui/logic/` holds facilities shared across TUI contexts. These source
+boundaries do not create another worker or request queue.
 
 ### Initial runtime integration
 
@@ -375,9 +413,10 @@ transfer session Slots extend the original Phase 1 integration. The
 [architecture overview](../../architecture/system.md#navigation--phase-1-concrete-browser-integration)
 explains composition. Browser query identity now follows Root/Directory Browse,
 not AllScope or highlighted Record identity. Manager's provisional positions_
-store has been removed. Record View/Edit Pages and their activation remain deferred.
+store has been removed. The first [Record Viewer](../../contracts/record-pad.md)
+and activation are implemented; Editor and explicit close lifecycle remain deferred.
 
-- **NAV-ANCHOR:** Reconsider/replace the immutable Browser/TopBar/Logs Root History
+- **NAV-ANCHOR:** Reconsider/replace the immutable Browser/Logs Root History
   Start when Main Page is designed. It remains separate from mutable deque entry
   zero. Confirmed-invalid History skipping requires an explicit validity contract;
   transient failures must not discard historical entries.
@@ -385,5 +424,117 @@ store has been removed. Record View/Edit Pages and their activation remain defer
   deeper paths or copying become a measured issue.
 - **Deferred:** choose and implement a dedicated History Back keybinding, separate
   from Escape/Contextual Back. No Forward shortcut is required.
-- **Deferred:** column display priorities, Record Pages, maintenance controls,
+- **Deferred:** column display priorities, Record Editor, maintenance controls,
   bounded reconnection and the remaining editor/buffer/recovery follow-ups.
+
+### Record alerts — design baseline and implementation follow-ups
+
+#### Classified implementation TODOs
+
+Categories follow the [TODO convention](../../engineering/coding.md#todo-classification).
+These are required functionality for the indicated scope, not optional polish.
+Editor and maintenance gates do not expand the first Viewer milestone. No confirmed
+implementation defect is established by this design list.
+
+| TODO ID | Category | Status / gate | Completion condition |
+| --- | --- | --- | --- |
+| ALERT-01 | Required functionality | Implemented for the first Viewer; retain contract during extensions | Provide the general non-Navigable alert component, declared dismissal, focus takeover/restoration, safe action emphasis and Escape consumption without navigation fallthrough. |
+| ALERT-02 | Required functionality | Implemented with Dismiss-only actions; further actions gated below | Present actual Load errors, distinguish initial failure from failed reload, retain clear failed/stale views, and support Dismiss without implying resolution. Unfinished actions stay hidden. |
+| ALERT-03 | Required functionality | Design decision needed; before exposing Go Back or Close Record | Define exact navigation destinations/operations, Record close versus temporary departure, cancellation, and lifecycle when leaving RecordPadPage. Keep History Locations independent of preserved interaction state. |
+| ALERT-04 | Required functionality | Design decision needed; before exposing Review Refresh… | Define scan scope, cost confirmation, execution and completion behavior; no scan starts from the initial alert. |
+| ALERT-05 | Required functionality | Implemented for Load errors and known content invalidations; broader exception workflows remain gated | Apply known ordinary content changes with a restrained notification and no acknowledgment gate; distinguish invalidation from a detected error requiring an alert. |
+| ALERT-06 | Required functionality | Detailed Editor design needed; before Editor delivery | Implement Save/Discard/Cancel close handling and mutation-outcome alerts, preserving drafts/evidence and preventing unsafe resubmission or closure on uncertain Save. |
+| ALERT-07 | Future improvement | Workflow undesigned; reconsider with Editor recovery needs | Design Inspect Stored Record and its navigation/draft isolation before exposing it. It is not a prerequisite for the first Viewer or a substitute for required mutation failure handling. |
+| DRAWER-01 | Required functionality | Implemented | Text addresses are virtual children of the stable Content parent. Info opens Content's Metadata child without reapplying a stale Text address; close/Escape uses Up + Resume to the live or restored text position. History remains Exact, Drawer actions replace/preserve Forward, and reconstruction is resolved before commit. |
+| VIEWER-COPY-01 | Required functionality | Native compatibility verification needed; before claiming supported-terminal copying | Verify selection-release copying on supported terminal/multiplexer combinations, document permission/settings limitations, and discuss any required fallback. OSC 52 implementation and encoding tests alone do not establish clipboard delivery. |
+
+The wording below records the intended options even where their TODO remains open.
+Future configurable alert styling or extra recovery conveniences are improvements;
+the required error handling above must not be postponed as optional visual polish.
+
+#### Component boundaries and wording baseline
+
+Alerts are general reusable, non-Navigable UI components. They take interaction
+temporarily without changing Current Location or History, and need no independent
+preservation Slot. The caller supplies text, actions and dismissal policy; the
+component manages presentation, focus and buttons. It does not choose navigation,
+close Records or perform Backend operations. Escape dismisses/cancels the alert
+when permitted, without also reaching contextual navigation; dismissal restores
+underlying focus. This differs from the Metadata Drawer, which is a semantic
+child that History may restore.
+
+The following text and action intentions are the design baseline, not implemented
+workflows or authorization to expose unfinished actions. Before adding an action,
+resolve its navigation, lifecycle and Backend consequences. Initial Viewer errors
+may offer only Dismiss and retain a clear failed-load view when no content exists.
+
+| Situation | Message intention | Planned actions; preferred action first |
+| --- | --- | --- |
+| Initial Load fails temporarily | **Couldn't open Record.** Explain the actual connection/access failure. | Retry; Go Back |
+| Record not found | **Record unavailable.** This Record could not be found. | Go Back |
+| Record data cannot be read | **Couldn't read Record.** Explain the specific malformed-data, unsupported-version or identity problem in plain language. No automatic repair. | Go Back; Details |
+| Stale Catalog locator | **Record location is out of date.** Folio could not load it using its recorded location. | Go Back; Review Refresh… |
+| Reload fails after content was displayed | **Couldn't update this view.** Previously loaded content remains visible and may be outdated. | Retry; Dismiss |
+| Save outcome uncertain | **Save could not be confirmed.** Your draft is retained. The stored Record may already contain these changes. | Return to Editor; Inspect Stored Record (workflow undesigned; do not expose yet) |
+| Save durable, Catalog synchronization failed | **Record saved, but Catalog synchronization failed.** Saving again is unnecessary. | Dismiss; Review Refresh… |
+
+Normal Folio content changes instead use a restrained, nonmodal **Record updated**
+notification, with content updated without waiting for acknowledgment. Successful
+Refresh invalidation alone does not establish corruption or misuse. Detected
+errors require an alert describing the actual problem. No external-file monitoring
+is required; undetected out-of-band edits receive no special handling. Notification
+and error interpretation must follow [Access](../../contracts/access.md),
+[Push semantics](../../contracts/ipc.md) and
+[mutation outcomes](../../contracts/mutations.md#results-and-evidence).
+
+Action labels have distinct meanings:
+
+- **Go Back:** navigate to a previously defined destination. Its exact operation,
+  destination and whether it closes the Record require design before implementation.
+- **Cancel:** abandon the pending action and stay at the existing destination.
+- **Close Record:** explicitly end the logical Record session.
+- **Dismiss:** close the alert only; do not imply resolution or discard a Draft.
+
+One safe, recommended action receives primary visual emphasis; destructive actions
+use danger styling. Meaning must remain clear without color. Expensive scans and
+uncertain retries must not gain default emphasis merely as possible remedies.
+
+**Review Refresh…** opens a separate confirmation, never an immediate scan:
+
+> **Scan to rebuild the Catalog?** Folio will scan **[actual scope]** and rebuild
+> its metadata Index. This may take some time. It does not repair Record contents.
+
+Actions: **Cancel**, **Scan [scope]**. Scoped versus full-repository scan must be
+explicit. Scope selection, execution and completion behavior remain deferred.
+
+For contextual exit from an unsaved Editor, the planned confirmation is:
+
+> **Save changes before closing this Record?** Your changes have not been saved.
+
+Actions: **Save and Close** (preferred), **Discard Changes and Close** (danger),
+**Cancel**. Save closes only after confirmed success; Cancel/Escape leaves the
+Editor open. Detailed Editor implementation remains deferred. Dismissing a failed
+reload leaves a small **View may be outdated** indicator; an uncertain Save retains
+the Draft and a **Save unconfirmed** status. Alert dismissal, Draft deletion and
+resolution are separate.
+
+Before implementation, clarify Record close/temporary-departure behavior and the
+consequences of leaving RecordPadPage. UI destruction alone does not mean closure.
+History owns explicit Locations independently of preservation's interaction state;
+closing need not remove History destinations. Removing Forward entries must not
+automatically be equated with closing Records without an agreed lifecycle rule.
+
+
+### Shared Frontend time — current boundary and deferred policy
+
+`frontend/time/date_time.*` provides calendar-date text and explicit OS-local
+minute-resolution time/date-time conversion for TUI, CLI and future GUI callers.
+It accepts dates/instants rather than silently ignoring TimestampContext fields,
+and returns no value on conversion failure. Each UI owns its display choices and
+failure placeholder. This is the initial part of shared Frontend time handling;
+user-selected timezone conversion and configuration are not implemented.
+
+| TODO ID | Category | Status / gate | Completion condition |
+| --- | --- | --- | --- |
+| TIME-01 | Required functionality | Design needed; before configurable timezone display | Define shared Frontend timezone selection, treatment of stored versus display timezone, and configuration/error behavior; implement agreed conversion policy without changing date-only domain meanings. |
+| TIME-02 | Required functionality | Deferred; before displaying original-context clock times in the Metadata Drawer | Implement shared Frontend timezone-aware timestamp formatting, including supported identifiers, invalid/unknown-zone behavior and original versus display context. Then replace Drawer Time and timestamp-valued Due Date placeholders with correctly contextualized values; retain stored timezone/location. Do not implement this inside TUI or pair OS-local times with unrelated stored zones. |

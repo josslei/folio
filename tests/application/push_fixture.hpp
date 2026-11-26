@@ -1,6 +1,6 @@
 #pragma once
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include <folio/ipc/application_codec.hpp>
 #include <condition_variable>
 #include <mutex>

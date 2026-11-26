@@ -1,6 +1,6 @@
 #include "tui/pages/browser/explorers/logs_explorer.hpp"
-#include "tui/logic/ui_services.hpp"
-#include "tui/formatting/date_time.hpp"
+#include "tui/shell/ui_services.hpp"
+#include "frontend/time/date_time.hpp"
 namespace folio::tui {
 std::shared_ptr<navigation::INavigable>
 LogsExplorer::construct(const navigation::ConstructionContext& context) {
@@ -27,8 +27,9 @@ std::string LogsExplorer::record_cell(std::size_t index, int column) const {
     if (index &&
         std::get<core::LogMetadata>(record_items()[index - 1]).log_date.date == value.log_date.date)
       return "";
-    return formatting::date_text(value.log_date.date);
+    return application::time::date_text(value.log_date.date).value_or("—");
   }
-  return column == 1 ? formatting::time_text(value.created.timestamp) : value.title;
+  return column == 1 ? application::time::local_time_text(value.created.timestamp).value_or("—")
+                     : value.title;
 }
 } // namespace folio::tui

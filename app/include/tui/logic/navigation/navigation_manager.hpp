@@ -16,7 +16,8 @@ namespace folio::tui::navigation {
 /// keep them alive during use, and durable paths contain semantic anchors only.
 class Manager {
 public:
-  /// changed runs after successful commit, including initial activation. It may
+  /// changed runs after every successful commit, including equal destinations
+  /// and initial activation. Result::Unchanged describes Location equality only. It may
   /// initiate asynchronous queries, but must not initiate another transition.
   /// Optional construction services must outlive Manager.
   Manager(INavigable& shell, Location history_start,
@@ -28,8 +29,9 @@ public:
   const auto& history() const { return history_; }
   std::size_t history_cursor() const { return cursor_; }
   Result down(const Target& target);
-  Result up();
-  /// Execute the destination and Push/Switch mode declared together by the UI.
+  /// Parent resolution remains structural; continuation and History are explicit policies.
+  Result up(EntryBehavior entry = EntryBehavior::Exact, HistoryPolicy history = {});
+  /// Execute the Cross destination, entry behavior and History policy declared by the UI.
   Result cross(const Target& target);
   Result history_back();
   Result history_forward();
@@ -38,10 +40,9 @@ public:
   Result contextual_back();
 
 private:
-  Result transition(Location target, std::optional<CrossMode> mode = {},
+  Result transition(Location target, HistoryPolicy history = {},
                     std::optional<std::size_t> history_cursor = {},
-                    EntryBehavior entry = EntryBehavior::Exact,
-                    ForwardPolicy forward = ForwardPolicy::Discard);
+                    EntryBehavior entry = EntryBehavior::Exact);
   struct ResolvedLevel {
     std::weak_ptr<INavigable> object;
   };

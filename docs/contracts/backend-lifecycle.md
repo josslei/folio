@@ -44,15 +44,15 @@ ownership and lifecycle live in `server/src/runtime/`. Shared IPC primitives and
 protocol codecs live in `lib/`. Each module owns its headers; only the
 [dispatcher](../../app/src/main.cpp) consumes both role entry points. Presentation
 stays in `app/src/tui/`. Public read operations, Browser navigation and Push query
-invalidation are implemented. CLI operations, Directory navigation, Record
-Viewer/Editor workflows, maintenance controls, buffers and bounded reconnection
-remain deferred.
+invalidation, Directory browsing and the read-only Record Viewer are implemented.
+CLI operations, Record Editor/close workflows, maintenance controls, buffers and
+bounded reconnection remain deferred.
 
 `app/src/main.cpp` uses a preliminary CLI11 parser to detect private `--backend-process`, allowing unrelated arguments and disabling help handling.
 If present anywhere, all other arguments are ignored. The switch is absent from
 help. Otherwise CLI11 parses normal Frontend arguments.
 CLI11 handles help, invalid arguments and parser exit statuses; no separate
-execution parser or request model is maintained. Frontend launch lives in app/src/frontend/backend_launcher.cpp, OS process mechanisms in
+execution parser or request model is maintained. Frontend launch lives in app/src/frontend/connection/backend_launcher.cpp, OS process mechanisms in
 app/src/process.cpp, Backend entry in server/src/backend.cpp, and exclusive
 ownership in server/src/runtime/repository_ownership.cpp. Unrecognized/incomplete arguments fail before opening
 the TUI. This argument
@@ -63,7 +63,7 @@ current executable through private OS helpers and starts it with only
 Successful launch means process creation, not ownership or readiness.
 
 `ConnectionSession::connect()` and `connect_or_start_backend()` establish an owned
-Frontend session in `app/src/frontend/runtime/connection_session.cpp`. `BackendConnectionHandle`
+Frontend session in `app/src/frontend/connection/connection_session.cpp`. `BackendConnectionHandle`
 takes exclusive session ownership and exposes asynchronous typed Application
 calls; its session executes blocking IPC on the Request Worker.
 These Frontend facilities are reusable by a future GUI. The TUI holds a session during its lifetime; it does not implement process

@@ -1,6 +1,6 @@
 #include "tui/pages/browser/explorers/memos_explorer.hpp"
-#include "tui/logic/ui_services.hpp"
-#include "tui/formatting/date_time.hpp"
+#include "tui/shell/ui_services.hpp"
+#include "frontend/time/date_time.hpp"
 namespace folio::tui {
 std::shared_ptr<navigation::INavigable>
 MemosExplorer::construct(const navigation::ConstructionContext& context) {
@@ -24,7 +24,8 @@ template <> const navigation::Description& navigation::description<MemosExplorer
 std::string MemosExplorer::record_cell(std::size_t index, int column) const {
   const auto& value = std::get<core::MemoMetadata>(record_items()[index]);
   if (column == 0) return value.title;
-  if (column == 2) return formatting::timestamp_text(value.modified);
+  if (column == 2)
+    return application::time::local_timestamp_text(value.modified.timestamp).value_or("—");
   std::string tags;
   for (const auto& tag : value.tags) {
     if (!tags.empty()) tags += ", ";

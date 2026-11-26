@@ -18,13 +18,16 @@ work also consult the affected module instructions through the root index.
   buffers and outcome distinctions when changing future error presentation.
 
 - Keep TUI page/navigation/display state under `tui/`, even without FTXUI calls.
-  Only genuinely GUI-reusable communication belongs outside it. Follow the
+  Reusable Frontend operations, communication and time/timezone functionality
+  belong under `frontend/`. UI-specific display choices stay with their consumer. Follow the
   [Shell/Page/Layout/Component boundaries](../docs/architecture/system.md#frontend-and-tui-organization);
   keep page-specific headers and controls local rather than creating universal UI abstractions.
 
-- Substantial TUI-specific nonvisual behavior belongs under `tui/logic/`; small
-  presentation-local state may stay with its component. Code boundaries do not
-  introduce threads or duplicate UI state in the communication runtime.
+- `tui/logic/` holds facilities shared across TUI contexts, such as Navigation and
+  State Preservation. Page-specific behavior, including Browser queries, Explorer
+  models and RecordPad Load coordination, stays with its Page under `tui/pages/`, even
+  when nonvisual or session-lived. Code boundaries do not introduce threads or
+  duplicate UI state in the communication runtime.
 
 - TUI visual elements use `ftxui::ComponentBase` and compose child Components by default.
   Document a specific reason for exceptions; nonvisual helpers need no component base.

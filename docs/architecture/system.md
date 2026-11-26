@@ -200,9 +200,11 @@ Formal Application APIs begin here; private Storage classes/errors/callbacks/han
 
 ```text
 app/                         Frontend-only code
-  include/frontend/          Backend launcher
-    runtime/                 BackendConnectionHandle, ConnectionSession
-  include/tui/               TUI presentation and interaction
+  include/frontend/          Reusable Frontend facilities
+    connection/              Backend launch/connect, session and typed request APIs
+    access/                  Record identity and Load helpers
+    time/                    Shared Frontend date/time and timezone functionality
+  include/tui/               TUI-specific logic, presentation and interaction
   src/                       Frontend implementations
   src/main.cpp               Shared dispatcher (explicit ownership exception)
 server/                      Backend-only code
@@ -282,7 +284,7 @@ Frontend session                         Backend session
 Both connections share one lifetime and editing identity. Push I/O and receipt ACKs
 remain independent of Request transfers and UI processing. Request-time events are
 retained until result delivery; the UI event loop applies the result before retained
-invalidations. Browser query invalidation is integrated; Record Viewer/Editor reactions
+invalidations. Browser query invalidation and read-only Viewer reloads are integrated; Editor reactions
 and reconnection remain deferred. Report attempts sanitized fatal availability delivery with a bounded
 window; Finish terminates sessions before Catalog finalization. The
 [IPC contract](../contracts/ipc.md#push-notifications-and-session-ownership) owns
@@ -313,7 +315,13 @@ follows execution termination. Destruction order keeps borrowed services alive.
 
 **Implemented baseline and approved extension boundaries:** reusable Frontend
 facilities are those a completely different GUI would actually reuse, principally
-Backend communication, Application exchanges, Push receipt and transport handling.
+Backend communication, Application exchanges, Push receipt, transport handling,
+and shared time/timezone functionality.
+Frontend is not only a collection of shared helpers: it owns interface-independent
+execution and communication lifecycle. BackendConnectionHandle/ConnectionSession
+already centralize asynchronous request execution and completion delivery. A UI
+calling that API does not need another job manager or forwarding controller;
+result applicability and presentation state remain with the UI owner.
 They remain in `app/`, never shared runtime `lib/`. TUI navigation, history,
 module selection, cached display state, logical cursor/focus, keyboard commands,
 sorting presentation and responsive layout belong under `app/tui/` (in practice,
@@ -321,55 +329,155 @@ matching `app/include/tui/` and `app/src/tui/`), even without FTXUI calls.
 
 | Category | Responsibility |
 | --- | --- |
-| `logic/` | Substantial TUI-specific state and behavior, independent of rendering: Browser query selection, relevance, invalidation and deferred reload |
-| `shell/` | Application-wide composition: active page, persistent Bottom Bar, global Quit handling and future overlays; no Record-specific rules |
-| `pages/` | Major navigation contexts and their local state/controls: Browser and Record; Settings is a future Browser Section |
-| `layouts/` | Reusable composition/arrangement rules extracted when independently useful; no navigation ownership implied |
-| `components/` | Reusable localized UI elements; elements used only by one page stay beside that page |
-| `formatting/` | Shared presentation text conversion, such as local date/time display; no Page or navigation ownership |
+| `logic/` | Facilities shared across TUI contexts: Navigation and session-level State Preservation |
+| `shell/` | TUI session composition and integration: active page, persistent Bottom Bar, global Quit, construction services and clipboard output; no Record-specific rules |
+| `pages/` | Major navigation contexts and their supporting behavior, state and controls, including Browser queries, Explorer models and Record view policy; Settings is a future Browser Section |
+| `layouts/` | Independently reusable placement or materialization mechanisms for supplied content; no domain meaning, interaction policy or navigation ownership |
+| `components/` | Reusable UI units with presentation/interaction responsibilities and their supporting types; components may use layouts internally |
 
 ```text
 TuiShell
+  Reserved global Navigation row (controls deferred)
   Active Page: BrowserPage
     Browser-specific TopBar
     Active Explorer (ordinary FTXUI content container)
     LoadingStatus (reusable TUI component)
-  BottomBar
+  BottomBar (Page-supplied ColumnLayout columns + global Quit)
+  Bottom margin
   Dialog Overlay (future; no placeholder implementation)
 ```
 
-Code organization does not define thread organization. `logic/` runs on the TUI
-Event Loop thread; moving a controller introduces no worker, event loop, service
-or queue. Presentation depends on TUI logic, which uses the shared Frontend runtime
-for Backend Application requests. Components need not pass through every layer.
+Shell hosts the shared Status Bar but does not own the state it displays.
+`Page` in `tui/pages/page.hpp` is a small presentation contract independent of
+Navigation and State Preservation. Every hosted Page implements `status_columns()`;
+Shell asks the active Page through that contract after rendering its content,
+without selecting status behavior by concrete Page type. Browser supplies its
+feedback column; RecordPad supplies informational type/context and notices.
+The Status Bar currently has no keyboard focus targets; RecordPad's Info control
+lives in its Page header beside VIEW. BottomBar uses ColumnLayout
+for width allocation, alignment and clipping, and appends global Quit.
+Connection-wide notices are supplied separately by the session composition code
+and augment Page columns rather than replacing them. No callback through Shell
+is required to obtain Page feedback. RecordPad has no separate footer.
+Shell reserves a first navigation row; Page content follows immediately below it.
+Future Back/Forward/Contextual Back controls belong there across all Pages; Page
+headers retain their domain type/mode information. Column display priority remains
+deferred.
+
+Code organization does not define thread organization. TUI logic and Page
+controllers run on the TUI Event Loop thread; separating a controller introduces
+no worker, event loop, service or queue. Pages use shared TUI facilities and
+reusable Frontend APIs for Backend Application requests. Components need not pass
+through every layer. Nonvisual behavior and session lifetime do not make
+Page-specific code a shared facility.
 The communication runtime remains independent of FTXUI and UI state.
 
+`app/include/frontend/` contains capabilities usable by TUI, CLI and a future GUI.
+Every header is grouped by responsibility, with matching source directories in
+`app/src/frontend/`:
+
+| File | Responsibility | State boundary |
+| --- | --- | --- |
+| `connection/backend_launcher.hpp` | Start the Backend process | Launch success does not imply connection or readiness |
+| `connection/connection_session.hpp` | Establish the session; own Request and Push workers, streams, receipt/ACK and completion handoff | Communication lifecycle and work only; no view policy |
+| `connection/backend_connection_handle.hpp` | Typed asynchronous Application requests and result delivery | Owns its session; no selected Page, Record or displayed snapshot |
+| `access/record_ref.hpp` | Type-and-ID identity for Record operations | No physical locator, navigation path or UI pointer |
+| `access/record_loader.hpp` | Dispatch identity-based Record Loads and return owning snapshots with warnings/errors | No cache, selection, retry queue or invalidation policy |
+| `time/date_time.hpp` | Calendar-date text and explicitly OS-local time conversion | Returns conversion failure without choosing UI placeholders; timezone selection remains deferred |
+
+`connection/` groups Backend launch, connection establishment and session/request
+execution. Its launcher remains a distinct interface: process creation does not
+establish readiness, and connection setup accepts an injected launcher. Reusable
+operation helpers belong under `access/`. Shared time/date conversion belongs
+under `time/`, along with future timezone functionality. UI callers choose which
+values/forms to display and how to present conversion failures. All reusable
+Frontend headers use these responsibility groups. OS process mechanisms remain
+role-private in `app/include/process.hpp`; shared Application contracts and IPC
+primitives remain in `lib/`.
+
+RecordPadPage is one logical unit across View/Edit modes, with one Navigation
+registration and one session preservation Slot. It owns source selection, the
+last Load result, applicability generations and a latest pending intention. It
+calls the existing Frontend Load API; BackendConnectionHandle/ConnectionSession
+already own request execution and delivery. There is no separate load controller,
+job manager or additional request queue. Page destruction transfers its source
+result and reading offsets into its Slot; reconstruction consumes that payload
+and revalidates restored content after activation. Weak callbacks do not update a
+destroyed Page; request execution itself is not transferred or cancelled.
+
+The Page composes RecordPadView and the shared RecordPadContent, both under
+`pages/record_pad/`. RecordPadContent accepts mode-specific content and metadata
+bodies and owns the header, Drawer composition, local focus and alerts. It has no
+independent Navigation identity or preservation Slot. Future Edit can use the same UI while
+providing different bodies; View is not its base class, and no empty Edit layer
+is implemented. RecordPadView selects the separate LogContent, MemoContent and
+TodoContent bodies under `pages/record_pad/content/`. These own type-specific layout composition
+without additional Navigation identities or Slots. Log emphasizes its calendar
+date, Memo its document title, and Todo its task fields and completion summary.
+RecordMetadata composes type-specific read-only fields, wrapping values/tags and
+independent scrolling inside the shared Drawer. The Page supplies its scroll state
+and asynchronously resolves Directory names through the Frontend connection.
+The Drawer overlays the complete Page, including its header. Only the reserved
+first Shell row and the last two Shell rows (Status Bar and future command line,
+currently a bottom margin) remain uncovered. The underlying Page layout does not
+reflow. Original-context timestamp display awaits shared Frontend timezone support;
+see TIME-02 in the Frontend plan.
+RecordPadContent supplies common type/mode chrome and the Info control rendered
+in its Page header. It owns `VirtualSubtree<RecordPadContent::Position>` for
+Record content addresses and the Metadata child; the Page delegates virtual
+resolution while retaining the sole factory and preservation identity.
+Title/body coordinates belong to a virtual Text child beneath the stable Content
+anchor, alongside the Metadata child. They are not independent UI units.
+Content Resume supplies that Text child from the selected Record's live or restored
+state. Drawer close uses Up + Resume; exact History entry still applies its saved
+child address. Shared `RecordText` interaction keeps one local title/body cursor surface
+across the three layouts. Ordinary cursor/focus movement does not run Navigation;
+explicit entry addresses apply once when matching content is available. The
+[RecordPad contract](../contracts/record-pad.md#local-cursor-and-explicit-content-addresses)
+defines entry, preservation and exact History behavior.
+
 `BrowserQueryController` owns derived query/cache identity, cached results, relevance
-generations and deferred reload intentions. Navigation Manager owns the active Section. It lives under `tui/logic/browser/`.
-Navigation, Browser and future Editor/Draft state belong to the TUI, with one
-owner rather than copies synchronized with the communication runtime. Push
+generations and deferred reload intentions. It lives under `tui/pages/browser/`.
+Navigation Manager owns the active Section. Shared Navigation and State
+Preservation live under `tui/logic/`; Browser and Record-specific behavior,
+including future Editor/Draft state, stays with its Page. Each has one owner
+rather than copies synchronized with the communication runtime. Push
 relevance and reload decisions are TUI behavior, not transport responsibilities.
 Finish outstanding requests while controller completion targets remain alive.
 
-Organize by responsibility, not inheritance alone: substantial nonvisual TUI
-behavior belongs in `logic/`; small tightly coupled state stays with its visual
-owner. Page composition, Shell, layouts and presentation components retain their
-existing responsibilities. LoadingStatus remains a visual timing/presentation
-component. This separation serves current maintainability, not a speculative GUI
-framework; it adds no MVC/MVVM infrastructure, event bus or dependencies.
+Apply the [module-boundary conventions](../engineering/coding.md#responsibility-and-module-boundaries)
+when extending these categories. The following examples describe the current
+ownership split. LoadingStatus remains a visual timing/presentation component.
+
+`ListView::State` is part of ListView's public API and is declared in its component
+header. Consumers own and preserve the payload; it has no separate state module.
+ExplorerModel uses that value type without owning or constructing a ListView.
+`shell/ui_services.hpp` is the shared construction contract between Shell and UI
+factories. It is independent because those parties exchange the contract without
+requiring a live Shell object. It introduces no controller or service registry.
+`TuiShell::copy_selection()` owns automatic selection-copy output; OSC52 encoding
+is private implementation, not a separate clipboard or terminal module.
 
 Browser is one **Page Type** with Logs/Memos/Todos module contexts. A **Page
 Instance** is a concrete page and its state, while a **context** identifies the
-module or Record. Record viewing/editing are modes of one Record Page Type.
+module or Record. Record viewing/editing are modes of one RecordPad Page Type.
 These distinctions do not impose inheritance or identical layouts on variants.
 The Browser header switches modules; the future Record header provides Back,
 Title and Metadata Drawer control. They need no universal Top Bar abstraction.
 
-Layouts are introduced selectively: an `hbox` or `vbox` does not justify another
-class/file. The source tree follows responsibility and locality, not a one-to-one
-mapping to the FTXUI component tree. There are currently no extracted reusable
-Layouts, so `layouts/` has no empty directory. Existing target boundaries remain
-unchanged; no shared UI framework or new build target is introduced.
+Layouts and components have different responsibilities. Components provide coherent
+UI behavior: ListView, TextView, Alert and Drawer. Their supporting state belongs
+in their API, and private geometry stays in their implementation. A layout only
+arranges or materializes supplied content. `VirtualRows` materializes visible
+rows; `ColumnLayout` allocates widths, alignment, spacing and clipping for supplied
+FTXUI elements. Neither owns list interaction. ListView supplies text elements
+for its headers and visible rows; ColumnLayout has no ListView or Record dependency.
+
+`Drawer` owns panel presentation, local focus, close requests and responsive overlay
+geometry. The caller supplies content and sizing, decides visibility and interprets
+closure. RecordPadPage supplies metadata and translates close requests into semantic
+Structural Up; Drawer has no Navigation identity. Its geometry remains private.
+Further layout extraction follows the linked module-boundary conventions.
 
 ### Navigation — Phase 1 concrete Browser integration
 
@@ -379,25 +487,35 @@ preservation Slots. The [browsing contract](../contracts/browsing.md) owns the
 current guarantees and deferred boundaries.
 
 ```text
-Shell (stable host; owns Navigation Manager)
-  BrowserPage (non-visitable structural Page)
-    TopBar
-      LogsExplorer / MemosExplorer / TodosExplorer
-        typed positions, resolved by the same Explorer
+BrowserPage (unique tree root; non-visitable structural Page)
+  LogsExplorer / MemosExplorer / TodosExplorer (Section Roots on TopBar)
+    typed positions, resolved by the same Explorer
+
+RecordPadPage (another unique tree root)
+  Record Content
+    Metadata Drawer
 ```
 
-This is the semantic hierarchy, not the FTXUI object tree. BrowserPage composes
-TopBar and an ordinary FTXUI content container beside one another. TopBar retains
-its lazy logical Explorer children; BrowserPage mounts the selected Explorer.
+Navigation is a forest of Page-rooted semantic trees. Shell is the stable host
+and owns Navigation Manager; it is not their semantic parent. The first Location
+segment uniquely identifies a Page root, regardless of UI-instance lifetime.
+BrowserPage composes TopBar and an ordinary FTXUI content container beside one
+another. TopBar retains lazy Explorer instances without implementing INavigable;
+BrowserPage declares, resolves and hosts these direct semantic children. Exact
+Explorer Root activation focuses its TopBar section, while descendant activation
+focuses its content. TopBar remains a separate state-preservable UI unit using a
+stable BrowserPage-supplied identity. BrowserPage mounts the selected Explorer.
 Each Explorer composes a non-Navigable ListView and owns domain behavior. No
 additional browsing UI layer is introduced. Record viewing/editing remain modes
-of one future Record Page Type.
+of one RecordPad Page Type; the [read-only Viewer](../contracts/record-pad.md)
+is implemented and editing remains deferred.
 
-Page-local UI declarations stay under `pages/browser/`. Each Explorer owns a
-nonvisual `ExplorerModel` under `logic/browser/` for its live browsing payload,
-position interpretation and reconciliation. Browsing position values live there
-as well; concrete UI registration adapters remain on Explorer. Shared display
-date/time formatting lives under `tui/formatting/`.
+Browser-specific declarations and behavior stay under `pages/browser/`.
+Each Explorer owns a nonvisual `ExplorerModel` under `pages/browser/explorers/`
+for its live browsing payload, position interpretation and reconciliation.
+`BrowsePosition` lives under `pages/browser/`, where it is used by TopBar and
+Explorers; concrete UI registration adapters remain on Explorer. Shared date/time conversion lives under `frontend/time/`; UI-specific display
+choices remain in the consuming Page or Explorer.
 
 Manager owns Current Location, independent Location-valued History entries and
 the History cursor. Owner declarations issue Target values; Anchor equality
@@ -422,7 +540,7 @@ remains authoritative in Manager. See the contract for exact History restoration
 Directory entry versus opened scope, invalid-destination reconciliation and
 exception behavior.
 
-**TODO(Navigation), NAV-ANCHOR:** Reconsider/replace Browser/TopBar/Logs Root as
+**TODO(Navigation), NAV-ANCHOR:** Reconsider/replace Browser/Logs Root as
 History Start when Main Page is designed. It is a separate immutable fallback,
 not a protected first mutable History entry.
 
@@ -492,13 +610,13 @@ submission and completion work must also remain small. See the authoritative
 [Frontend responsiveness rule and outstanding verification](../development/plans/application.md#frontend-responsiveness--approved-rule).
 
 UI-independent session, connection and launch code lives under matching
-`app/include/frontend/` and `app/src/frontend/` directories. Their `runtime/`
-subdirectories contain BackendConnectionHandle and ConnectionSession; worker code
-remains inside the session implementation. Backend launching stays directly under
-`frontend/`. Generic process helpers remain at the app root; presentation stays
-under `tui/`.
+`app/include/frontend/connection/` and `app/src/frontend/connection/` directories.
+Worker code remains inside ConnectionSession; BackendConnectionHandle exposes
+asynchronous operations and completion delivery. Record Load dispatch lives under
+`frontend/access/`. Generic process helpers remain at the app root; presentation
+and UI-consumer state stay under `tui/`.
 
-`app/include/frontend/runtime/backend_connection_handle.hpp` defines UI-independent
+`app/include/frontend/connection/backend_connection_handle.hpp` defines UI-independent
 `BackendConnectionHandle`, which owns one `ConnectionSession` and exposes all typed
 asynchronous request APIs. The session owns both connections and workers. There is
 no separate request-sender class or duplicate synchronous Application API.
@@ -542,7 +660,7 @@ update TUI state / render
 
 The Request Worker and Push Notification Worker are sibling session-owned execution
 resources. Session declarations and implementation live in
-`app/include/frontend/runtime/connection_session.hpp` and its matching source.
+`app/include/frontend/connection/connection_session.hpp` and its matching source.
 
 A dedicated FTXUI communication Wakeup event consumes explicit completion, Push
 Notification and session-change flags. Keyboard, mouse, loading timers and rendering

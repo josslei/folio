@@ -1,8 +1,9 @@
 #include "tui/tui.hpp"
-#include "frontend/runtime/backend_connection_handle.hpp"
-#include "tui/logic/browser/browser_query_controller.hpp"
+#include "frontend/connection/backend_connection_handle.hpp"
+#include "tui/pages/browser/browser_query_controller.hpp"
 #include "tui/pages/browser/browser_page.hpp"
 #include "tui/shell/tui_shell.hpp"
+#include "tui/components/text_view.hpp"
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -35,18 +36,27 @@ int folio::tui::run() {
                                                [&] { screen.PostEvent(frontend_work); });
   auto query_owner = std::make_shared<folio::tui::BrowserQueryController>(backend);
   auto& queries = *query_owner;
-  std::shared_ptr<BrowserPage> page;
   bool available = true;
   auto component = std::make_shared<TuiShell>(
-      queries, [&] { screen.PostEvent(Event::Custom); },
-      [&page, &backend, &available, &scheme] {
+      queries, [&] { screen.PostEvent(Event::Custom); }, [&] { screen.Exit(); }, scheme, &backend,
+      [&backend, &available, &scheme]() -> Element {
         if (!backend.connected()) return text("Disconnected") | color(scheme.error());
         if (!available) return text("Backend unavailable") | color(scheme.error());
-        return page->feedback();
-      },
-      [&] { screen.Exit(); }, scheme);
-  page = std::dynamic_pointer_cast<BrowserPage>(component->page());
+        return {};
+      });
+  bool selecting = false;
+  bool selection_finished = false;
   auto events = CatchEvent(component, [&](Event event) {
+    if (event.is_mouse() && event.mouse().button == Mouse::Left) {
+      if (event.mouse().motion == Mouse::Pressed) {
+        selecting = true;
+        selection_finished = false;
+      }
+      if (event.mouse().motion == Mouse::Released && selecting) {
+        selecting = false;
+        selection_finished = true;
+      }
+    }
     if (event != frontend_work) return false;
     const auto work = backend.take_pending_work();
     if (work.completion) {
@@ -63,11 +73,15 @@ int folio::tui::run() {
         std::visit(
             [&](const auto& notice) {
               using Notice = std::decay_t<decltype(notice)>;
-              if constexpr (std::is_same_v<Notice, application::RecordChangeNotice>)
+              if constexpr (std::is_same_v<Notice, application::RecordChangeNotice>) {
                 reload |= notice.metadata;
-              else if constexpr (std::is_same_v<Notice, application::CatalogChangeNotice>)
+                if (notice.metadata || notice.content) component->invalidate_record(notice.id);
+              } else if constexpr (std::is_same_v<Notice, application::CatalogChangeNotice>) {
                 reload = true;
-              else if constexpr (std::is_same_v<Notice, application::AvailabilityChangeNotice>) {
+                // Refresh/uncertain effects invalidate loaded content. Scope is
+                // conservative until the Viewer owns Directory membership data.
+                if (notice.content) component->invalidate_record();
+              } else if constexpr (std::is_same_v<Notice, application::AvailabilityChangeNotice>) {
                 available = notice.state == application::SharedAvailability::Ready;
                 reload |= available;
               }
@@ -75,11 +89,18 @@ int folio::tui::run() {
             notification);
       }
     if (reload) queries.invalidate();
-    if (work.completion && !reload) page->reconcile_navigation();
+    component->process_completion();
     queries.resume_pending();
     return true;
   });
-  screen.Loop(events);
+  auto selectable = Renderer(events, [&] {
+    return observe_selection(events->Render(), [&](std::string selected) {
+      if (!selection_finished) return;
+      selection_finished = false;
+      component->copy_selection(selected, std::cout);
+    });
+  });
+  screen.Loop(selectable);
   try {
     backend.finish_requests();
   } catch (...) {

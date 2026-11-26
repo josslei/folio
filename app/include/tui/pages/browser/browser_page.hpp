@@ -1,24 +1,28 @@
 #pragma once
+#include "tui/pages/page.hpp"
 #include "tui/logic/state/state_preservable.hpp"
 #include "tui/theme/color_scheme.hpp"
-#include "tui/logic/ui_services.hpp"
+#include "tui/shell/ui_services.hpp"
 #include "tui/logic/navigation/navigation_manager.hpp"
 #include "tui/logic/navigation/navigable_component.hpp"
-#include "tui/logic/browser/browser_query_controller.hpp"
+#include "tui/pages/browser/browser_query_controller.hpp"
 #include "tui/pages/browser/top_bar.hpp"
 #include "tui/pages/browser/explorers/explorer.hpp"
 #include "tui/components/loading_status.hpp"
 #include <ftxui/component/component_base.hpp>
 #include <functional>
 namespace folio::tui {
+class LogsExplorer;
+class MemosExplorer;
+class TodosExplorer;
 /// Browser-specific header, content and feedback. Borrows query state;
 /// caller keeps it alive beyond the page and its child components.
-class BrowserPage : public navigation::NavigableComponent, public IStatePreservable {
+class BrowserPage : public navigation::NavigableComponent, public Page, public IStatePreservable {
   // Factory-only construction ensures weak parent callbacks are always bound.
   struct ConstructionKey {};
 
 public:
-  using NavigationChildren = navigation::Children<TopBar>;
+  using NavigationChildren = navigation::Children<LogsExplorer, MemosExplorer, TodosExplorer>;
   static std::shared_ptr<navigation::INavigable>
   construct(const navigation::ConstructionContext& context);
   static std::shared_ptr<BrowserPage> create(UiServices& services,
@@ -39,20 +43,30 @@ public:
   std::shared_ptr<StatePreservation> state() const { return state_; }
   ftxui::Element OnRender() override;
   bool OnEvent(ftxui::Event event) override;
-  /// Shell reads feedback after rendering the page; no Shell ownership here.
-  ftxui::Element feedback();
+  std::vector<ColumnLayout::Column> status_columns() override;
   std::shared_ptr<navigation::INavigable>
   resolve_child(const navigation::Anchor& child, const navigation::Context& context) const override;
   /// Shell binds its manager; unbind before Shell destruction.
   void set_navigation_manager(navigation::Manager* manager);
   void navigation_changed(const navigation::Location& location);
   void reconcile_navigation();
+  /// Declare a Section Root below this Page; Exact focuses its TopBar section.
+  navigation::Target
+  target(BrowserKind browser, const navigation::Context& context,
+         navigation::EntryBehavior entry = navigation::EntryBehavior::Exact) const;
+  void host(const std::shared_ptr<navigation::INavigable>& destination,
+            const navigation::Context& context) override;
+  /// BrowserPage owns this distinct logical UI unit, though it is not Navigable.
+  static const void* top_bar_identity() { return &top_bar_identity_; }
   BrowserKind active_browser() const;
   ~BrowserPage() override;
 
 private:
+  ftxui::Element feedback();
   /// Bind weak parent callbacks only after shared ownership is established.
   void bind_browser_context(std::weak_ptr<BrowserPage> owner);
+  void activate_browser(BrowserKind browser);
+  inline static const char top_bar_identity_ = 0;
   struct PreservedState {
     BrowserKind browser = BrowserKind::Logs;
   };

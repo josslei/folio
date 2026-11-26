@@ -1,6 +1,6 @@
 #pragma once
 #include "tui/components/list_view.hpp"
-#include "tui/logic/browser/explorer_model.hpp"
+#include "tui/pages/browser/explorers/explorer_model.hpp"
 #include "tui/logic/navigation/navigable_component.hpp"
 #include "tui/logic/state/state_preservable.hpp"
 #include "tui/logic/state/state_preservation.hpp"
@@ -12,6 +12,7 @@ class Explorer : public navigation::NavigableComponent,
                  public std::enable_shared_from_this<Explorer> {
 public:
   /// Concrete UI registration adapters; the browsing model knows no UI classes.
+  BrowserKind kind() const { return kind_; }
   static navigation::Anchor browser_anchor(BrowserKind browser);
   static std::optional<BrowserKind> browser_kind(const navigation::Anchor& anchor);
   Explorer(BrowserKind kind, BrowserQueryController& queries, const ColorScheme& scheme,
@@ -53,6 +54,8 @@ protected:
 private:
   std::shared_ptr<StatePreservation> session_;
   ExplorerModel model_;
+  navigation::Manager* manager_ = nullptr;
+  BrowserKind kind_;
   std::shared_ptr<ListView> list_;
 };
 } // namespace folio::tui

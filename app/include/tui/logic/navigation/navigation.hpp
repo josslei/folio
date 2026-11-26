@@ -85,8 +85,9 @@ struct Description {
 // TODO(Navigation): If Location Paths become substantially deeper or path copying
 // becomes a measured performance cost, evaluate persistent/shared-prefix Location
 // Paths (structural sharing) instead of copying full vectors.
-/// Complete restorable structural path, starting at a Page below the implicit
-/// Shell root. Each owner interprets its child's anchor. Contains no UI pointers;
+/// Complete restorable structural path in a forest of uniquely Page-rooted trees.
+/// Shell hosts those trees without contributing a semantic path segment.
+/// Each owner interprets its child's anchor. Contains no UI pointers;
 /// Current Location and History can outlive temporary components.
 using Location = std::vector<Anchor>;
 
@@ -98,39 +99,48 @@ struct Context {
   std::size_t depth = 0;
 };
 
-/// History policy declared with a Cross action, not chosen again by its caller.
+/// Compatibility shorthand for Cross actions; new declarations may use HistoryPolicy.
 enum class CrossMode {
-  Push,  ///< Preserve the actual source as a return step; clear Forward.
-  Switch ///< No additional return step; clear Forward.
+  Push,  ///< Preserve source as a return step; discard Forward by default.
+  Switch ///< Replace current entry; discard Forward by default.
 };
 /// Outcome of a navigation operation; operational Backend errors are separate.
 enum class Result { Changed, Unchanged };
+/// Relationship resolution is independent of History mutation.
+enum class Operation { Down, Cross };
 /// Destination completion and Forward retention are declared with the action.
 enum class EntryBehavior { Exact, Resume };
 enum class ForwardPolicy { Discard, Preserve };
+/// Sequence mutation is independent of destination resolution and operation.
+enum class HistoryEdit { Replace, Push };
+struct HistoryPolicy {
+  HistoryEdit edit = HistoryEdit::Replace;
+  ForwardPolicy forward = ForwardPolicy::Discard;
+};
 
 /// A transition issued by its declaring owner, not an arbitrary destination.
 /// Contains semantic values and factory metadata only; never retains a UI object.
-/// A Cross declaration includes its mode; separate actions may share a destination.
+/// Operation, entry behavior and History policy are independent declarations.
 /// Unlike Anchor (one path step) or Location (a path), Target is permission from
-/// an owner to request a transition. No mode means a structural Down action.
+/// an owner to request a transition.
 class Target {
 public:
   const Location& source() const;
   const Location& destination() const;
-  std::optional<CrossMode> mode() const;
+  Operation operation() const { return operation_; }
   EntryBehavior entry() const { return entry_; }
-  ForwardPolicy forward() const { return forward_; }
+  ForwardPolicy forward() const { return history_.forward; }
+  HistoryPolicy history_policy() const { return history_; }
 
 private:
   friend class INavigable;
-  Target(Location source, Location destination, std::optional<CrossMode> mode, EntryBehavior entry,
-         ForwardPolicy forward);
+  Target(Location source, Location destination, Operation operation, EntryBehavior entry,
+         HistoryPolicy history);
   Location source_;
   Location destination_;
-  std::optional<CrossMode> mode_;
+  Operation operation_;
   EntryBehavior entry_;
-  ForwardPolicy forward_;
+  HistoryPolicy history_;
 };
 
 /// Common contract implemented by live navigation-capable UI objects/adapters.
@@ -172,12 +182,14 @@ protected:
   /// Dynamic relationship declaration. Static declarations use the same issuance
   /// path. The owner supplies its actual relationships; Manager trusts the target.
   Target target(const Anchor& child, const Context& context,
-                EntryBehavior entry = EntryBehavior::Exact) const;
+                EntryBehavior entry = EntryBehavior::Exact, HistoryPolicy history = {}) const;
   Target target(Anchor child, const UnitDeclaration& unit, const Context& context,
-                EntryBehavior entry = EntryBehavior::Exact) const;
+                EntryBehavior entry = EntryBehavior::Exact, HistoryPolicy history = {}) const;
   Target target(Location destination, CrossMode mode, const Context& context,
                 EntryBehavior entry = EntryBehavior::Exact,
                 ForwardPolicy forward = ForwardPolicy::Discard) const;
+  Target cross_target(Location destination, const Context& context,
+                      EntryBehavior entry = EntryBehavior::Exact, HistoryPolicy history = {}) const;
 };
 
 // Inline member definitions are intentionally grouped after all participating
@@ -241,10 +253,10 @@ inline bool Anchor::operator==(const Anchor& other) const {
   return equals_(value_, other.value_) && ((!unit_ && !other.unit_) || unit() == other.unit());
 }
 
-inline Target::Target(Location source, Location destination, std::optional<CrossMode> mode,
-                      EntryBehavior entry, ForwardPolicy forward)
-    : source_(std::move(source)), destination_(std::move(destination)), mode_(mode), entry_(entry),
-      forward_(forward) {}
+inline Target::Target(Location source, Location destination, Operation operation,
+                      EntryBehavior entry, HistoryPolicy history)
+    : source_(std::move(source)), destination_(std::move(destination)), operation_(operation),
+      entry_(entry), history_(history) {}
 
 inline const Location& Target::source() const {
   return source_;
@@ -252,10 +264,6 @@ inline const Location& Target::source() const {
 
 inline const Location& Target::destination() const {
   return destination_;
-}
-
-inline std::optional<CrossMode> Target::mode() const {
-  return mode_;
 }
 
 inline INavigable::INavigable() = default;
@@ -279,24 +287,34 @@ inline void INavigable::host(const std::shared_ptr<INavigable>&, const Context&)
   throw std::logic_error("Navigation owner cannot host this destination");
 }
 
-inline Target INavigable::target(const Anchor& child, const Context& context,
-                                 EntryBehavior entry) const {
+inline Target INavigable::target(const Anchor& child, const Context& context, EntryBehavior entry,
+                                 HistoryPolicy history) const {
   if (context.depth > context.path.size())
     throw std::logic_error("Navigation owner context exceeds its path");
-  Location source(context.path.begin(), context.path.begin() + context.depth);
-  auto destination = source;
+  // The owner declares its child relative to its prefix, while the action is
+  // valid only against the complete current source (which may be a descendant).
+  Location source = context.path;
+  Location destination(context.path.begin(), context.path.begin() + context.depth);
   destination.push_back(child);
-  return Target{std::move(source), std::move(destination), {}, entry, ForwardPolicy::Discard};
+  return Target{std::move(source), std::move(destination), Operation::Down, entry, history};
 }
 
 inline Target INavigable::target(Anchor child, const UnitDeclaration& unit, const Context& context,
-                                 EntryBehavior entry) const {
+                                 EntryBehavior entry, HistoryPolicy history) const {
   child = child.with_unit(unit);
-  return target(child, context, entry);
+  return target(child, context, entry, history);
 }
 
 inline Target INavigable::target(Location destination, CrossMode mode, const Context& context,
                                  EntryBehavior entry, ForwardPolicy forward) const {
-  return Target{context.path, std::move(destination), mode, entry, forward};
+  return Target{context.path,
+                std::move(destination),
+                Operation::Cross,
+                entry,
+                {mode == CrossMode::Push ? HistoryEdit::Push : HistoryEdit::Replace, forward}};
+}
+inline Target INavigable::cross_target(Location destination, const Context& context,
+                                       EntryBehavior entry, HistoryPolicy history) const {
+  return Target{context.path, std::move(destination), Operation::Cross, entry, history};
 }
 } // namespace folio::tui::navigation

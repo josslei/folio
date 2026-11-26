@@ -3,8 +3,8 @@
 #include "backend.hpp"
 #include <folio/logging/logging.hpp>
 #include "runtime/backend_states.hpp"
-#include "frontend/runtime/backend_connection_handle.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/backend_connection_handle.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include <folio/ipc/ipc.hpp>
 #include <fstream>
 #include <thread>

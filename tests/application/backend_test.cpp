@@ -1,7 +1,7 @@
 #include "process.hpp"
 #include "backend.hpp"
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include <folio/ipc/ipc.hpp>
 #include "runtime/repository_ownership.hpp"
 #include "storage/catalog_coordinator.hpp"

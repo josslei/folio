@@ -3,6 +3,7 @@
 #include "tui/pages/browser/explorers/memos_explorer.hpp"
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
 #include <ftxui/component/event.hpp>
+#include "tui/pages/record_pad/record_pad_page.hpp"
 namespace folio::tui {
 navigation::Anchor Explorer::browser_anchor(BrowserKind browser) {
   switch (browser) {
@@ -27,7 +28,7 @@ Explorer::Explorer(BrowserKind kind, BrowserQueryController& queries, const Colo
                    std::shared_ptr<StatePreservation> session,
                    const navigation::UnitDeclaration* unit)
     : NavigableComponent(description, unit), session_(std::move(session)),
-      model_(kind, queries, this->unit()),
+      model_(kind, queries, this->unit()), kind_(kind),
       list_(std::make_shared<ListView>(model_.state().list, scheme)) {
   session_->prepare<ExplorerState>(&this->unit());
   Add(list_);
@@ -35,7 +36,25 @@ Explorer::Explorer(BrowserKind kind, BrowserQueryController& queries, const Colo
       [this](ftxui::Element row, std::size_t index) { return decorate(std::move(row), index); });
   list_->empty_message("No Records");
   list_->on_select([this](std::size_t index) { model_.choose(index); });
-  list_->on_activate([this](std::size_t index) { return model_.activate(index); });
+  list_->on_activate([this](std::size_t index) {
+    if (model_.activate(index)) return true;
+    const auto* records = model_.records();
+    if (!manager_ || !records || index < model_.directory_count() ||
+        index - model_.directory_count() >= records->size())
+      return false;
+    model_.choose(index);
+    const auto& metadata = (*records)[index - model_.directory_count()];
+    const auto id = std::visit([](const auto& value) { return value.id; }, metadata);
+    const auto type = kind_ == BrowserKind::Logs    ? core::RecordType::Log
+                      : kind_ == BrowserKind::Memos ? core::RecordType::Memo
+                                                    : core::RecordType::Todo;
+    const auto& current = manager_->current_location();
+    manager_->cross(
+        cross_target(RecordPadPage::destination({type, id}), {current, current.size()},
+                     navigation::EntryBehavior::Exact,
+                     {navigation::HistoryEdit::Push, navigation::ForwardPolicy::Discard}));
+    return true;
+  });
 }
 Explorer::~Explorer() {
   preserve();
@@ -48,6 +67,7 @@ void Explorer::restore() noexcept {
     model_.state() = std::move(*value);
 }
 void Explorer::bind(navigation::Manager* manager, navigation::Location root) {
+  manager_ = manager;
   model_.bind(manager, std::move(root));
 }
 bool Explorer::represents(const navigation::Anchor& anchor,

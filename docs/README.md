@@ -19,10 +19,11 @@ contract owners, code and verification.
 
 | Task involves… | Authoritative detail |
 | --- | --- |
+| File/module organization, reusable Frontend responsibilities, or component/layout extraction | [Module-boundary conventions](engineering/coding.md#responsibility-and-module-boundaries), [Frontend/TUI architecture](architecture/system.md#frontend-and-tui-organization) |
 | Startup, process/connection ownership, shutdown, errors or draining | [Backend lifecycle](contracts/backend-lifecycle.md), including the [thread/call-flow diagram](contracts/backend-lifecycle.md#backend-lifecycle-call-flow--implemented) |
 | IPC messages, admission, queueing or executor boundaries | [IPC](contracts/ipc.md) |
 | Frontend/TUI ownership, UI regions and navigation | [Browsing and navigation](contracts/browsing.md), [Frontend/TUI architecture](architecture/system.md#frontend-and-tui-organization), [Frontend UI terminology](development/plans/application.md#frontend-ui-terminology--approved) |
-| Browsing, metadata queries or loading content | [Access](contracts/access.md) |
+| Browsing, metadata queries or loading content | [Access](contracts/access.md), [RecordPad and Drawer](contracts/record-pad.md) |
 | Create/Update/Move, locks, failure outcomes or confirmation | [Mutations and editing](contracts/mutations.md), [Storage](contracts/storage.md) |
 | Entry layouts, Catalog/Index consistency or Session Marker | [Storage](contracts/storage.md) |
 | Entry schema compatibility, safe editing or Migration | [Compatibility policy and current audit](contracts/storage.md#entry-compatibility-and-version-domains) |

@@ -1,7 +1,7 @@
 #include "execution/request_coordinator.hpp"
 #include "ipc/ipc_server.hpp"
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include "operations/access_orchestrator.hpp"
 #include "operations/mutation_orchestrator.hpp"
 #include "storage/normal_repository_test_hooks.hpp"

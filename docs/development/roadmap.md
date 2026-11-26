@@ -14,7 +14,7 @@ unimplemented 4.3b work.
 
 The [Catalog/concurrent Access refactor](plans/catalog-concurrency.md), Backend
 Check/Refresh and Push delivery are implemented. Browser Push consumption and query
-invalidation are implemented; Record Viewer/Editor reactions, reconnection and
+invalidation are implemented; Editor reactions and Record close lifecycle, reconnection and
 other deferred features retain their own follow-ups. The plan records historical
 design and remaining work; it does not authorize code changes, new dependencies or
 Git operations.
@@ -25,7 +25,7 @@ Git operations.
 | Pre-4.3b refactor — implemented baseline | Immutable Catalog views, ownership-only acquisition and concurrent Access with short RequestCoordinator scheduling; one Mutation worker, bounded Loads and integrated conflict/drain verification |
 | 4.3b — Consistency Checking & Catalog Refresh | Backend Check, explicit Scoped/Full Refresh and reconciliation are implemented; automatic TUI navigation Checks and Refresh controls remain deferred |
 | 4.4a — implemented transport | Paired-session Push/ACK, bounded safe broadcast invalidations, request-time retention, lock cleanup and Report delivery; Mutation final results remain separate; remaining UI handling belongs to 4.4b |
-| 4.4b | Explorer browsing, ListView, session preservation, Exact/Resume and Browser invalidation are integrated; History Back binding, Record Viewer/Editor reactions, bounded reconnection, buffers and outcome presentation remain |
+| 4.4b | Explorer browsing, ListView, session preservation, Exact/Resume, Browser invalidation and the read-only Record Viewer/Drawer are integrated; History Back binding, Editor reactions and Record close lifecycle, bounded reconnection, buffers and outcome presentation remain |
 
 The [approved Consistency Checking & Catalog Refresh design](plans/catalog-refresh.md) keeps Access
 running while Refresh excludes Mutations, with nonblocking coordination and

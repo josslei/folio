@@ -17,7 +17,7 @@ owns current requirements. Complete TUI integration is not implemented.
   bounded queues and one outstanding acknowledged Push isolate slow Frontends.
   Delivery failures do not cancel accepted work or change authoritative results.
 - Frontend Push reception now lives in `ConnectionSession::receive_push_notifications()`
-  in `app/src/frontend/runtime/connection_session.cpp`; it validates, retains and ACKs
+  in `app/src/frontend/connection/connection_session.cpp`; it validates, retains and ACKs
   independently of UI consumption. Subsequent Frontend consolidation gives
   `BackendConnectionHandle` one typed asynchronous API and an owned session with
   both Request and Push Notification Workers. The original verification below

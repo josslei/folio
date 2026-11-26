@@ -100,8 +100,8 @@ Query extraction is deferred separately in that plan's linked Application TODO.
 
 Vault, locked placeholders and Directory visibility, persistent Recovery, revision
 checking and full-text search are not implemented. Push invalidation transport and
-Browser query invalidations are implemented; Record Viewer/Editor reactions remain
-deferred. Normal Mutation
+Browser query invalidations and [read-only Viewer reloads](record-pad.md) are
+implemented; Editor reactions remain deferred. Normal Mutation
 outcomes and Edit Locks are implemented separately from read access.
 Complete unlocked Vault metadata may eventually use the same complete types;
 locked fields must never be faked with defaults. Snapshot loading does not grant

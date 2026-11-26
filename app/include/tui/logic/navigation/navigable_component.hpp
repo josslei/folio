@@ -49,7 +49,8 @@ protected:
   /// owner argument binds this shared helper to the concrete class registration.
   template <class Owner, class Child>
     requires(declares_child<Owner, Child>())
-  Target target(const Context& context, EntryBehavior entry = EntryBehavior::Exact) const {
+  Target target(const Context& context, EntryBehavior entry = EntryBehavior::Exact,
+                HistoryPolicy history = {}) const {
     if (description_.anchor != Anchor::of<Owner>())
       throw std::logic_error("Navigation target helper bound to a different owner");
     constexpr auto index = []<std::size_t... I>(std::index_sequence<I...>) {
@@ -60,7 +61,7 @@ protected:
               ...);
     }(std::make_index_sequence<std::tuple_size_v<typename Owner::NavigationChildren>>{});
     const auto& child = description_.children[index]();
-    return INavigable::target(child.anchor, context, entry);
+    return INavigable::target(child.anchor, context, entry, history);
   }
 
 public:

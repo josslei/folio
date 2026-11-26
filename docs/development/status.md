@@ -7,8 +7,8 @@ The [Catalog/concurrent Access design](plans/catalog-concurrency.md) and Normal
 Consistency Check/Refresh are implemented. Paired-session Push transport now adds
 independent delivery/ACK, bounded invalidations, request-time retention, Edit Lock
 cleanup notifications and Report-stage fatal availability delivery. Browser query
-invalidation is integrated; Record Viewer/Editor reactions and reconnection remain
-Phase 4.4b. The
+invalidation and the first read-only Record Viewer are integrated; Editor and
+reconnection remain Phase 4.4b. The
 [cleanup sequence](documentation-harness-plan.md) records preceding harness work.
 
 ## Capability snapshot
@@ -22,7 +22,7 @@ Phase 4.4b. The
 | Catalog maintenance | Generic low-cost Check, unified Scoped/Full Refresh, atomic reconciliation, Full Refresh execution sharing |
 | Editing control | Connection-owned Entry Edit Locks with accepted-work lifetime retention |
 | Configuration/Logging/I/O | Shared factory-template Configuration, process spdlog and byte-oriented atomic file operations |
-| Frontend | Directory-aware asynchronous Browse, typed Explorer positions, generic ListView, Exact/Resume, session preservation, Forward-preserving cursor navigation, themes and 80×24 fallback; Record Viewer/Editor and History Back binding remain unfinished |
+| Frontend | Directory-aware asynchronous Browse, typed Explorer positions, generic ListView, Exact/Resume, session preservation, Forward-preserving cursor navigation, themes and 80×24 fallback; read-only Record Viewer/Metadata Drawer integrated; Editor, close lifecycle and History Back binding remain unfinished |
 | Push | Independent Request/Push connections, receipt ACKs, bounded invalidations and Report delivery; Browser query invalidation integrated, complete editor/UI reactions and reconnection deferred |
 | Not implemented | Persistent Draft/compound Recovery, Delete/Trash, Vault and Git Sync |
 
@@ -39,8 +39,8 @@ not claimed for this change.
 The [Catalog maintenance verification record](reports/catalog-maintenance-verification.md)
 records 435 regular tests passing on macOS Debug after Check/Refresh integration.
 Linux/Windows, ThreadSanitizer and the opt-in resource suite were not verified in
-that change. Browser query invalidation is integrated; Record Viewer/Editor
-reactions and reconnection remain deferred.
+that change. Current Viewer capabilities are described in the
+[RecordPad contract](../contracts/record-pad.md); Editor and reconnection remain deferred.
 
 The [Steps 5–6 verification record](reports/concurrent-access-verification.md)
 reports the initial 416-test baseline and shared-pool follow-up (418 regular

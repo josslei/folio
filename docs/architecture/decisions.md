@@ -45,7 +45,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
 - **Motivation:** Share deployment and public operations.
 - **Alternatives considered:** Independent business logic per interface; running forked initialized Frontend as Backend.
 - **Consequences:** Use executable process launch; no private Storage calls from UI.
-- **Open/Deferred:** Fuller CLI grammar, Record editing and presentation, maintenance controls, and bounded reconnection; public query access and Browser navigation are implemented.
+- **Open/Deferred:** Fuller CLI grammar, Record editing and close lifecycle, maintenance controls, and bounded reconnection; public query access and Browser navigation are implemented.
 
 ## D06 — Backend lifetime
 
@@ -83,7 +83,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
 - **Motivation:** React without filesystem polling.
 - **Alternatives considered:** Cross-process callback pointers or Frontend filesystem watchers.
 - **Consequences:** Receiver ACKs independently; the event loop consumes notifications and invalidates Browser queries.
-- **Open/Deferred:** Record Viewer/Editor reactions, optional subscriptions/coalescing and reconnection. No replay. See the [Push contract](../contracts/ipc.md#push-notifications-and-session-ownership).
+- **Open/Deferred:** Editor reactions (read-only Viewer reloads are implemented), optional subscriptions/coalescing and reconnection. No replay. See the [Push contract](../contracts/ipc.md#push-notifications-and-session-ownership).
 
 ## D10 — Platform-standard paths
 

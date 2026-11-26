@@ -53,10 +53,16 @@ public:
   }
   /// Direct structural action: the owner already knows the requested child, so
   /// issuance needs no enumeration. The owner defines which actions are legal.
-  Target child(Position value, const Context& context) const {
-    return target(anchor(std::move(value)), context);
+  Target child(Position value, const Context& context, EntryBehavior entry = EntryBehavior::Exact,
+               HistoryPolicy history = {}) const {
+    return target(anchor(std::move(value)), context, entry, history);
   }
-  /// Source-owned Cross declaration; mode travels with the issued action.
+  /// Source-owned Cross declaration with independent entry and History policies.
+  Target cross(Location destination, const Context& context,
+               EntryBehavior entry = EntryBehavior::Exact, HistoryPolicy history = {}) const {
+    return cross_target(std::move(destination), context, entry, history);
+  }
+  /// Compatibility shorthand for existing Push/Switch declarations.
   Target cross(Location destination, CrossMode mode, const Context& context,
                ForwardPolicy forward = ForwardPolicy::Discard) const {
     return target(std::move(destination), mode, context, EntryBehavior::Exact, forward);

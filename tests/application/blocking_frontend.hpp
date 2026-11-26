@@ -1,5 +1,5 @@
 #pragma once
-#include "frontend/runtime/backend_connection_handle.hpp"
+#include "frontend/connection/backend_connection_handle.hpp"
 #include <condition_variable>
 #include <mutex>
 #include <optional>

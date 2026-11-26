@@ -38,6 +38,69 @@ No production target receives another module's complete src/ include path; expli
 test-only access is different. Storage remains part of folio_backend, not its own
 public library. See [runtime-role boundaries](../architecture/system.md#runtime-role-module-structure--implemented).
 
+### Responsibility and module boundaries
+
+Organize code by responsibility, ownership and demonstrated reuse. Decide what a
+unit owns and what contract its consumers need before choosing its file or directory.
+
+- Keep supporting state, options and configuration in the owning unit's API,
+  preferably as nested types when the relationship is exclusive: `ListView::State`
+  and `Drawer::Options`. Declaration ownership does not imply live-state ownership;
+  an Explorer can own and preserve its `ListView::State`. Another class storing a
+  value does not make that value an independent logic module.
+- Keep helpers serving one implementation private in its source, usually in an
+  anonymous namespace. Avoiding an include, making a function independently
+  testable, or giving a helper a name alone does not justify a production interface.
+- Extract an independent module when it has a distinct responsibility or a useful
+  contract across independently implemented boundaries. State the concrete reason.
+  `UiServices` is a contract between the composition root and UI construction
+  factories; ColumnLayout arranges supplied elements independently of ListView.
+- Review responsibilities before relocating files. Correcting a boundary can mean
+  merging unnecessary interfaces, splitting mixed behavior, or changing the API.
+  A new path alone does not fix coupling or ownership.
+- Use consistent responsibility groups within a directory. Avoid leaving equivalent
+  facilities loose beside classified groups or creating vague catch-all categories.
+  A directory with one file is acceptable when its responsibility is useful and
+  distinct; file count alone does not justify creating, filling or removing it.
+  Backend launching fits connection establishment, so it shares `connection/`
+  rather than defining a separate `startup/` group.
+- Separate reusable Frontend capabilities from TUI policy. Connection and Backend
+  startup, UI-independent access helpers, and shared time/timezone functionality
+  belong under `frontend/`. Facilities shared across TUI contexts, such as
+  Navigation and State Preservation, belong under `tui/logic/`. Page-specific
+  behavior stays with its Page under `tui/pages/`, including query controllers,
+  browsing models, view/reload policy, state and controls. Nonvisual behavior,
+  implementation size, session lifetime or construction by Shell does not make a
+  unit shared infrastructure. A Page may use separate supporting classes without
+  moving their responsibilities outside its directory.
+  Frontend owns interface-independent execution as well as reusable operations;
+  use its existing request/completion APIs rather than wrapping each UI call in
+  another controller or job manager. Keep only the consumer's pending intention,
+  result applicability and display state with that consumer.
+- Distinguish UI components from layouts by their contract. Components provide
+  coherent presentation or interaction, such as ListView, Drawer and Alert.
+  Layouts arrange or materialize supplied elements, such as ColumnLayout and
+  VirtualRows, without domain semantics, navigation or interaction policy.
+  Components can use layouts internally. Private geometry should remain private
+  unless it has an independently useful arrangement contract.
+- Treat mode diagrams as collaboration, not directory trees. View and Edit may
+  have different presentation and interaction under one Page owner, while both
+  compose reusable controls from `tui/components/`. Sharing between that Page's
+  modes alone does not make Record-specific behavior a generic component. Keep
+  such behavior with the Page and extract only demonstrated responsibilities;
+  do not create empty mode classes or require Edit to inherit from View.
+
+Keep the UI's content and semantic behavior with its owner: ListView supplies
+header/row content and handles list interaction while ColumnLayout handles column
+geometry. RecordPadPage supplies metadata and declares navigation while Drawer owns
+panel presentation and local interaction. These are responsibility separations,
+not a requirement for extra UI layers or a one-to-one match with the component tree.
+
+The [Frontend/TUI architecture](../architecture/system.md#frontend-and-tui-organization)
+owns the current directory categories and concrete lifecycle boundaries. Record
+new structural decisions and their rationale there; link to these conventions
+rather than copying the style rules into another guide.
+
 ## Code documentation
 
 Put correct-use facts near interfaces, including private ones: inputs/results,
@@ -57,6 +120,25 @@ Describe current guarantees accurately. Deferred capabilities need traceable TOD
 not comments implying they exist. Tests provide evidence rather than replace a
 written contract. For priorities and the human/agent distinction, see the
 [cleanup plan](../development/documentation-harness-plan.md#code-documentation-and-enforcement).
+
+### TODO classification
+
+Give actionable TODOs a stable identifier, a work category, a status and a concrete
+completion condition in their owning plan. Source comments may link to that entry
+rather than duplicate it. Keep existing identifiers; classify older entries when
+reviewing them rather than renumbering or performing an unrelated repository sweep.
+
+| Category | Meaning |
+| --- | --- |
+| Defect | Confirmed incorrect implemented behavior; state the observable failure and urgency. |
+| Required functionality | Missing behavior necessary to complete an agreed feature; not an optional improvement. State the feature or action it must precede. |
+| Future improvement | Optional enhancement or optimization that does not block the agreed feature. State what would justify taking it up. |
+
+Category is separate from status: a TODO may need a design decision, be ready for
+implementation, or be blocked by another identified task. Required functionality
+for a future Editor is not automatically urgent for the current Viewer. Use an
+explicit gate such as “before Viewer delivery” or “before exposing Refresh,” not
+only “deferred.” Plans and TODO priority do not authorize implementation.
 
 ## Workflow
 

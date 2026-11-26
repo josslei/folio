@@ -6,16 +6,17 @@
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
 #include "tui/pages/browser/top_bar.hpp"
 #include "tui/pages/browser/browser_page.hpp"
+#include "tui/pages/record_pad/record_pad_page.hpp"
 #include "tui/shell/tui_shell.hpp"
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/mouse.hpp>
-#include "tui/logic/browser/browser_query_controller.hpp"
-#include "frontend/runtime/backend_connection_handle.hpp"
+#include "tui/pages/browser/browser_query_controller.hpp"
+#include "frontend/connection/backend_connection_handle.hpp"
 #include <future>
 #include "push_fixture.hpp"
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include "process.hpp"
 #include <folio/ipc/application_codec.hpp>
 #include <folio/ipc/message_transport.hpp>
@@ -625,12 +626,12 @@ TEST_F(MetadataAccessIntegration, RetainedBrowserChildrenLoseParentContextSafely
   std::weak_ptr<BrowserPage> lifetime;
   {
     TuiShell shell(
-        {}, [] { return ftxui::text(""); }, [] {}, default_color_scheme(),
+        {}, [] {}, default_color_scheme(),
         std::make_shared<UiServices>(*queries, [] {}), BrowserPage::initial_location());
     auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
     lifetime = page;
     auto location = shell.navigation_manager()->current_location();
-    top = std::dynamic_pointer_cast<TopBar>(page->resolve_child(location.back(), {location, 1}));
+    top = std::dynamic_pointer_cast<TopBar>(page->ChildAt(0)->ChildAt(0));
     ASSERT_TRUE(top);
     entries = page->ChildAt(0)->ChildAt(1);
   }
@@ -759,6 +760,7 @@ TEST_F(MetadataAccessIntegration, BrowserCursorMovesBetweenRegionsWithoutActivat
   auto entries = std::dynamic_pointer_cast<folio::tui::MemosExplorer>(
       folio::tui::Explorer::browser_anchor(folio::tui::BrowserKind::Memos).construct(&services));
   auto tabs = std::make_shared<folio::tui::TopBar>(
+      folio::tui::BrowserPage::top_bar_identity(),
       [](auto) { ADD_FAILURE() << "Cursor movement must not activate a module"; },
       [] { return folio::tui::BrowserKind::Memos; });
   auto page = ftxui::Container::Vertical({tabs, entries});
@@ -807,6 +809,7 @@ TEST_F(MetadataAccessIntegration, BrowserRendersAndHandlesNavigationWhileRequest
   auto entries = ftxui::Container::Tab(std::move(explorers), &displayed);
   folio::tui::BrowserKind active = folio::tui::BrowserKind::Memos;
   auto tabs = std::make_shared<folio::tui::TopBar>(
+      folio::tui::BrowserPage::top_bar_identity(),
       [&](auto section) {
         active = section;
         displayed = static_cast<int>(section);
@@ -861,46 +864,39 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   auto& queries = *query_owner;
   std::shared_ptr<BrowserPage> browser;
   TuiShell shell(
-      ftxui::Component{}, [&] { return browser->feedback(); }, [] {}, default_color_scheme(),
+      ftxui::Component{}, [] {}, default_color_scheme(),
       std::make_shared<UiServices>(queries, [] {}), BrowserPage::initial_location());
   browser = std::dynamic_pointer_cast<BrowserPage>(shell.page());
   ASSERT_NE(browser, nullptr);
   auto* navigation = shell.navigation_manager();
   ASSERT_NE(navigation, nullptr);
   const auto anchor = navigation->history_start();
-  ASSERT_EQ(anchor.size(), 3u);
+  ASSERT_EQ(anchor.size(), 2u);
   EXPECT_TRUE(anchor.front().is<BrowserPage>());
-  EXPECT_TRUE(anchor[1].is<TopBar>());
   EXPECT_EQ(Explorer::browser_kind(anchor.back()), BrowserKind::Logs);
-  EXPECT_EQ(navigation->current_location().size(), 2u); // Initial Top Bar focus.
+  EXPECT_EQ(navigation->current_location(), anchor); // Root is the focused LOGS section.
   EXPECT_EQ(queries.query_type(), core::RecordType::Log);
-  const auto children = browser->children({anchor, 1});
-  ASSERT_EQ(children.size(), 1u);
-  auto top_bar = browser->resolve_child(children.front().destination().back(), {anchor, 1});
-  ASSERT_NE(top_bar, nullptr);
-  auto top = top_bar;
-  const auto browsers = top->children({anchor, 2});
+  const auto browsers = browser->children({anchor, 1});
   ASSERT_EQ(browsers.size(), 3u);
   EXPECT_EQ(Explorer::browser_kind(browsers[1].destination().back()), BrowserKind::Memos);
-  // Lookup must not construct or select a lazy browser.
-  EXPECT_EQ(top->resolve_child(browsers[1].destination().back(), {anchor, 2}), nullptr);
-  EXPECT_EQ(top->resolve_child(browsers[1].destination().back(), {anchor, 2}), nullptr);
+  // Lookup must not construct or select a lazy Explorer.
+  EXPECT_EQ(browser->resolve_child(browsers[1].destination().back(), {anchor, 1}), nullptr);
+  EXPECT_EQ(browser->resolve_child(browsers[1].destination().back(), {anchor, 1}), nullptr);
   EXPECT_EQ(browser->active_browser(), BrowserKind::Logs);
   EXPECT_EQ(queries.query_type(), core::RecordType::Log);
-
-  EXPECT_TRUE(top->cross_targets({anchor, 2}).empty());
+  EXPECT_TRUE(browser->cross_targets({anchor, 1}).empty());
   auto memos_location = browsers[1].destination();
   EXPECT_THROW(navigation->cross(browsers[1]), std::logic_error);
-  EXPECT_EQ(navigation->current_location().size(), 2u);
-  EXPECT_EQ(top->resolve_child(navigation::Anchor{core::RecordType::Memo}, {anchor, 2}), nullptr);
-  EXPECT_EQ(navigation->up(), navigation::Result::Unchanged); // Browser Page is not visitable.
+  EXPECT_EQ(navigation->current_location(), anchor);
+  EXPECT_EQ(browser->resolve_child(navigation::Anchor{core::RecordType::Memo}, {anchor, 1}), nullptr);
+  EXPECT_EQ(navigation->up(), navigation::Result::Unchanged); // Page root is not visitable.
 
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
   EXPECT_EQ(browser->active_browser(), BrowserKind::Logs);
   EXPECT_EQ(navigation->history().size(), 1u);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
-  EXPECT_EQ(navigation->current_location(), memos_location); // Structural Down.
+  EXPECT_EQ(navigation->current_location(), memos_location); // Exact Section Root.
   EXPECT_EQ(queries.query_type(), core::RecordType::Memo);
   EXPECT_EQ(navigation->history_back(), navigation::Result::Unchanged);
   EXPECT_EQ(navigation->history_start(), anchor);
@@ -918,12 +914,13 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   EXPECT_NE(memos.ToString().find("NAME / TITLE"), std::string::npos);
   EXPECT_NE(memos.ToString().find("Long memo"), std::string::npos);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
-  ASSERT_EQ(navigation->current_location().size(), 4u);
+  ASSERT_EQ(navigation->current_location().size(), 3u);
   EXPECT_EQ(navigation->current_location().back().get_if<BrowsePosition>()->id, memo.id());
-  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Entry -> Root remains Exact.
-  EXPECT_EQ(navigation->current_location().size(), 3u);
-  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
+  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // One interaction layer -> TopBar.
   EXPECT_EQ(navigation->current_location().size(), 2u);
+  ftxui::Screen returned(100, 24);
+  ftxui::Render(returned, browser->Render());
+  EXPECT_NE(returned.ToString().find("[     MEMOS     ]"), std::string::npos);
   EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
   EXPECT_FALSE(queries.loading()); // Up is presentation navigation, not another Query.
   const auto top_bar_location = navigation->current_location();
@@ -937,11 +934,10 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
     EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
   }
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
-  EXPECT_EQ(navigation->current_location().size(), 4u);
+  EXPECT_EQ(navigation->current_location().size(), 3u);
   EXPECT_FALSE(queries.loading());
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
-  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
-  // Escape returned structurally Up to Top Bar; Right now targets Todos.
+  // One Escape returns to TopBar; Right now targets Todos.
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   EXPECT_EQ(browser->active_browser(), BrowserKind::Todos);
@@ -969,7 +965,7 @@ TEST_F(MetadataAccessIntegration, DenseExplorerListsKeepTopBarSeparatorAndColumn
   }
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
-  TuiShell shell(*queries, [] {}, [] { return ftxui::text(""); }, [] {});
+  TuiShell shell(*queries, [] {}, [] {});
   auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
   auto complete = [&] {
     return until([&] {
@@ -1012,7 +1008,7 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   auto services = std::make_shared<UiServices>(queries, [] {});
   auto browser = BrowserPage::create(*services);
   TuiShell shell(
-      browser, [browser] { return browser->feedback(); }, [] {}, default_color_scheme(), services);
+      browser, [] {}, default_color_scheme(), services);
   auto complete = [&] {
     if (!until([&] { return runtime.take_pending_work().completion; })) return false;
     runtime.process_completion();
@@ -1031,7 +1027,7 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   ASSERT_NE(position, nullptr);
   EXPECT_EQ(position->kind, BrowsePosition::Kind::RecordEntry);
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
-  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
+  EXPECT_EQ(manager->current_location().size(), 2u);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   ASSERT_TRUE(complete());
@@ -1040,7 +1036,9 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   ASSERT_TRUE(complete());
   ftxui::Screen screen(100, 24);
   ftxui::Render(screen, browser->Render());
-  ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
+  // Resume has already focused the remembered second entry.
+  EXPECT_EQ(manager->current_location().back().get_if<BrowsePosition>()->kind,
+            BrowsePosition::Kind::RecordEntry);
   // Restored second entry: one Up stays in the list; the next Up reaches Top Bar.
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowUp));
   EXPECT_FALSE(browser->OnEvent(ftxui::Event::ArrowRight));
@@ -1063,16 +1061,19 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   ASSERT_TRUE(complete());
-  // Leave the Top Bar cursor on Logs while Memos remains active.
+  // Resume entered Memos content; Up exposes its Section Root on TopBar.
+  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape));
+  // Leave the TopBar cursor on Logs while Memos remains active.
   if (queries.loading()) ASSERT_TRUE(complete());
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ftxui::Render(screen, browser->Render());
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
-  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape));
-  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Record -> Root -> TopBar.
+  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Highlighted entry -> TopBar.
+  EXPECT_EQ(manager->current_location().size(), 2u);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
   // Tab returning from content follows the same rule as Escape.
+  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
@@ -1080,6 +1081,103 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
   runtime.finish_requests();
 }
+TEST_F(MetadataAccessIntegration, BrowserSectionRootsRespectExactResumeAndHistory) {
+  using namespace folio::tui;
+  core::Log log{"Startup Log", "body", time, {std::chrono::year{2026} / 11 / 23, "UTC", {}},
+                core::Privacy::Normal};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
+  core::Memo second{"Second memo", "body", time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(second.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  TuiShell shell(*queries, [] {}, [] {});
+  auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
+  auto* manager = shell.navigation_manager();
+  auto complete = [&] {
+    return until([&] {
+      if (runtime.take_pending_work().completion) runtime.process_completion();
+      queries->resume_pending();
+      return !queries->loading();
+    });
+  };
+  // An initiating owner declares the independent entry and History dimensions.
+  struct Actions : navigation::INavigable {
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return {};
+    }
+    navigation::Target to(navigation::Location destination, const navigation::Location& source,
+                          navigation::EntryBehavior entry = navigation::EntryBehavior::Exact,
+                          navigation::HistoryPolicy history = {}) const {
+      return cross_target(std::move(destination), {source, source.size()}, entry, history);
+    }
+  } actions;
+  ASSERT_TRUE(complete());
+  EXPECT_EQ(manager->current_location(), BrowserPage::initial_location());
+  ASSERT_TRUE(page->OnEvent(ftxui::Event::Tab)); // Initial Root already has a bound Explorer.
+  ASSERT_EQ(manager->current_location().size(), 3u);
+  EXPECT_EQ(manager->current_location().back().get_if<BrowsePosition>()->id, log.id());
+  ASSERT_EQ(manager->up(), navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(), BrowserPage::initial_location());
+  ASSERT_TRUE(page->OnEvent(ftxui::Event::Return)); // Same-section Resume re-enters its row.
+  ASSERT_EQ(manager->current_location().size(), 3u);
+  ASSERT_EQ(manager->up(), navigation::Result::Changed);
+  const navigation::Location root{navigation::description<BrowserPage>().anchor,
+                                  Explorer::browser_anchor(BrowserKind::Memos)};
+  ASSERT_EQ(manager->cross(actions.to(root, manager->current_location())),
+            navigation::Result::Changed);
+  ASSERT_TRUE(complete());
+  auto retained = page->resolve_child(root.back(), {root, 1});
+  ASSERT_TRUE(retained);
+  ASSERT_TRUE(page->OnEvent(ftxui::Event::Tab));
+  ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowDown));
+  const auto remembered = manager->current_location();
+  ASSERT_EQ(remembered.size(), 3u);
+  ASSERT_EQ(manager->up(), navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(), root);
+  EXPECT_FALSE(queries->loading());
+  ftxui::Screen screen(100, 24);
+  ftxui::Render(screen, page->Render());
+  EXPECT_NE(screen.ToString().find("[     MEMOS     ]"), std::string::npos);
+  EXPECT_EQ(manager->up(), navigation::Result::Unchanged); // No separate TopBar ancestor.
+  ASSERT_EQ(manager->cross(
+                actions.to(root, manager->current_location(), navigation::EntryBehavior::Resume)),
+            navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(), remembered); // Root entry did not erase Last Visited.
+  ASSERT_EQ(manager->cross(
+                actions.to(root, manager->current_location(), navigation::EntryBehavior::Exact,
+                           {navigation::HistoryEdit::Push, navigation::ForwardPolicy::Discard})),
+            navigation::Result::Changed);
+  ASSERT_EQ(manager->history().size(), 2u);
+  EXPECT_EQ(manager->history().front(), remembered);
+  EXPECT_EQ(manager->history().back(), root);
+  ASSERT_EQ(manager->history_back(), navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(), remembered);
+  ASSERT_EQ(manager->history_forward(), navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(),
+            root); // Exact History ignores newer remembered descendants.
+  ftxui::Render(screen, page->Render());
+  EXPECT_NE(screen.ToString().find("[     MEMOS     ]"), std::string::npos);
+  EXPECT_EQ(page->resolve_child(root.back(), {root, 1}), retained);
+  ASSERT_EQ(manager->cross(
+                actions.to(root, manager->current_location(), navigation::EntryBehavior::Resume)),
+            navigation::Result::Changed);
+  EXPECT_EQ(manager->current_location(), remembered);
+  EXPECT_EQ(manager->history().size(), 2u);
+  EXPECT_EQ(manager->history().front(), manager->history().back());
+  manager->history_back(); // Equal Locations still belong to distinct History entries.
+  EXPECT_EQ(manager->history_cursor(), 0u);
+  manager->history_forward();
+  EXPECT_EQ(manager->history_cursor(), 1u);
+  runtime.finish_requests();
+}
+
 TEST_F(MetadataAccessIntegration, RegisteredBrowserFactoryNeedsNoAncestorInstances) {
   using namespace folio::tui;
   app::BackendConnectionHandle runtime(connect(), [] {});
@@ -1090,10 +1188,8 @@ TEST_F(MetadataAccessIntegration, RegisteredBrowserFactoryNeedsNoAncestorInstanc
   const auto declared = [&] {
     auto owner = BrowserPage::create(services);
     declaring_page = owner;
-    const navigation::Location prefix{navigation::Anchor::of<BrowserPage>(),
-                                      navigation::Anchor::of<TopBar>()};
-    auto top = owner->resolve_child(prefix.back(), {prefix, 1});
-    return top->children({prefix, 2})[1];
+    const navigation::Location prefix{navigation::Anchor::of<BrowserPage>()};
+    return owner->children({prefix, 1})[1];
   }();
   ASSERT_TRUE(declaring_page.expired());
   const auto destination = declared.destination().back();
@@ -1105,11 +1201,8 @@ TEST_F(MetadataAccessIntegration, RegisteredBrowserFactoryNeedsNoAncestorInstanc
   // Only now construct the visible composition, adopting the existing target.
   auto page = BrowserPage::create(services, prepared);
   const navigation::Location location{navigation::Anchor::of<BrowserPage>(),
-                                      navigation::Anchor::of<TopBar>(), destination};
-  auto top_result = page->resolve_child(location[1], {location, 1});
-  ASSERT_NE(top_result, nullptr);
-  auto mounted_top = top_result;
-  auto mounted = mounted_top->resolve_child(destination, {location, 2});
+                                      destination};
+  auto mounted = page->resolve_child(destination, {location, 1});
   ASSERT_NE(mounted, nullptr);
   EXPECT_EQ(mounted, prepared);
   EXPECT_FALSE(queries.loading()); // Construction itself submits no request.
@@ -1118,8 +1211,6 @@ TEST_F(MetadataAccessIntegration, RegisteredBrowserFactoryNeedsNoAncestorInstanc
   page.reset();
   EXPECT_FALSE(lifetime.expired()); // Resolution itself retains the destination.
   mounted.reset();
-  mounted_top.reset();
-  top_result.reset();
   EXPECT_TRUE(lifetime.expired());
   runtime.finish_requests();
 }
@@ -1151,8 +1242,7 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
     return result;
   }};
   const navigation::Location anchor{navigation::Anchor::of<BrowserPage>(),
-                                    navigation::Anchor::of<TopBar>(),
-                                    Explorer::browser_anchor(BrowserKind::Logs).with_unit(logs)};
+                                                                        Explorer::browser_anchor(BrowserKind::Logs).with_unit(logs)};
   auto memos = anchor;
   memos.back() = Explorer::browser_anchor(BrowserKind::Memos);
 
@@ -1173,6 +1263,10 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
     std::vector<navigation::Target>
     cross_targets(const navigation::Context& context) const override {
       return {target(destination, navigation::CrossMode::Push, context)};
+    }
+    navigation::Target switch_to(const navigation::Location& location,
+                                 const navigation::Context& context) const {
+      return cross_target(location, context);
     }
     navigation::Location initial(const navigation::Location& location,
                                  const navigation::UnitDeclaration& unit) const {
@@ -1229,10 +1323,11 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
   ASSERT_EQ(manager.history_forward(), navigation::Result::Changed);
   EXPECT_EQ(manager.current_location(), memos);
   const auto before = events.size();
-  ASSERT_EQ(manager.up(), navigation::Result::Changed);
-  auto top_instance = host.page->resolve_child(memos[1], {memos, 1});
-  const auto declared = top_instance->children({manager.current_location(), 2});
-  ASSERT_EQ(manager.down(declared[1]), navigation::Result::Changed);
+  EXPECT_EQ(manager.up(), navigation::Result::Unchanged); // Root has no visitable parent.
+  ASSERT_EQ(manager.cross(host.switch_to(anchor, {manager.current_location(), 0})),
+            navigation::Result::Changed);
+  ASSERT_EQ(manager.cross(host.switch_to(memos, {manager.current_location(), 0})),
+            navigation::Result::Changed);
   EXPECT_EQ(events.size(), before); // Reuse the hosted child, not its factory.
   EXPECT_FALSE(queries.loading());
   runtime.finish_requests();
@@ -1248,7 +1343,7 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(member.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
-  TuiShell shell(*queries, [] {}, [] { return ftxui::text(""); }, [] {});
+  TuiShell shell(*queries, [] {}, [] {});
   auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
   auto complete = [&] {
     return until([&] {
@@ -1264,8 +1359,7 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   ASSERT_TRUE(complete());
   ASSERT_EQ(queries->directories().size(), 1u);
   const auto root = shell.navigation_manager()->current_location();
-  auto top = page->resolve_child(root[1], {root, 1});
-  auto explorer = top->resolve_child(root[2], {root, 2});
+  auto explorer = page->resolve_child(root[1], {root, 1});
   ASSERT_TRUE(explorer);
   EXPECT_EQ(explorer->children({root, root.size()}).size(), 2u);
   ASSERT_TRUE(page->OnEvent(ftxui::Event::Tab));
@@ -1293,10 +1387,24 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   auto result = std::get<app::Annotated<app::RecordMetadataList>>(*queries->result());
   ASSERT_EQ(result.value.size(), 1u);
   EXPECT_EQ(std::get<core::MemoMetadata>(result.value.front()).id, member.id());
+  auto section = std::dynamic_pointer_cast<Explorer>(explorer);
+  ASSERT_TRUE(section);
+  section->select_cursor();
+  const auto* child_record = manager->current_location().back().get_if<BrowsePosition>();
+  ASSERT_NE(child_record, nullptr);
+  ASSERT_EQ(child_record->kind, BrowsePosition::Kind::RecordEntry);
+  ASSERT_EQ(manager->up(), navigation::Result::Changed);
+  EXPECT_EQ(queries->directory(), directory.id());
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   EXPECT_EQ(manager->current_location(), highlighted);
   EXPECT_FALSE(queries->directory());
   ASSERT_TRUE(complete());
+  ftxui::Render(selected, page->Render());
+  EXPECT_EQ(manager->current_location(), highlighted); // Rendering does not redirect it.
+  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Parent's Directory row -> TopBar.
+  EXPECT_EQ(manager->current_location().size(), 2u);
+  ftxui::Render(selected, page->Render());
+  EXPECT_NE(selected.ToString().find("[     MEMOS     ]"), std::string::npos);
   EXPECT_EQ(manager->history().size(), 1u);
   runtime.finish_requests();
 }
@@ -1323,7 +1431,7 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
     };
     {
       TuiShell shell(
-          {}, [] { return ftxui::text(""); }, [] {}, default_color_scheme(), services, initial);
+          {}, [] {}, default_color_scheme(), services, initial);
       auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
       ASSERT_TRUE(complete());
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
@@ -1338,7 +1446,7 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
                                                   .unit())); // Live owner, not a synchronized copy.
     }
     EXPECT_FALSE(state->empty<ExplorerState>(Explorer::browser_anchor(BrowserKind::Memos).unit()));
-    EXPECT_FALSE(state->empty<TopBarState>(&navigation::description<TopBar>().unit));
+    EXPECT_FALSE(state->empty<TopBarState>(BrowserPage::top_bar_identity()));
     {
       auto reconstructed = BrowserPage::create(*services);
       auto entry = navigation::Location{navigation::Anchor::of<BrowserPage>()};
@@ -1349,7 +1457,7 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
     }
     {
       TuiShell shell(
-          {}, [] { return ftxui::text(""); }, [] {}, default_color_scheme(), services, initial);
+          {}, [] {}, default_color_scheme(), services, initial);
       auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
       ASSERT_TRUE(complete());
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
@@ -1359,8 +1467,8 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
       auto page_entry = navigation::Location{manager->current_location().front()};
       auto resumed = page->resume({page_entry, 1});
       ASSERT_TRUE(resumed);
-      ASSERT_EQ(resumed->size(), 3u);
-      EXPECT_EQ((*resumed)[2], Explorer::browser_anchor(BrowserKind::Memos));
+      ASSERT_EQ(resumed->size(), 2u);
+      EXPECT_EQ((*resumed)[1], Explorer::browser_anchor(BrowserKind::Memos));
       EXPECT_EQ(&shell.state_preservation(), state.get());
       EXPECT_TRUE(state->empty<ExplorerState>(
           Explorer::browser_anchor(BrowserKind::Memos).unit())); // Reconstruction consumed it.
@@ -1380,8 +1488,7 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
   for (const bool missing_directory : {false, true}) {
     auto state = std::make_shared<StatePreservation>();
     ExplorerState remembered;
-    remembered.last = {navigation::Anchor::of<BrowserPage>(), navigation::Anchor::of<TopBar>(),
-                       Explorer::browser_anchor(BrowserKind::Memos).identity()};
+    remembered.last = {navigation::Anchor::of<BrowserPage>(),                        Explorer::browser_anchor(BrowserKind::Memos).identity()};
     const auto missing = core::Id::generate();
     remembered.last.push_back(
         navigation::Anchor{BrowsePosition{BrowserKind::Memos,
@@ -1391,7 +1498,7 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
     if (missing_directory)
       remembered.last.push_back(navigation::Anchor{
           BrowsePosition{BrowserKind::Memos, BrowsePosition::Kind::Directory, missing}});
-    for (std::size_t i = 3; i < remembered.last.size(); ++i)
+    for (std::size_t i = 2; i < remembered.last.size(); ++i)
       remembered.last[i] =
           remembered.last[i].with_unit(*Explorer::browser_anchor(BrowserKind::Memos).unit());
     const auto saved = remembered.last;
@@ -1400,7 +1507,7 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
     auto services =
         std::make_shared<UiServices>(*queries, [] {}, default_color_scheme(), state, 100ms, 1s);
     TuiShell shell(
-        {}, [] { return ftxui::text(""); }, [] {}, default_color_scheme(), services,
+        {}, [] {}, default_color_scheme(), services,
         BrowserPage::initial_location());
     auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
     auto complete = [&] {
@@ -1416,9 +1523,647 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
     ASSERT_TRUE(page->OnEvent(ftxui::Event::Return));
     EXPECT_EQ(shell.navigation_manager()->current_location(), saved); // Not rejected while pending.
     ASSERT_TRUE(complete());
-    EXPECT_EQ(shell.navigation_manager()->current_location().size(), 3u);
+    EXPECT_EQ(shell.navigation_manager()->current_location().size(), 2u);
     EXPECT_EQ(page->active_browser(), BrowserKind::Memos);
     EXPECT_FALSE(queries->directory());
   }
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordViewerLoadsAndRestoresDrawerWithoutDiscardingForward) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  struct Host : navigation::INavigable {
+    std::shared_ptr<RecordPadPage> page;
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor&, const navigation::Context&) const override {
+      return page;
+    }
+    navigation::Target push(navigation::Location path, const navigation::Context& context) {
+      return target(std::move(path), navigation::CrossMode::Push, context);
+    }
+  } host;
+  host.page = page;
+  const app::RecordRef ref{core::RecordType::Memo, memo.id()};
+  const auto location = RecordPadPage::destination(ref);
+  navigation::Manager manager(
+      host, location, [&](const auto& path) { page->navigation_changed(path); }, &services);
+  page->bind(&manager);
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  ASSERT_TRUE(page->snapshot());
+  EXPECT_FALSE(page->alert_open());
+  auto screen = ftxui::Screen(100, 24);
+  ftxui::Render(screen, page->Render());
+  EXPECT_NE(screen.ToString().find("Long memo"), std::string::npos);
+  EXPECT_NE(screen.ToString().find("xxxxx"), std::string::npos);
+  auto other = RecordPadPage::destination({core::RecordType::Memo, core::Id::generate()});
+  manager.cross(host.push(other, {manager.current_location(), manager.current_location().size()}));
+  manager.history_back();
+  page->open_metadata();
+  ASSERT_TRUE(page->metadata_open());
+  EXPECT_EQ(manager.history().size(), 2u);
+  const auto drawer = manager.current_location();
+  manager.history_forward();
+  manager.history_back();
+  EXPECT_EQ(manager.current_location(), drawer);
+  EXPECT_TRUE(page->metadata_open());
+  EXPECT_TRUE(page->contextual_back());
+  EXPECT_FALSE(page->metadata_open());
+  EXPECT_EQ(manager.current_location(), RecordPadPage::destination(ref, RecordText::Cursor{}));
+  EXPECT_EQ(manager.history().size(), 2u);
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordCursorTargetsResolveWithoutTrackingLocalMovement) {
+  using namespace folio::tui;
+  using namespace ftxui;
+  core::Memo document{"Addressed title", "zero row\nfirst row\nsecond row\nlast row", time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  BrowserQueryController queries(runtime);
+  UiServices services(queries, [] {});
+  services.backend = &runtime;
+  struct Host : navigation::INavigable {
+    std::shared_ptr<RecordPadPage> page;
+    std::vector<navigation::Target> children(const navigation::Context&) const override {
+      return {};
+    }
+    std::vector<navigation::Target> cross_targets(const navigation::Context&) const override {
+      return {};
+    }
+    std::shared_ptr<navigation::INavigable>
+    resolve_child(const navigation::Anchor& child, const navigation::Context&) const override {
+      return child.is<RecordPadPage>() ? page : nullptr;
+    }
+    void host(const std::shared_ptr<navigation::INavigable>& candidate,
+              const navigation::Context&) override {
+      page = std::dynamic_pointer_cast<RecordPadPage>(candidate);
+      if (!page) throw std::logic_error("Expected the single RecordPad logical unit");
+    }
+    navigation::Target cross(navigation::Location path, const navigation::Location& current) {
+      return cross_target(std::move(path), {current, current.size()},
+                          navigation::EntryBehavior::Exact,
+                          {navigation::HistoryEdit::Push, navigation::ForwardPolicy::Discard});
+    }
+  } host;
+  const app::RecordRef record{core::RecordType::Memo, document.id()};
+  const auto body = RecordPadPage::destination(record, {RecordText::Area::Body, {1, 2}});
+  navigation::Manager manager(
+      host, body, [&](const auto& location) { host.page->navigation_changed(location); },
+      &services);
+  host.page->bind(&manager);
+  auto complete = [&] {
+    return until([&] {
+      if (runtime.take_pending_work().completion) runtime.process_completion();
+      host.page->process_completion();
+      return !host.page->loading();
+    });
+  };
+  auto cursor_character = [&] {
+    Screen screen(100, 24);
+    Render(screen, host.page->Render());
+    EXPECT_NE(screen.cursor().shape, Screen::Cursor::Hidden);
+    return screen.PixelAt(screen.cursor().x, screen.cursor().y).character;
+  };
+  ASSERT_TRUE(complete());
+  EXPECT_EQ(cursor_character(), "e"); // second row, column 1
+  const auto history_size = manager.history().size();
+  ASSERT_TRUE(host.page->OnEvent(Event::ArrowRight));
+  EXPECT_EQ(cursor_character(), "c");
+  ASSERT_TRUE(host.page->OnEvent(Event::Home));
+  EXPECT_EQ(cursor_character(), "A"); // Home reaches the title locally.
+  EXPECT_EQ(manager.current_location(), body);
+  EXPECT_EQ(manager.history().size(), history_size);
+  EXPECT_EQ(manager.history()[manager.history_cursor()], body);
+  EXPECT_EQ(manager.cross(host.cross(body, manager.current_location())),
+            navigation::Result::Unchanged);
+  EXPECT_EQ(cursor_character(), "e"); // Equal destination still reapplies its explicit address.
+  EXPECT_EQ(manager.history().size(), history_size);
+  const auto title = RecordPadPage::destination(record, {RecordText::Area::Title, {3, 0}});
+  manager.cross(host.cross(title, manager.current_location()));
+  EXPECT_EQ(cursor_character(), "r");
+  manager.history_back();
+  EXPECT_EQ(manager.current_location(), body);
+  EXPECT_EQ(cursor_character(), "e"); // Exact History restores its address, not newer live state.
+  ASSERT_TRUE(host.page->OnEvent(Event::ArrowRight));
+  EXPECT_EQ(cursor_character(), "c"); // Local position differs from History's explicit address.
+  EXPECT_EQ(manager.current_location(), body);
+  host.page->open_metadata();
+  ASSERT_TRUE(host.page->metadata_open());
+  EXPECT_EQ(manager.current_location(), RecordPadPage::destination(record, true));
+  EXPECT_EQ(manager.history().size(), history_size + 1);
+  ASSERT_TRUE(host.page->contextual_back());
+  EXPECT_EQ(manager.current_location(),
+            RecordPadPage::destination(record, {RecordText::Area::Body, {2, 2}}));
+  EXPECT_EQ(cursor_character(), "c"); // Up + Resume uses live cursor, not the old "e" address.
+  manager.history_forward();
+  EXPECT_EQ(manager.current_location(), title);
+  EXPECT_EQ(cursor_character(), "r");
+  ASSERT_TRUE(host.page->OnEvent(Event::End));
+  host.page.reset(); // Manager's weak resolution cache must not retain the old UI.
+  // The typed destination's existing factory reconstructs the Page, not an individual line.
+  manager.history_back();
+  ASSERT_NE(host.page, nullptr);
+  host.page->bind(&manager);
+  EXPECT_EQ(cursor_character(), "c"); // Resumed child address overrides preserved End position.
+  ASSERT_TRUE(complete());
+  ASSERT_TRUE(host.page->OnEvent(Event::ArrowRight));
+  host.page->process_completion();
+  EXPECT_EQ(cursor_character(), "o"); // Completion processing does not reapply the address.
+  EXPECT_EQ(manager.current_location(),
+            RecordPadPage::destination(record, {RecordText::Area::Body, {2, 2}}));
+  host.page->open_metadata();
+  host.page.reset();
+  // Up resolves Content, factory restore supplies the live cursor, then Resume
+  // completes its text child before History and Current Location are committed.
+  manager.up(navigation::EntryBehavior::Resume,
+             {navigation::HistoryEdit::Replace, navigation::ForwardPolicy::Preserve});
+  ASSERT_TRUE(host.page);
+  host.page->bind(&manager);
+  EXPECT_FALSE(host.page->metadata_open());
+  EXPECT_EQ(manager.current_location(),
+            RecordPadPage::destination(record, {RecordText::Area::Body, {3, 2}}));
+  EXPECT_EQ(cursor_character(), "o");
+  ASSERT_TRUE(complete());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordLoadCanBeDeferredAndDestroyedPageAbandonsCompletion) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  queries->select(core::RecordType::Memo);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  const app::RecordRef ref{core::RecordType::Memo, memo.id()};
+  const auto root = RecordPadPage::destination(ref);
+  const auto addressed = RecordPadPage::destination(ref, {RecordText::Area::Body, {2, 3}});
+  page->navigation_changed(addressed);
+  page->navigation_changed(RecordPadPage::destination(ref, true));
+  // Metadata entry while Load is deferred retains the explicit reading intention.
+  EXPECT_EQ(page->resume({root, 2}), addressed);
+  ASSERT_TRUE(page->loading());
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  page.reset();
+  page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  ASSERT_TRUE(page->loading());
+  EXPECT_FALSE(page->snapshot());
+  EXPECT_NO_THROW(runtime.process_completion());
+  page->process_completion();
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  EXPECT_FALSE(page->loading());
+  ASSERT_TRUE(page->snapshot());
+  EXPECT_EQ(std::get<core::Memo::Snapshot>(*page->snapshot()).id, memo.id());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordPadRejectsObsoleteResultsAndUnrelatedInvalidations) {
+  using namespace folio::tui;
+  core::Memo other{"Another Record", "Other source", time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(other.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  BrowserQueryController queries(runtime);
+  UiServices services(queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, other.id()}));
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  EXPECT_FALSE(page->snapshot());
+  page->process_completion();
+  EXPECT_TRUE(page->loading());
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  ASSERT_TRUE(page->snapshot());
+  EXPECT_EQ(std::get<core::Memo::Snapshot>(*page->snapshot()).id, other.id());
+  page->invalidate(memo.id());
+  EXPECT_FALSE(page->loading());
+  EXPECT_FALSE(page->stale());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistoryReturnsToBrowser) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  TuiShell shell(
+      *queries, [] {}, [] {}, default_color_scheme(), &runtime);
+  auto browser = std::dynamic_pointer_cast<BrowserPage>(shell.page());
+  ASSERT_NE(browser, nullptr);
+  ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
+  ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
+  ASSERT_TRUE(until([&] {
+    if (runtime.take_pending_work().completion) runtime.process_completion();
+    queries->resume_pending();
+    return !queries->loading();
+  }));
+  ftxui::Screen list(100, 24);
+  ftxui::Render(list, browser->Render());
+  browser->OnEvent(ftxui::Event::ArrowDown);
+  const auto source = shell.navigation_manager()->current_location();
+  ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
+  auto record = std::dynamic_pointer_cast<RecordPadPage>(shell.page());
+  ASSERT_NE(record, nullptr);
+  EXPECT_EQ(shell.navigation_manager()->current_location(),
+            RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  ASSERT_TRUE(until([&] {
+    if (runtime.take_pending_work().completion) {
+      runtime.process_completion();
+      shell.process_completion();
+    }
+    shell.process_completion();
+    return !record->loading();
+  }));
+  EXPECT_TRUE(record->snapshot());
+  ftxui::Screen viewer(100, 24);
+  ftxui::Render(viewer, shell.Render());
+  auto row = [](const ftxui::Screen& screen, int y) {
+    std::string text;
+    for (int x = 0; x < screen.dimx(); ++x) {
+      const auto& character = screen.PixelAt(x, y).character;
+      text += character.empty() ? " " : character;
+    }
+    return text;
+  };
+  EXPECT_EQ(row(viewer, 0), std::string(100, ' '));
+  EXPECT_NE(row(viewer, 1).find("VIEW"), std::string::npos);
+  EXPECT_NE(row(viewer, 22).find("MEMO"), std::string::npos);
+  EXPECT_NE(row(viewer, 22).find("C-q Quit"), std::string::npos);
+  EXPECT_EQ(row(viewer, 23), std::string(100, ' '));
+  EXPECT_EQ(row(viewer, 22).find("[Info]"), std::string::npos);
+  const auto info = row(viewer, 1).find("[Info]");
+  ASSERT_NE(info, std::string::npos);
+  ftxui::Mouse click;
+  click.button = ftxui::Mouse::Left;
+  click.motion = ftxui::Mouse::Pressed;
+  click.x = static_cast<int>(info) + 1;
+  click.y = 1;
+  ASSERT_TRUE(shell.OnEvent(ftxui::Event::Mouse("", click)));
+
+  EXPECT_TRUE(record->metadata_open());
+  for (const auto [width, height] : {std::pair{80, 24}, std::pair{120, 50}}) {
+    ftxui::Screen drawer(width, height);
+    ftxui::Render(drawer, shell.Render());
+    EXPECT_EQ(drawer.PixelAt(width - 2, 1).background_color, default_color_scheme().surface_container_high());
+    EXPECT_EQ(drawer.PixelAt(width - 2, height - 3).background_color, default_color_scheme().surface_container_high());
+    EXPECT_EQ(row(drawer, 1).find("[Info]"), std::string::npos);
+    EXPECT_EQ(row(drawer, 0), std::string(width, ' '));
+    EXPECT_EQ(row(drawer, height - 1), std::string(width, ' '));
+    EXPECT_NE(row(drawer, height - 2).find("C-q Quit"), std::string::npos);
+  }
+  shell.navigation_manager()->history_back();
+  EXPECT_EQ(shell.page(), browser);
+  ftxui::Screen browser_screen(100, 24);
+  ftxui::Render(browser_screen, shell.Render());
+  EXPECT_EQ(row(browser_screen, 22).find("MEMO"), std::string::npos);
+  EXPECT_EQ(row(browser_screen, 22).find("[Info]"), std::string::npos);
+  EXPECT_NE(row(browser_screen, 22).find("C-q Quit"), std::string::npos);
+  EXPECT_EQ(shell.navigation_manager()->current_location(), source);
+  shell.navigation_manager()->history_forward();
+  EXPECT_EQ(shell.page(), record);
+  EXPECT_TRUE(record->metadata_open());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, ViewerFailureAlertDismissalKeepsExactLocationAndHistory) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  auto location = RecordPadPage::destination({core::RecordType::Memo, core::Id::generate()});
+  page->navigation_changed(location);
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  ASSERT_TRUE(page->alert_open());
+  ftxui::Screen failure(100, 24);
+  ftxui::Render(failure, page->Render());
+  EXPECT_NE(failure.ToString().find("Record unavailable"), std::string::npos);
+  EXPECT_FALSE(page->snapshot());
+  EXPECT_TRUE(page->contextual_back());
+  EXPECT_FALSE(page->alert_open());
+  EXPECT_FALSE(page->contextual_back());
+  ftxui::Screen screen(100, 24);
+  ftxui::Render(screen, page->Render());
+  EXPECT_NE(screen.ToString().find("Record could not be loaded"), std::string::npos);
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, LogAndTodoViewerUseDomainLayoutsAndResponsiveMetadata) {
+  using namespace folio::tui;
+  core::Log log{"Flight log", "# Raw source\n  * literal markup", time,
+                core::DateContext{std::chrono::year{2026} / 11 / 23, "UTC", {}},
+                core::Privacy::Normal};
+  core::Todo todo{"Inspect engine", "# Raw notes", time};
+  todo.add_subtask("Inspect valve", time);
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  for (auto ref : {app::RecordRef{core::RecordType::Log, log.id()},
+                   app::RecordRef{core::RecordType::Todo, todo.id()}}) {
+    page->navigation_changed(RecordPadPage::destination(ref));
+    ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+    runtime.process_completion();
+    page->process_completion();
+    ASSERT_TRUE(page->snapshot());
+    ftxui::Screen screen(120, 24);
+    ftxui::Render(screen, page->Render());
+    if (ref.type == core::RecordType::Log) {
+      EXPECT_NE(screen.ToString().find("2026 / 11 / 23"), std::string::npos);
+      EXPECT_NE(screen.ToString().find("# Raw source"), std::string::npos);
+    } else {
+      EXPECT_NE(screen.ToString().find("[ ] Inspect valve"), std::string::npos);
+      EXPECT_NE(screen.ToString().find("Priority: None"), std::string::npos);
+    }
+    page->navigation_changed(RecordPadPage::destination(ref, true));
+    for (int width : {80, 120}) {
+      ftxui::Screen overlay(width, 24);
+      ftxui::Render(overlay, page->Render());
+      EXPECT_NE(overlay.ToString().find("METADATA"), std::string::npos);
+      EXPECT_NE(overlay.ToString().find("Privacy"), std::string::npos);
+      EXPECT_EQ(page->metadata_open(), true);
+    }
+  }
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordReadingStateTransfersAcrossPageReconstruction) {
+  using namespace folio::tui;
+  std::string body;
+  for (int i = 0; i < 100; ++i)
+    body += "Source line " + std::to_string(i) + "\n";
+  core::Memo document{"Reading position", body, time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto create = [&] {
+    return std::dynamic_pointer_cast<RecordPadPage>(
+        navigation::description<RecordPadPage>().anchor.construct(&services));
+  };
+  auto page = create();
+  const auto location = RecordPadPage::destination({core::RecordType::Memo, document.id()});
+  page->navigation_changed(location);
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  page->process_completion();
+  page->OnEvent(ftxui::Event::End);
+  ftxui::Screen before(100, 24);
+  ftxui::Render(before, page->Render());
+  EXPECT_NE(before.ToString().find("Source line 99"), std::string::npos);
+  const auto live_resume = page->resume({location, 2});
+  ASSERT_TRUE(live_resume);
+  EXPECT_EQ(live_resume->size(), 3u);
+  page.reset();
+  page = create();
+  // Factory restoration precedes Resume resolution and does not navigate by itself.
+  EXPECT_EQ(page->resume({location, 2}), live_resume);
+  page->navigation_changed(*live_resume);
+  ftxui::Screen after(100, 24);
+  ftxui::Render(after, page->Render());
+  EXPECT_EQ(before.ToString(), after.ToString());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordReadingPositionSurvivesReloadAfterVisitingAnotherRecord) {
+  using namespace folio::tui;
+  std::string body;
+  for (int i = 0; i < 100; ++i)
+    body += "Saved line " + std::to_string(i) + "\n";
+  core::Memo document{"Saved position", body, time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  BrowserQueryController queries(runtime);
+  UiServices services(queries, [] {});
+  services.backend = &runtime;
+  auto create = [&] {
+    return std::dynamic_pointer_cast<RecordPadPage>(
+        navigation::description<RecordPadPage>().anchor.construct(&services));
+  };
+  auto page = create();
+  auto complete = [&] {
+    return until([&] {
+      if (runtime.take_pending_work().completion) {
+        runtime.process_completion();
+        page->process_completion();
+      }
+      page->process_completion();
+      return !page->loading();
+    });
+  };
+  const auto location = RecordPadPage::destination({core::RecordType::Memo, document.id()});
+  page->navigation_changed(location);
+  ASSERT_TRUE(complete());
+  page->OnEvent(ftxui::Event::End);
+  ftxui::Screen before(100, 24);
+  ftxui::Render(before, page->Render());
+  EXPECT_NE(before.ToString().find("Saved line 99"), std::string::npos);
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  ASSERT_TRUE(complete());
+  // Exercise both retained and reconstructed instances across a fresh async Load.
+  for (bool reconstruct : {false, true}) {
+    if (reconstruct) {
+      page.reset();
+      page = create();
+    }
+    page->navigation_changed(location);
+    ftxui::Screen loading(100, 24);
+    ftxui::Render(loading, page->Render());
+    EXPECT_NE(loading.ToString().find("Loading Record"), std::string::npos);
+    page->OnEvent(ftxui::Event::Home); // Placeholder input must not overwrite reading state.
+    ASSERT_TRUE(complete());
+    ftxui::Screen after(100, 24);
+    ftxui::Render(after, page->Render());
+    EXPECT_NE(after.ToString().find("Saved line 99"), std::string::npos);
+    page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+    ASSERT_TRUE(complete());
+  }
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, ViewerReloadFailurePreservesContentAndRestoresControlFocus) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  BrowserQueryController queries(runtime);
+  UiServices services(queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  auto complete = [&] {
+    if (!until([&] { return runtime.take_pending_work().completion; })) return false;
+    runtime.process_completion();
+    page->process_completion();
+    return true;
+  };
+  ASSERT_TRUE(complete());
+  page->OnEvent(ftxui::Event::Tab);
+  auto focused = page->ActiveChild()->ActiveChild();
+  const auto locator = repository.locate_record(core::RecordType::Memo, memo.id());
+  ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
+  fs::remove(paths.normal_root / std::get<fs::path>(locator));
+  page->invalidate();
+  ASSERT_TRUE(complete());
+  ASSERT_TRUE(page->alert_open());
+  ftxui::Screen alert(100, 24);
+  ftxui::Render(alert, page->Render());
+  EXPECT_NE(alert.ToString().find("Record location is out of date"), std::string::npos);
+  EXPECT_NE(alert.ToString().find("may be outdated"), std::string::npos);
+  EXPECT_TRUE(page->snapshot());
+  EXPECT_TRUE(page->stale());
+  page->OnEvent(ftxui::Event::Escape);
+  EXPECT_FALSE(page->alert_open());
+  EXPECT_EQ(page->ActiveChild()->ActiveChild(), focused);
+  EXPECT_TRUE(focused->Focused());
+  ftxui::Screen content(100, 24);
+  ftxui::Render(content, page->Render());
+  EXPECT_NE(content.ToString().find("xxxxx"), std::string::npos);
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, ViewerExplainsMalformedDataAndStaleRecordIdentity) {
+  using namespace folio::tui;
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  BrowserQueryController queries(runtime);
+  UiServices services(queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  const auto locator = repository.locate_record(core::RecordType::Memo, memo.id());
+  ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
+  const auto path = paths.normal_root / std::get<fs::path>(locator);
+  std::ifstream source(path);
+  const std::string original{std::istreambuf_iterator<char>(source), {}};
+  source.close();
+  auto conflicting = original;
+  const auto id = conflicting.find(memo.id().to_string());
+  ASSERT_NE(id, std::string::npos);
+  conflicting.replace(id, memo.id().to_string().size(), core::Id::generate().to_string());
+  // A mismatched ID at a Catalog locator is reported as StaleLocation by Access.
+  for (const auto& [bytes, reason, title] :
+       {std::tuple{std::string("malformed Record"), app::ErrorReason::InvalidData,
+                   "Couldn't read Record"},
+        std::tuple{conflicting, app::ErrorReason::StaleLocation,
+                   "Record location is out of date"}}) {
+    std::ofstream(path, std::ios::trunc) << bytes;
+    page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+    if (!page->loading()) page->invalidate();
+    ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+    runtime.process_completion();
+    page->process_completion();
+    ASSERT_TRUE(page->load_error());
+    ASSERT_TRUE(page->alert_open());
+    ftxui::Screen screen(100, 24);
+    ftxui::Render(screen, page->Render());
+    EXPECT_EQ(page->load_error()->reason, reason);
+    EXPECT_NE(screen.ToString().find(title), std::string::npos);
+    EXPECT_EQ(screen.ToString().find("Review Refresh"), std::string::npos);
+    page->OnEvent(ftxui::Event::Return); // Only the declared Dismiss action exists.
+    EXPECT_FALSE(page->alert_open());
+    EXPECT_FALSE(page->snapshot());
+  }
+  std::ofstream(path, std::ios::trunc) << original;
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration,
+       FrontendRecordLoaderWorksWithoutTuiStateAndDoesNotQueueBusyLoads) {
+  core::Log log{"Shared Load", "log source", time,
+                core::DateContext{std::chrono::year{2026} / 11 / 24, "UTC", {}},
+                core::Privacy::Normal};
+  core::Todo todo{"Shared task", "task notes", time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  for (const auto ref : {app::RecordRef{core::RecordType::Log, log.id()},
+                         app::RecordRef{core::RecordType::Memo, memo.id()},
+                         app::RecordRef{core::RecordType::Todo, todo.id()}}) {
+    std::optional<app::RecordLoadResult> result;
+    ASSERT_TRUE(app::load_record(runtime, ref, [&](auto value) { result = std::move(value); }));
+    bool busy_callback = false;
+    EXPECT_FALSE(app::load_record(runtime, ref, [&](auto) { busy_callback = true; }));
+    ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+    runtime.process_completion();
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(std::holds_alternative<app::Annotated<app::RecordSnapshot>>(*result));
+    const auto& loaded = std::get<app::Annotated<app::RecordSnapshot>>(*result);
+    EXPECT_EQ(std::visit([](const auto& snapshot) { return snapshot.id; }, loaded.value), ref.id);
+    EXPECT_EQ(loaded.value.index(), static_cast<std::size_t>(ref.type));
+    EXPECT_FALSE(busy_callback);
+  }
+  const app::RecordRef missing{core::RecordType::Memo, core::Id::generate()};
+  std::optional<app::RecordLoadResult> error;
+  ASSERT_TRUE(app::load_record(runtime, missing, [&](auto result) { error = std::move(result); }));
+  ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+  runtime.process_completion();
+  ASSERT_TRUE(error);
+  ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(*error));
+  const auto& failure = std::get<app::ApplicationError>(*error);
+  EXPECT_EQ(failure.reason, app::ErrorReason::NotFound);
+  EXPECT_FALSE(failure.message.empty());
+  EXPECT_FALSE(failure.available_actions.empty());
+  runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, RecordMetadataResolvesDirectoryNameThroughFrontend) {
+  using namespace folio::tui;
+  core::Directory directory{core::DirectoryKind::Memo, "Research"};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      repository.create_directory(directory.kind(), directory.snapshot())));
+  core::Memo member{"Directory member", "Body", time};
+  member.set_directory_id(directory.id(), time);
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(member.snapshot())));
+  app::BackendConnectionHandle runtime(connect(), [] {});
+  auto queries = std::make_shared<BrowserQueryController>(runtime);
+  UiServices services(*queries, [] {});
+  services.backend = &runtime;
+  auto page = std::dynamic_pointer_cast<RecordPadPage>(
+      navigation::description<RecordPadPage>().anchor.construct(&services));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, member.id()}, true));
+  // Record Load then Directory Listing share the existing serial Frontend request facility.
+  for (int request = 0; request < 2; ++request) {
+    ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
+    runtime.process_completion();
+    page->process_completion();
+  }
+  ftxui::Screen screen(100, 32);
+  ftxui::Render(screen, page->Render());
+  EXPECT_NE(screen.ToString().find("Research"), std::string::npos);
+  EXPECT_EQ(screen.ToString().find(directory.id().to_string()), std::string::npos);
+  EXPECT_EQ(screen.ToString().find(member.id().to_string()), std::string::npos);
   runtime.finish_requests();
 }

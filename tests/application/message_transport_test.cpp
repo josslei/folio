@@ -1,7 +1,7 @@
 #include <folio/ipc/message_transport.hpp>
 #include "runtime/repository_ownership.hpp"
 #include "blocking_frontend.hpp"
-#include "frontend/runtime/connection_session.hpp"
+#include "frontend/connection/connection_session.hpp"
 #include <gtest/gtest.h>
 
 #include <thread>
