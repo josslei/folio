@@ -1,3 +1,4 @@
+#include "runtime/invariant_error.hpp"
 #include "operations/mutation_orchestrator.hpp"
 #include <folio/logging/logging.hpp>
 
@@ -15,48 +16,48 @@ ApplicationError problem(ErrorReason reason, const char* message,
 }
 
 ApplicationError repository_problem(const storage::RepositoryError& error) {
-  return std::visit(
-      [](const auto& cause) {
-        using T = std::decay_t<decltype(cause)>;
-        if constexpr (std::is_same_v<T, storage::StorageError>) {
-          switch (cause.code) {
-          case storage::StorageErrorCode::WriteProtected:
-            return problem(ErrorReason::EntryWriteProtected,
-                           "Entry is readable but contains information this Folio cannot preserve",
-                           ErrorCategory::AuthoritativeDataProblem);
-          case storage::StorageErrorCode::PostPersistFailure:
-            return problem(ErrorReason::CatalogSynchronizationFailed,
-                           "Authoritative operation completed but Catalog synchronization failed",
-                           ErrorCategory::ApplicationUnavailable);
-          case storage::StorageErrorCode::StaleLocator:
-            return problem(ErrorReason::StaleLocation, "Entry location is stale",
-                           ErrorCategory::AuthoritativeDataProblem);
-          case storage::StorageErrorCode::DuplicateId:
-            return problem(ErrorReason::IdentityConflict, "Entry identity conflict",
-                           ErrorCategory::AuthoritativeDataProblem);
-          case storage::StorageErrorCode::CatalogUnavailable:
-            return problem(ErrorReason::MetadataUnavailable, "Catalog is unavailable",
-                           ErrorCategory::ApplicationUnavailable);
-          case storage::StorageErrorCode::OperationFailure:
-            return problem(ErrorReason::UnexpectedFailure, "Unexpected Repository failure",
-                           ErrorCategory::InternalFailure);
-          default:
-            return problem(ErrorReason::InvalidData, "Entry state or supplied fields are invalid",
-                           ErrorCategory::AuthoritativeDataProblem);
-          }
-        } else {
-          if (cause.code == io::FileErrorCode::InvalidPath)
-            return problem(ErrorReason::UnsafePath, "Entry path or layout is invalid",
-                           ErrorCategory::AuthoritativeDataProblem);
-          if (cause.system_error == std::errc::permission_denied ||
-              cause.system_error == std::errc::operation_not_permitted)
-            return problem(ErrorReason::AccessDenied, "Filesystem access was denied",
-                           ErrorCategory::FilesystemFailure);
-          return problem(ErrorReason::IoFailure, "Authoritative filesystem operation failed",
-                         ErrorCategory::FilesystemFailure);
-        }
-      },
-      error);
+  if (const auto* cause = std::get_if<storage::StorageError>(&error)) {
+    auto result = [&] {
+      switch (cause->code) {
+      case storage::StorageErrorCode::WriteProtected:
+        return problem(ErrorReason::EntryWriteProtected,
+                       "Entry is readable but contains information this Folio cannot preserve",
+                       ErrorCategory::AuthoritativeDataProblem);
+      case storage::StorageErrorCode::PostPersistFailure:
+        return problem(ErrorReason::CatalogSynchronizationFailed,
+                       "Authoritative operation completed but Catalog synchronization failed",
+                       ErrorCategory::ApplicationUnavailable);
+      case storage::StorageErrorCode::StaleLocator:
+        return problem(ErrorReason::StaleLocation, "Entry location is stale",
+                       ErrorCategory::AuthoritativeDataProblem);
+      case storage::StorageErrorCode::DuplicateId:
+        return problem(ErrorReason::IdentityConflict, "Entry identity conflict",
+                       ErrorCategory::AuthoritativeDataProblem);
+      case storage::StorageErrorCode::CatalogUnavailable:
+        return problem(ErrorReason::MetadataUnavailable, "Catalog is unavailable",
+                       ErrorCategory::ApplicationUnavailable);
+      case storage::StorageErrorCode::OperationFailure:
+        return problem(ErrorReason::UnexpectedFailure, "Unexpected Repository failure",
+                       ErrorCategory::InternalFailure);
+      default:
+        return problem(ErrorReason::InvalidData, "Entry state or supplied fields are invalid",
+                       ErrorCategory::AuthoritativeDataProblem);
+      }
+    }();
+    result.content_diagnostic = cause->content_diagnostic;
+    result.ownership_diagnostics = cause->ownership_diagnostics;
+    return result;
+  }
+  const auto& cause = std::get<io::FileError>(error);
+  if (cause.code == io::FileErrorCode::InvalidPath)
+    return problem(ErrorReason::UnsafePath, "Entry path or layout is invalid",
+                   ErrorCategory::AuthoritativeDataProblem);
+  if (cause.system_error == std::errc::permission_denied ||
+      cause.system_error == std::errc::operation_not_permitted)
+    return problem(ErrorReason::AccessDenied, "Filesystem access was denied",
+                   ErrorCategory::FilesystemFailure);
+  return problem(ErrorReason::IoFailure, "Authoritative filesystem operation failed",
+                 ErrorCategory::FilesystemFailure);
 }
 
 StepObservation observation(storage::PersistenceObservation value) {
@@ -109,27 +110,29 @@ MutationFailure mutation_problem(const storage::RepositoryMutationError& error,
 }
 
 void apply(core::Log::Snapshot& snapshot, const LogEditableFields& fields) {
-  snapshot.title = fields.title;
+  snapshot.common.title = fields.title;
   snapshot.content = fields.content;
   snapshot.log_date = fields.log_date;
-  snapshot.tags = fields.tags;
+  snapshot.common.tags = fields.tags;
 }
-void apply(core::Memo::Snapshot& snapshot, const MemoEditableFields& fields) {
-  snapshot.title = fields.title;
+void apply(core::Document::Snapshot& snapshot, const DocumentEditableFields& fields) {
+  snapshot.common.title = fields.title;
   snapshot.content = fields.content;
-  snapshot.tags = fields.tags;
+  snapshot.common.tags = fields.tags;
 }
 void apply(core::Todo::Snapshot& snapshot, const TodoEditableFields& fields) {
-  snapshot.title = fields.title;
+  snapshot.common.title = fields.title;
   snapshot.notes = fields.notes;
   snapshot.status = fields.status;
   snapshot.priority = fields.priority;
   snapshot.due_date = fields.due_date;
-  snapshot.subtasks = fields.subtasks;
+  snapshot.checkboxes = fields.checkboxes;
+  snapshot.common.tags = fields.tags;
 }
 
 std::filesystem::path directory_path(const core::DirectoryMetadata& metadata) {
-  return std::filesystem::path(metadata.kind == core::DirectoryKind::Memo ? "memos" : "todos") /
+  return std::filesystem::path(metadata.kind == core::DirectoryKind::Document ? "documents"
+                                                                              : "todos") /
          metadata.id.to_string();
 }
 
@@ -137,6 +140,10 @@ DirectoryRef location(core::RecordType type, const std::optional<core::Id>& dire
   return directory ? DirectoryRef{*directory} : DirectoryRef{type};
 }
 } // namespace
+MutationFailure repository_mutation_failure(const storage::RepositoryMutationError& error,
+                                            MutationEvidence evidence, bool move) {
+  return mutation_problem(error, std::move(evidence), move);
+}
 
 MutationOrchestrator::MutationOrchestrator(storage::MetadataCatalog& catalog,
                                            storage::NormalRepository& repository,
@@ -156,15 +163,10 @@ void MutationOrchestrator::prune_locks() {
 void MutationOrchestrator::cleanup_locks() {
   std::lock_guard lock(ownership_mutex_);
   prune_locks();
-  std::erase_if(active_mutations_, [](const auto& item) { return item.second.expired(); });
 }
 
 std::optional<ApplicationError>
 MutationOrchestrator::check_lock(const core::Id& id, const Session& session, bool required) {
-  const auto active = active_mutations_.find(id.to_string());
-  if (active != active_mutations_.end() && active->second.lock() != session)
-    return problem(ErrorReason::LockConflict, "Entry is being mutated by another Frontend",
-                   ErrorCategory::TargetUnavailable);
   const auto found = locks_.find(id.to_string());
   if (found != locks_.end()) {
     if (found->second.lock() != session)
@@ -204,17 +206,18 @@ OperationResponse MutationOrchestrator::release_edit(const core::Id& id, const S
 }
 
 OperationResponse MutationOrchestrator::handle(const OperationRequest& request,
-                                               const Session& session) {
+                                               const Session& session,
+                                               std::optional<core::Id> allocated_id) {
   // Weak ownership expires only after the worker AND all accepted actions leave.
   {
     std::lock_guard lock(ownership_mutex_);
     prune_locks();
   }
-  if (!session)
+  if (!session && !std::holds_alternative<MutationRequest>(request))
     return problem(ErrorReason::UnexpectedFailure, "Missing connection session",
                    ErrorCategory::InternalFailure);
   if (const auto* mutation = std::get_if<MutationRequest>(&request))
-    return mutate(*mutation, session);
+    return mutate(*mutation, session, allocated_id);
   if (const auto* acquire = std::get_if<AcquireEditRequest>(&request))
     return acquire_edit(acquire->id, session);
   if (const auto* release = std::get_if<ReleaseEditRequest>(&request))
@@ -225,63 +228,30 @@ OperationResponse MutationOrchestrator::handle(const OperationRequest& request,
 
 std::function<OperationResponse()> MutationOrchestrator::prepare(OperationRequest request,
                                                                  Session session) {
-  const auto* mutation = std::get_if<MutationRequest>(&request);
-  if (!mutation)
-    return [this, request = std::move(request), session = std::move(session)] {
-      return handle(request, session);
-    };
-  const auto id = std::visit(
-      [](const auto& value) -> std::optional<core::Id> {
-        if constexpr (requires { value.id; })
-          return value.id;
-        else
-          return {};
-      },
-      mutation->payload);
-  // Distinct from long-lived editing rights: this only brackets one execution.
-  // Copyable prepared actions share cleanup until their last execution capture ends.
-  // Construct cleanup before insertion so allocation failure cannot strand protection.
-  const auto key = id ? std::optional<std::string>{id->to_string()} : std::nullopt;
-  auto protection = std::shared_ptr<void>(nullptr, [this, key](void*) {
-    if (key) {
-      std::lock_guard lock(ownership_mutex_);
-      const bool changed = active_mutations_.erase(*key) && !locks_.contains(*key);
-      if (changed && lock_sink_)
-        if (auto id = core::Id::parse(*key)) lock_sink_(*id);
-    }
-  });
-  if (id) {
-    std::lock_guard lock(ownership_mutex_);
-    prune_locks();
-    // An existing owner's rights dominate; the worker will return the precise
-    // business rejection. No new owner may slip into an unlocked executing mutation.
-    if (!check_lock(*id, session, false)) {
-      const bool changed = !active_mutations_.contains(*key) && !locks_.contains(*key);
-      active_mutations_.insert_or_assign(*key, session);
-      if (changed && lock_sink_) lock_sink_(*id);
-    }
-  }
-  return [this, request = std::move(request), session = std::move(session),
-          protection = std::move(protection)] { return handle(request, session); };
+  return [this, request = std::move(request), session = std::move(session)] {
+    return handle(request, session);
+  };
 }
 
 NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& request,
-                                                    const Session& session) {
+                                                    const Session& session,
+                                                    std::optional<core::Id> allocated_id) {
   return std::visit(
       [&](const auto& operation) -> NormalMutationResponse {
         const auto view = catalog_.read_view();
         using T = std::decay_t<decltype(operation)>;
         if constexpr (std::is_same_v<T, MoveRecordRequest>) {
           const auto metadata = view.find_record(operation.id);
-          if (metadata && std::holds_alternative<storage::Located<core::MemoMetadata>>(*metadata))
+          if (metadata &&
+              std::holds_alternative<storage::Located<core::DocumentMetadata>>(*metadata))
             return mutate(
-                {request.mutation_id,
-                 MoveMemoRequest{operation.id, operation.directory_id, operation.modified}},
+                {request.mutation_id, MoveDocumentRequest{operation.id, operation.directory_id,
+                                                          operation.modified, operation.expected}},
                 session);
           if (metadata && std::holds_alternative<storage::Located<core::TodoMetadata>>(*metadata))
             return mutate(
-                {request.mutation_id,
-                 MoveTodoRequest{operation.id, operation.directory_id, operation.modified}},
+                {request.mutation_id, MoveTodoRequest{operation.id, operation.directory_id,
+                                                      operation.modified, operation.expected}},
                 session);
           return {request.mutation_id,
                   MutationFailure{
@@ -298,27 +268,27 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
                            {MutationStep::RemoveSource, StepObservation::NotAttempted}}}}};
         } else {
           constexpr bool create_log = std::is_same_v<T, CreateLogRequest>;
-          constexpr bool create_memo = std::is_same_v<T, CreateMemoRequest>;
+          constexpr bool create_document = std::is_same_v<T, CreateDocumentRequest>;
           constexpr bool create_todo = std::is_same_v<T, CreateTodoRequest>;
           constexpr bool create_directory = std::is_same_v<T, CreateDirectoryRequest>;
-          constexpr bool create = create_log || create_memo || create_todo || create_directory;
+          constexpr bool create = create_log || create_document || create_todo || create_directory;
           constexpr bool update = std::is_same_v<T, UpdateLogRequest> ||
-                                  std::is_same_v<T, UpdateMemoRequest> ||
+                                  std::is_same_v<T, UpdateDocumentRequest> ||
                                   std::is_same_v<T, UpdateTodoRequest>;
           constexpr bool move =
-              std::is_same_v<T, MoveMemoRequest> || std::is_same_v<T, MoveTodoRequest>;
+              std::is_same_v<T, MoveDocumentRequest> || std::is_same_v<T, MoveTodoRequest>;
           constexpr bool directory = create_directory || std::is_same_v<T, RenameDirectoryRequest>;
-          constexpr bool memo = create_memo || std::is_same_v<T, UpdateMemoRequest> ||
-                                std::is_same_v<T, MoveMemoRequest>;
+          constexpr bool document = create_document || std::is_same_v<T, UpdateDocumentRequest> ||
+                                    std::is_same_v<T, MoveDocumentRequest>;
           constexpr bool todo = create_todo || std::is_same_v<T, UpdateTodoRequest> ||
                                 std::is_same_v<T, MoveTodoRequest> ||
                                 std::is_same_v<T, SetTodoStatusRequest>;
-          constexpr auto type = memo   ? core::RecordType::Memo
-                                : todo ? core::RecordType::Todo
-                                       : core::RecordType::Log;
+          constexpr auto type = document ? core::RecordType::Document
+                                : todo   ? core::RecordType::Todo
+                                         : core::RecordType::Log;
           const auto id = [&] {
             if constexpr (create)
-              return core::Id::generate();
+              return allocated_id ? *allocated_id : core::Id::generate();
             else
               return operation.id;
           }();
@@ -337,6 +307,7 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
             return reject(problem(ErrorReason::MetadataUnavailable,
                                   "Mutation requires a Ready Catalog",
                                   ErrorCategory::ApplicationUnavailable));
+          Revision current_revision{};
           std::optional<storage::RecordMetadata> metadata;
           std::optional<storage::DirectoryMetadata> dir_metadata;
           std::filesystem::path locator;
@@ -354,7 +325,8 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
                 return reject(problem(ErrorReason::StaleLocation,
                                       "Directory location disagrees with Catalog",
                                       ErrorCategory::AuthoritativeDataProblem));
-              auto current = repository_.load_directory(dir_metadata->metadata.kind, id);
+              auto current =
+                  repository_.load_directory(dir_metadata->metadata.kind, id, &current_revision);
               if (auto* error = std::get_if<storage::StorageError>(&current))
                 return reject(repository_problem(*error));
               if (auto* error = std::get_if<io::FileError>(&current))
@@ -378,11 +350,21 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
                   std::visit([](const auto& value) { return value.relative_path; }, *metadata);
             }
           }
-          if constexpr (!create) {
-            std::lock_guard lock(ownership_mutex_);
-            if (auto error = check_lock(id, session, update)) return reject(*error);
+          if constexpr (update) {
+            if (operation.editor) {
+              if (!session)
+                return reject(
+                    problem(ErrorReason::EditLockRequired, "Editor Save needs a real session"));
+              std::lock_guard lock(ownership_mutex_);
+              if (auto error = check_lock(id, session, true)) return reject(*error);
+            }
           }
-          if constexpr (create_memo || create_todo || move) {
+          if constexpr (std::is_same_v<T, RenameDirectoryRequest>) {
+            if (!operation.expected || *operation.expected != current_revision)
+              return reject(problem(ErrorReason::RevisionConflict,
+                                    "Directory changed since its editing base"));
+          }
+          if constexpr (create_document || create_todo || move) {
             evidence.destination = location(type, operation.directory_id);
             if (operation.directory_id) {
               auto target = view.find_directory(*operation.directory_id);
@@ -390,20 +372,20 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
                 return reject(problem(ErrorReason::NotFound, "Target Directory not found",
                                       ErrorCategory::TargetUnavailable));
               if (target->metadata.kind !=
-                  (memo ? core::DirectoryKind::Memo : core::DirectoryKind::Todo))
+                  (document ? core::DirectoryKind::Document : core::DirectoryKind::Todo))
                 return reject(
                     problem(ErrorReason::WrongRecordType, "Target Directory has the wrong kind"));
             }
           }
           using Snapshot =
               std::conditional_t<directory, core::Directory::Snapshot,
-                                 std::conditional_t<memo, core::Memo::Snapshot,
+                                 std::conditional_t<document, core::Document::Snapshot,
                                                     std::conditional_t<todo, core::Todo::Snapshot,
                                                                        core::Log::Snapshot>>>;
           std::optional<Snapshot> snapshot;
           bool content_changed = create;
           if constexpr (create_directory) {
-            if (operation.kind != core::DirectoryKind::Memo &&
+            if (operation.kind != core::DirectoryKind::Document &&
                 operation.kind != core::DirectoryKind::Todo)
               return reject(problem(ErrorReason::InvalidMutation, "Invalid Directory kind"));
             snapshot.emplace(Snapshot{id, operation.kind, operation.name});
@@ -412,45 +394,51 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
                                       operation.fields.title, operation.fields.content,
                                       operation.fields.log_date, operation.fields.tags,
                                       core::Privacy::Normal});
-          } else if constexpr (create_memo) {
+          } else if constexpr (create_document) {
             snapshot.emplace(Snapshot{id, operation.created, operation.modified,
                                       operation.fields.title, operation.fields.content,
                                       operation.fields.tags, operation.directory_id,
                                       core::Privacy::Normal});
           } else if constexpr (create_todo) {
-            snapshot.emplace(Snapshot{id, operation.created, operation.modified,
-                                      operation.fields.title, operation.fields.notes,
-                                      operation.fields.status, operation.fields.priority,
-                                      operation.fields.due_date, operation.directory_id,
-                                      core::Privacy::Normal, operation.fields.subtasks});
+            snapshot.emplace(
+                Snapshot{id, operation.created, operation.modified, operation.fields.title,
+                         operation.fields.notes, operation.fields.status, operation.fields.priority,
+                         operation.fields.due_date, operation.directory_id, core::Privacy::Normal,
+                         operation.fields.checkboxes, operation.fields.tags});
           } else if constexpr (!directory) {
             auto loaded = [&] {
-              if constexpr (memo)
-                return repository_.load_memo(id, locator);
+              if constexpr (document)
+                return repository_.load_document(id, locator, &current_revision);
               else if constexpr (todo)
-                return repository_.load_todo(id, locator);
+                return repository_.load_todo(id, locator, &current_revision);
               else
-                return repository_.load_log(id, locator);
+                return repository_.load_log(id, locator, &current_revision);
             }();
             if (auto* error = std::get_if<storage::StorageError>(&loaded))
               return reject(repository_problem(*error));
             if (auto* error = std::get_if<io::FileError>(&loaded))
               return reject(repository_problem(*error));
+            if constexpr (update || move || std::is_same_v<T, SetTodoStatusRequest>) {
+              if ((update && !operation.expected) ||
+                  (operation.expected && *operation.expected != current_revision))
+                return reject(problem(ErrorReason::RevisionConflict,
+                                      "Record changed since its editing base"));
+            }
             snapshot.emplace(std::get<Snapshot>(std::move(loaded)));
             if (!storage::metadata_matches(storage::metadata_from(*snapshot, locator), *metadata))
               return reject(problem(ErrorReason::InvalidData,
                                     "Authoritative metadata disagrees with Catalog",
                                     ErrorCategory::AuthoritativeDataProblem));
-            if constexpr (memo || todo) {
+            if constexpr (document || todo) {
               evidence.source = location(type, snapshot->directory_id);
             }
             if constexpr (update) {
               if constexpr (todo) {
                 content_changed =
                     snapshot->notes != operation.fields.notes ||
-                    snapshot->subtasks.size() != operation.fields.subtasks.size() ||
-                    !std::equal(snapshot->subtasks.begin(), snapshot->subtasks.end(),
-                                operation.fields.subtasks.begin(),
+                    snapshot->checkboxes.size() != operation.fields.checkboxes.size() ||
+                    !std::equal(snapshot->checkboxes.begin(), snapshot->checkboxes.end(),
+                                operation.fields.checkboxes.begin(),
                                 [](const auto& a, const auto& b) {
                                   return a.content == b.content && a.completed == b.completed;
                                 });
@@ -462,7 +450,7 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
               snapshot->status = operation.status;
             // Move uses this Snapshot only for validation; Repository reloads and
             // preserves its content. No second full-body copy is needed for context checks.
-            snapshot->modified = operation.modified;
+            snapshot->common.modified = operation.modified;
           }
           // The same validators used by Catalog insertion/update reject malformed
           // submitted metadata before persistence, without a second Catalog/database.
@@ -483,14 +471,18 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
           } else {
             auto candidate_path = locator;
             if constexpr (create) {
-              auto name = storage::normal_record_filename(type, id, snapshot->created.timestamp);
+              auto name =
+                  storage::normal_record_filename(type, id, snapshot->common.created.timestamp);
               if (std::holds_alternative<storage::StorageError>(name))
                 return reject(problem(ErrorReason::InvalidMutation, "Invalid creation timestamp"));
-              candidate_path = type == core::RecordType::Log ? "logs" : memo ? "memos" : "todos";
-              if constexpr (memo || todo)
+              candidate_path = type == core::RecordType::Log ? "logs"
+                               : document                    ? "documents"
+                                                             : "todos";
+              if constexpr (document || todo)
                 if (snapshot->directory_id) candidate_path /= snapshot->directory_id->to_string();
               candidate_path /= std::get<std::string>(name);
             }
+            const auto candidate = storage::metadata_from(*snapshot, candidate_path);
             if (auto checked =
                     storage::validate_metadata(storage::metadata_from(*snapshot, candidate_path));
                 std::holds_alternative<storage::StorageError>(checked))
@@ -508,24 +500,26 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
             else if constexpr (create_log)
               return repository_.create_log(*snapshot, coordinator_.log_creation_callback(),
                                             coordinator_.creation_check());
-            else if constexpr (create_memo)
-              return repository_.create_memo(*snapshot, coordinator_.memo_creation_callback(),
-                                             coordinator_.creation_check());
+            else if constexpr (create_document)
+              return repository_.create_document(*snapshot,
+                                                 coordinator_.document_creation_callback(),
+                                                 coordinator_.creation_check());
             else if constexpr (create_todo)
               return repository_.create_todo(*snapshot, coordinator_.todo_creation_callback(),
                                              coordinator_.creation_check());
-            else if constexpr (std::is_same_v<T, MoveMemoRequest>)
-              return repository_.move_memo(
+            else if constexpr (std::is_same_v<T, MoveDocumentRequest>)
+              return repository_.move_document(
                   id, operation.directory_id, operation.modified,
-                  coordinator_.update_callback<storage::MemoMetadata>(content_changed), locator);
+                  coordinator_.update_callback<storage::DocumentMetadata>(content_changed),
+                  locator);
             else if constexpr (std::is_same_v<T, MoveTodoRequest>)
               return repository_.move_todo(
                   id, operation.directory_id, operation.modified,
                   coordinator_.update_callback<storage::TodoMetadata>(content_changed), locator);
-            else if constexpr (memo)
-              return repository_.update_memo(
+            else if constexpr (document)
+              return repository_.update_document(
                   *snapshot, locator,
-                  coordinator_.update_callback<storage::MemoMetadata>(content_changed));
+                  coordinator_.update_callback<storage::DocumentMetadata>(content_changed));
             else if constexpr (todo)
               return repository_.update_todo(
                   *snapshot, locator,
@@ -556,19 +550,20 @@ NormalMutationResponse MutationOrchestrator::mutate(const MutationRequest& reque
 #endif
           if constexpr (directory) {
             const auto saved = catalog_.read_view().find_directory(id);
-            if (saved) return {request.mutation_id, MutationValue{saved->metadata}};
+            if (saved)
+              return {request.mutation_id, MutationValue{saved->metadata}, saved->revision};
           } else {
             const auto saved = catalog_.read_view().find_record(id);
             if (saved)
               return std::visit(
                   [&](const auto& value) -> NormalMutationResponse {
-                    return {request.mutation_id, MutationValue{value.metadata}};
+                    return {request.mutation_id, MutationValue{value.metadata}, value.revision};
                   },
                   *saved);
           }
           // Matching Coordinator callbacks guarantee a Catalog result on success.
           // A breach is a service failure, never a fabricated NotApplied response.
-          throw std::logic_error("Successful mutation missing from Catalog");
+          throw InvariantError("Successful mutation missing from Catalog");
         }
       },
       request.payload);

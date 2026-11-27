@@ -49,13 +49,18 @@ public:
     return run<AccessResult<Annotated<core::Log::Snapshot>>>(
         [&](auto completed) { return handle_.load_log(id, std::move(completed)); });
   }
-  AccessResult<Annotated<core::Memo::Snapshot>> load_memo(const core::Id& id) {
-    return run<AccessResult<Annotated<core::Memo::Snapshot>>>(
-        [&](auto completed) { return handle_.load_memo(id, std::move(completed)); });
+  AccessResult<Annotated<core::Document::Snapshot>> load_document(const core::Id& id) {
+    return run<AccessResult<Annotated<core::Document::Snapshot>>>(
+        [&](auto completed) { return handle_.load_document(id, std::move(completed)); });
   }
   AccessResult<Annotated<core::Todo::Snapshot>> load_todo(const core::Id& id) {
     return run<AccessResult<Annotated<core::Todo::Snapshot>>>(
         [&](auto completed) { return handle_.load_todo(id, std::move(completed)); });
+  }
+  AccessResult<Annotated<core::Directory::Snapshot>> load_directory(core::DirectoryKind kind,
+                                                                    const core::Id& id) {
+    return run<AccessResult<Annotated<core::Directory::Snapshot>>>(
+        [&](auto completed) { return handle_.load_directory(kind, id, std::move(completed)); });
   }
   AccessResult<std::monostate> acquire_edit(const core::Id& id) {
     return run<AccessResult<std::monostate>>(
@@ -73,12 +78,12 @@ public:
       return handle_.create(mutation_id, fields, created, modified, std::move(completed));
     });
   }
-  MutationResult<core::MemoMetadata> create(const MutationId& mutation_id,
-                                            const MemoEditableFields& fields,
-                                            const core::TimestampContext& created,
-                                            const core::TimestampContext& modified,
-                                            std::optional<core::Id> directory_id) {
-    return run<MutationResult<core::MemoMetadata>>([&](auto completed) {
+  MutationResult<core::DocumentMetadata> create(const MutationId& mutation_id,
+                                                const DocumentEditableFields& fields,
+                                                const core::TimestampContext& created,
+                                                const core::TimestampContext& modified,
+                                                std::optional<core::Id> directory_id) {
+    return run<MutationResult<core::DocumentMetadata>>([&](auto completed) {
       return handle_.create(mutation_id, fields, created, modified, directory_id,
                             std::move(completed));
     });
@@ -95,30 +100,44 @@ public:
   }
   MutationResult<core::LogMetadata> update(const MutationId& mutation_id, const core::Id& entry_id,
                                            const LogEditableFields& fields,
-                                           const core::TimestampContext& modified) {
+                                           const core::TimestampContext& modified,
+                                           const Revision& expected) {
     return run<MutationResult<core::LogMetadata>>([&](auto completed) {
-      return handle_.update(mutation_id, entry_id, fields, modified, std::move(completed));
+      return handle_.update(mutation_id, entry_id, fields, modified, expected,
+                            std::move(completed));
     });
   }
-  MutationResult<core::MemoMetadata> update(const MutationId& mutation_id, const core::Id& entry_id,
-                                            const MemoEditableFields& fields,
-                                            const core::TimestampContext& modified) {
-    return run<MutationResult<core::MemoMetadata>>([&](auto completed) {
-      return handle_.update(mutation_id, entry_id, fields, modified, std::move(completed));
+  MutationResult<core::DocumentMetadata> update(const MutationId& mutation_id,
+                                                const core::Id& entry_id,
+                                                const DocumentEditableFields& fields,
+                                                const core::TimestampContext& modified,
+                                                const Revision& expected) {
+    return run<MutationResult<core::DocumentMetadata>>([&](auto completed) {
+      return handle_.update(mutation_id, entry_id, fields, modified, expected,
+                            std::move(completed));
     });
   }
   MutationResult<core::TodoMetadata> update(const MutationId& mutation_id, const core::Id& entry_id,
                                             const TodoEditableFields& fields,
-                                            const core::TimestampContext& modified) {
+                                            const core::TimestampContext& modified,
+                                            const Revision& expected) {
     return run<MutationResult<core::TodoMetadata>>([&](auto completed) {
-      return handle_.update(mutation_id, entry_id, fields, modified, std::move(completed));
+      return handle_.update(mutation_id, entry_id, fields, modified, expected,
+                            std::move(completed));
     });
   }
   MutationResult<core::RecordMetadata> move(const MutationId& mutation_id, const core::Id& entry_id,
                                             std::optional<core::Id> destination,
                                             const core::TimestampContext& modified) {
+    return move(mutation_id, entry_id, destination, modified, std::nullopt);
+  }
+  MutationResult<core::RecordMetadata> move(const MutationId& mutation_id, const core::Id& entry_id,
+                                            std::optional<core::Id> destination,
+                                            const core::TimestampContext& modified,
+                                            std::optional<Revision> expected) {
     return run<MutationResult<core::RecordMetadata>>([&](auto completed) {
-      return handle_.move(mutation_id, entry_id, destination, modified, std::move(completed));
+      return handle_.move(mutation_id, entry_id, destination, modified, expected,
+                          std::move(completed));
     });
   }
   MutationResult<core::DirectoryMetadata>
@@ -129,17 +148,25 @@ public:
   }
   MutationResult<core::DirectoryMetadata> rename_directory(const MutationId& mutation_id,
                                                            const core::Id& entry_id,
-                                                           const std::string& new_name) {
+                                                           const std::string& new_name,
+                                                           const Revision& expected) {
     return run<MutationResult<core::DirectoryMetadata>>([&](auto completed) {
-      return handle_.rename_directory(mutation_id, entry_id, new_name, std::move(completed));
+      return handle_.rename_directory(mutation_id, entry_id, new_name, expected,
+                                      std::move(completed));
     });
   }
   MutationResult<core::TodoMetadata> set_todo_status(const MutationId& mutation_id,
                                                      const core::Id& entry_id,
                                                      core::TodoStatus status,
                                                      const core::TimestampContext& modified) {
+    return set_todo_status(mutation_id, entry_id, status, modified, std::nullopt);
+  }
+  MutationResult<core::TodoMetadata>
+  set_todo_status(const MutationId& mutation_id, const core::Id& entry_id, core::TodoStatus status,
+                  const core::TimestampContext& modified, std::optional<Revision> expected) {
     return run<MutationResult<core::TodoMetadata>>([&](auto completed) {
-      return handle_.set_todo_status(mutation_id, entry_id, status, modified, std::move(completed));
+      return handle_.set_todo_status(mutation_id, entry_id, status, modified, expected,
+                                     std::move(completed));
     });
   }
 

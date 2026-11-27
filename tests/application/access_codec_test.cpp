@@ -44,12 +44,12 @@ TEST(AccessCodec, EveryRequestAlternativeAndCompleteFiltersRoundtrip) {
   q.filters.due_from = date();
   q.filters.due_through = timestamp();
   const std::vector<wire::OperationRequest> requests{
-      wire::BrowseRequest{core::RecordType::Memo, {app::MetadataSort::Title, true}},
+      wire::BrowseRequest{core::RecordType::Document, {app::MetadataSort::Title, true}},
       wire::BrowseRequest{id, {}},
       wire::QueryRecordsRequest{q},
       wire::ListDirectoriesRequest{core::DirectoryKind::Todo},
       wire::LoadLogRequest{id},
-      wire::LoadMemoRequest{id},
+      wire::LoadDocumentRequest{id},
       wire::LoadTodoRequest{id}};
   for (const auto& request : requests)
     roundtrip(request, wire::codec::encode<wire::OperationRequest>,
@@ -70,17 +70,18 @@ TEST(AccessCodec, MetadataWarningsErrorsAndFullSnapshotsPreserveEveryField) {
   const std::vector<app::ApplicationWarning> warnings{
       {app::WarningReason::CatalogInconsistent,
        "warning",
-       {app::ErrorAction::Dismiss, app::ErrorAction::ReloadView}}};
+       {app::ErrorAction::Dismiss, app::ErrorAction::ReloadView}},
+      {app::WarningReason::OwnershipInvalid, "invalid ownership", {app::ErrorAction::Dismiss}}};
   std::vector<core::RecordMetadata> metadata{
       core::LogMetadata{
           id, core::Privacy::Normal, timestamp(), timestamp(), "log", {{"tag"}}, date()},
-      core::MemoMetadata{
-          id, core::Privacy::Normal, timestamp(), timestamp(), "memo", {{"tag"}}, directory_id},
+      core::DocumentMetadata{
+          id, core::Privacy::Normal, timestamp(), timestamp(), "document", {{"tag"}}, directory_id},
       core::TodoMetadata{id, core::Privacy::Normal, timestamp(), timestamp(), "todo",
                          core::TodoStatus::Completed, core::TodoPriority::High,
                          core::DueDate{timestamp()}, directory_id}};
   const std::vector<core::DirectoryMetadata> directories{
-      {directory_id, core::DirectoryKind::Memo, "name"}};
+      {directory_id, core::DirectoryKind::Document, "name"}};
   const std::vector<wire::OperationResponse> responses{
       app::Annotated<app::BrowseResult>{{metadata, directories}, warnings},
       app::Annotated<std::vector<core::RecordMetadata>>{metadata, warnings},
@@ -89,15 +90,15 @@ TEST(AccessCodec, MetadataWarningsErrorsAndFullSnapshotsPreserveEveryField) {
           core::Log::Snapshot{
               id, timestamp(), timestamp(), "log", bytes, date(), {{"tag"}}, core::Privacy::Normal},
           warnings},
-      app::Annotated<core::Memo::Snapshot>{core::Memo::Snapshot{id,
-                                                                timestamp(),
-                                                                timestamp(),
-                                                                "memo",
-                                                                bytes,
-                                                                {{"tag"}},
-                                                                directory_id,
-                                                                core::Privacy::Normal},
-                                           warnings},
+      app::Annotated<core::Document::Snapshot>{core::Document::Snapshot{id,
+                                                                        timestamp(),
+                                                                        timestamp(),
+                                                                        "document",
+                                                                        bytes,
+                                                                        {{"tag"}},
+                                                                        directory_id,
+                                                                        core::Privacy::Normal},
+                                               warnings},
       app::Annotated<core::Todo::Snapshot>{core::Todo::Snapshot{id,
                                                                 timestamp(),
                                                                 timestamp(),
@@ -123,7 +124,7 @@ TEST(AccessCodec, MetadataWarningsErrorsAndFullSnapshotsPreserveEveryField) {
 
 TEST(AccessCodec, MalformedTruncatedTrailingDeepAndOversizedDeclarationsAreRejected) {
   const auto good_result =
-      wire::codec::encode<wire::OperationRequest>(wire::LoadMemoRequest{core::Id::generate()});
+      wire::codec::encode<wire::OperationRequest>(wire::LoadDocumentRequest{core::Id::generate()});
   ASSERT_TRUE(std::holds_alternative<std::string>(good_result));
   const auto good = std::get<std::string>(good_result);
   std::vector<std::string> malformed{"",

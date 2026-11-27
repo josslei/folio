@@ -64,11 +64,11 @@ protected:
             {{"daily"}, {"旅行"}},
             core::Privacy::Normal};
   }
-  static core::Memo::Snapshot memo(std::optional<core::Id> directory = std::nullopt) {
+  static core::Document::Snapshot document(std::optional<core::Id> directory = std::nullopt) {
     return {id("27183823-2574-4bfd-b411-99ed177d3e43"),
             when(),
             when(),
-            "Café Memo",
+            "Café Document",
             "private body",
             {{"research"}},
             directory,
@@ -88,8 +88,9 @@ protected:
             core::Privacy::Normal,
             {{"Book train", false}}};
   }
-  static core::Directory::Snapshot memo_directory() {
-    return {id("47183823-2574-4bfd-b411-99ed177d3e43"), core::DirectoryKind::Memo, "研究 / Café"};
+  static core::Directory::Snapshot document_directory() {
+    return {id("47183823-2574-4bfd-b411-99ed177d3e43"), core::DirectoryKind::Document,
+            "研究 / Café"};
   }
   static core::Directory::Snapshot todo_directory() {
     return {id("57183823-2574-4bfd-b411-99ed177d3e43"), core::DirectoryKind::Todo, "任务"};
@@ -133,7 +134,7 @@ TEST_F(CatalogRebuildTest, MissingRootEnumeratesEmptyWithoutWritingAnything) {
   ASSERT_TRUE(std::holds_alternative<storage::NormalRepositoryScanResult>(result));
   const auto& inventory = std::get<storage::NormalRepositoryScanResult>(result);
   EXPECT_TRUE(inventory.logs.empty());
-  EXPECT_TRUE(inventory.memos.empty());
+  EXPECT_TRUE(inventory.documents.empty());
   EXPECT_TRUE(inventory.todos.empty());
   EXPECT_TRUE(inventory.directories.empty());
   EXPECT_TRUE(inventory.diagnostics.empty());
@@ -142,7 +143,7 @@ TEST_F(CatalogRebuildTest, MissingRootEnumeratesEmptyWithoutWritingAnything) {
   const auto existing = repository.scan();
   ASSERT_TRUE(std::holds_alternative<storage::NormalRepositoryScanResult>(existing));
   EXPECT_TRUE(std::get<storage::NormalRepositoryScanResult>(existing).logs.empty());
-  EXPECT_TRUE(std::get<storage::NormalRepositoryScanResult>(existing).memos.empty());
+  EXPECT_TRUE(std::get<storage::NormalRepositoryScanResult>(existing).documents.empty());
   EXPECT_TRUE(std::get<storage::NormalRepositoryScanResult>(existing).todos.empty());
   EXPECT_TRUE(std::get<storage::NormalRepositoryScanResult>(existing).directories.empty());
   EXPECT_TRUE(fs::is_empty(root));
@@ -150,74 +151,79 @@ TEST_F(CatalogRebuildTest, MissingRootEnumeratesEmptyWithoutWritingAnything) {
 
 TEST_F(CatalogRebuildTest, EnumeratesCompleteMetadataAndActualRenamedLocators) {
   storage::NormalRepository repository{root};
-  const auto md = memo_directory();
+  const auto md = document_directory();
   const auto td = todo_directory();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, md)));
+      repository.create_directory(core::DirectoryKind::Document, md)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       repository.create_directory(core::DirectoryKind::Todo, td)));
   const auto l = log();
-  const auto m = memo(md.id);
+  const auto m = document(md.id);
   const auto t = todo(td.id);
-  auto root_memo = memo();
-  root_memo.id = id("67183823-2574-4bfd-b411-99ed177d3e43");
+  auto root_document = document();
+  root_document.common.id = id("67183823-2574-4bfd-b411-99ed177d3e43");
   auto root_todo = todo();
-  root_todo.id = id("77183823-2574-4bfd-b411-99ed177d3e43");
+  root_todo.common.id = id("77183823-2574-4bfd-b411-99ed177d3e43");
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(l)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(m)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(m)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(t)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(root_memo)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(root_document)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(root_todo)));
-  const auto root_memo_path = repository.locate_record(storage::RecordType::Memo, root_memo.id);
-  const auto root_todo_path = repository.locate_record(storage::RecordType::Todo, root_todo.id);
-  ASSERT_TRUE(std::holds_alternative<fs::path>(root_memo_path));
+  const auto root_document_path =
+      repository.locate_record(storage::RecordType::Document, root_document.common.id);
+  const auto root_todo_path =
+      repository.locate_record(storage::RecordType::Todo, root_todo.common.id);
+  ASSERT_TRUE(std::holds_alternative<fs::path>(root_document_path));
   ASSERT_TRUE(std::holds_alternative<fs::path>(root_todo_path));
-  const auto log_locator = repository.locate_record(storage::RecordType::Log, l.id);
+  const auto log_locator = repository.locate_record(storage::RecordType::Log, l.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(log_locator));
   const fs::path renamed_log{"logs/manual-name.md"};
   fs::rename(root / std::get<fs::path>(log_locator), root / renamed_log);
-  const auto memo_locator = repository.locate_record(storage::RecordType::Memo, m.id);
-  ASSERT_TRUE(std::holds_alternative<fs::path>(memo_locator));
-  const fs::path renamed_memo = fs::path{"memos"} / md.id.to_string() / "draft.tmp-not-atomic.md";
-  fs::rename(root / std::get<fs::path>(memo_locator), root / renamed_memo);
-  const auto todo_locator = repository.locate_record(storage::RecordType::Todo, t.id);
+  const auto document_locator =
+      repository.locate_record(storage::RecordType::Document, m.common.id);
+  ASSERT_TRUE(std::holds_alternative<fs::path>(document_locator));
+  const fs::path renamed_document =
+      fs::path{"documents"} / md.id.to_string() / "draft.tmp-not-atomic.md";
+  fs::rename(root / std::get<fs::path>(document_locator), root / renamed_document);
+  const auto todo_locator = repository.locate_record(storage::RecordType::Todo, t.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(todo_locator));
   const fs::path renamed_todo = fs::path{"todos"} / td.id.to_string() / "manual.toml";
   fs::rename(root / std::get<fs::path>(todo_locator), root / renamed_todo);
   const auto before_log = bytes(root / renamed_log);
-  const auto before_memo = bytes(root / renamed_memo);
+  const auto before_document = bytes(root / renamed_document);
   const auto before_todo = bytes(root / renamed_todo);
-  const auto before_memo_directory = bytes(root / "memos" / md.id.to_string() / ".folio-dir.toml");
+  const auto before_document_directory =
+      bytes(root / "documents" / md.id.to_string() / ".folio-dir.toml");
   const auto before_todo_directory = bytes(root / "todos" / td.id.to_string() / ".folio-dir.toml");
 
   const auto result = repository.scan();
   ASSERT_TRUE(std::holds_alternative<storage::NormalRepositoryScanResult>(result));
   const auto& inventory = std::get<storage::NormalRepositoryScanResult>(result);
   ASSERT_EQ(inventory.logs.size(), 1U);
-  ASSERT_EQ(inventory.memos.size(), 2U);
+  ASSERT_EQ(inventory.documents.size(), 2U);
   ASSERT_EQ(inventory.todos.size(), 2U);
   ASSERT_EQ(inventory.directories.size(), 2U);
   EXPECT_TRUE(inventory.diagnostics.empty());
   storage::MetadataCatalog catalog;
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       catalog.rebuild({inventory.logs.begin(), inventory.logs.end()},
-                      {inventory.memos.begin(), inventory.memos.end()},
+                      {inventory.documents.begin(), inventory.documents.end()},
                       {inventory.todos.begin(), inventory.todos.end()},
                       {inventory.directories.begin(), inventory.directories.end()})));
   EXPECT_TRUE(catalog.unpersisted());
   storage::MetadataCatalog expected;
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_directory(
-      storage::metadata_from(md, fs::path{"memos"} / md.id.to_string()))));
+      storage::metadata_from(md, fs::path{"documents"} / md.id.to_string()))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_directory(
       storage::metadata_from(td, fs::path{"todos"} / td.id.to_string()))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       expected.insert_record(storage::metadata_from(l, renamed_log))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      expected.insert_record(storage::metadata_from(m, renamed_memo))));
+      expected.insert_record(storage::metadata_from(m, renamed_document))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       expected.insert_record(storage::metadata_from(t, renamed_todo))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_record(
-      storage::metadata_from(root_memo, std::get<fs::path>(root_memo_path)))));
+      storage::metadata_from(root_document, std::get<fs::path>(root_document_path)))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_record(
       storage::metadata_from(root_todo, std::get<fs::path>(root_todo_path)))));
   const auto encoded_actual = storage::index_codec::encode_index(catalog);
@@ -225,38 +231,38 @@ TEST_F(CatalogRebuildTest, EnumeratesCompleteMetadataAndActualRenamedLocators) {
   ASSERT_TRUE(std::holds_alternative<std::string>(encoded_actual));
   ASSERT_TRUE(std::holds_alternative<std::string>(encoded_expected));
   EXPECT_EQ(std::get<std::string>(encoded_actual), std::get<std::string>(encoded_expected));
-  const auto loaded_log = catalog.read_view().find_record(l.id);
+  const auto loaded_log = catalog.read_view().find_record(l.common.id);
   ASSERT_TRUE(loaded_log.has_value());
   const auto& log_metadata = std::get<storage::LogMetadata>(*loaded_log);
   EXPECT_EQ(log_metadata.relative_path, renamed_log);
-  EXPECT_EQ(log_metadata.metadata.title, l.title);
-  EXPECT_EQ(log_metadata.metadata.tags, l.tags);
-  EXPECT_EQ(log_metadata.metadata.created.timestamp, l.created.timestamp);
-  EXPECT_EQ(log_metadata.metadata.created.timezone, l.created.timezone);
-  EXPECT_EQ(log_metadata.metadata.created.location, l.created.location);
+  EXPECT_EQ(log_metadata.metadata.title, l.common.title);
+  EXPECT_EQ(log_metadata.metadata.tags, l.common.tags);
+  EXPECT_EQ(log_metadata.metadata.created.timestamp, l.common.created.timestamp);
+  EXPECT_EQ(log_metadata.metadata.created.timezone, l.common.created.timezone);
+  EXPECT_EQ(log_metadata.metadata.created.location, l.common.created.location);
   EXPECT_EQ(log_metadata.metadata.log_date.date, l.log_date.date);
-  const auto loaded_memo = catalog.read_view().find_record(m.id);
-  ASSERT_TRUE(loaded_memo.has_value());
-  const auto& memo_metadata = std::get<storage::MemoMetadata>(*loaded_memo);
-  EXPECT_EQ(memo_metadata.relative_path, renamed_memo);
-  EXPECT_EQ(memo_metadata.metadata.directory_id, md.id);
-  EXPECT_EQ(memo_metadata.metadata.title, m.title);
-  const auto loaded_todo = catalog.read_view().find_record(t.id);
+  const auto loaded_document = catalog.read_view().find_record(m.common.id);
+  ASSERT_TRUE(loaded_document.has_value());
+  const auto& document_metadata = std::get<storage::DocumentMetadata>(*loaded_document);
+  EXPECT_EQ(document_metadata.relative_path, renamed_document);
+  EXPECT_EQ(document_metadata.metadata.directory_id, md.id);
+  EXPECT_EQ(document_metadata.metadata.title, m.common.title);
+  const auto loaded_todo = catalog.read_view().find_record(t.common.id);
   ASSERT_TRUE(loaded_todo.has_value());
   const auto& todo_metadata = std::get<storage::TodoMetadata>(*loaded_todo);
   EXPECT_EQ(todo_metadata.relative_path, renamed_todo);
   EXPECT_EQ(todo_metadata.metadata.directory_id, td.id);
-  EXPECT_EQ(todo_metadata.metadata.title, t.title);
+  EXPECT_EQ(todo_metadata.metadata.title, t.common.title);
   EXPECT_EQ(todo_metadata.metadata.status, t.status);
   EXPECT_EQ(todo_metadata.metadata.priority, t.priority);
   EXPECT_EQ(todo_metadata.metadata.due_date.has_value(), t.due_date.has_value());
   EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Log).records.size(), 1U);
-  EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Memo).directories.size(), 1U);
+  EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Document).directories.size(), 1U);
   EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Todo).directories.size(), 1U);
-  EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Memo).records.size(), 1U);
+  EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Document).records.size(), 1U);
   EXPECT_EQ(catalog.read_view().list_root(storage::RecordType::Todo).records.size(), 1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
-                catalog.read_view().list_directory(core::DirectoryKind::Memo, md.id))
+                catalog.read_view().list_directory(core::DirectoryKind::Document, md.id))
                 .size(),
             1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
@@ -264,9 +270,10 @@ TEST_F(CatalogRebuildTest, EnumeratesCompleteMetadataAndActualRenamedLocators) {
                 .size(),
             1U);
   EXPECT_EQ(bytes(root / renamed_log), before_log);
-  EXPECT_EQ(bytes(root / renamed_memo), before_memo);
+  EXPECT_EQ(bytes(root / renamed_document), before_document);
   EXPECT_EQ(bytes(root / renamed_todo), before_todo);
-  EXPECT_EQ(bytes(root / "memos" / md.id.to_string() / ".folio-dir.toml"), before_memo_directory);
+  EXPECT_EQ(bytes(root / "documents" / md.id.to_string() / ".folio-dir.toml"),
+            before_document_directory);
   EXPECT_EQ(bytes(root / "todos" / td.id.to_string() / ".folio-dir.toml"), before_todo_directory);
   EXPECT_FALSE(fs::exists(sandbox / "state"));
 }
@@ -275,7 +282,7 @@ TEST_F(CatalogRebuildTest, AtomicTemporariesAreIgnoredAndUnrelatedObjectsDiagnos
   storage::NormalRepository repository{root};
   const auto l = log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(l)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, l.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, l.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto formal = root / std::get<fs::path>(locator);
   const auto pending = formal.parent_path() / ("." + formal.filename().string() + ".tmp-" +
@@ -287,7 +294,7 @@ TEST_F(CatalogRebuildTest, AtomicTemporariesAreIgnoredAndUnrelatedObjectsDiagnos
   ASSERT_TRUE(std::holds_alternative<storage::NormalRepositoryScanResult>(result));
   const auto& inventory = std::get<storage::NormalRepositoryScanResult>(result);
   EXPECT_EQ(inventory.logs.size(), 1U);
-  EXPECT_TRUE(inventory.memos.empty());
+  EXPECT_TRUE(inventory.documents.empty());
   EXPECT_TRUE(inventory.todos.empty());
   EXPECT_EQ(inventory.diagnostics.size(), 2U);
   for (const auto& diagnostic : inventory.diagnostics) {
@@ -301,7 +308,7 @@ TEST_F(CatalogRebuildTest, DuplicateStoredIdentityIsFatalEvenUnderDifferentFilen
   storage::NormalRepository repository{root};
   const auto l = log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(l)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, l.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, l.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto original = root / std::get<fs::path>(locator);
   const auto duplicate = root / "logs" / "other.md";
@@ -317,11 +324,11 @@ TEST_F(CatalogRebuildTest, MalformedFormalAndMissingDirectoryMetadataAreFatal) {
   ASSERT_NO_FATAL_FAILURE(write(malformed, "invalid front matter"));
   error_code(repository.scan(), storage::StorageErrorCode::CodecError);
   ASSERT_TRUE(fs::remove(malformed));
-  const auto md = memo_directory();
+  const auto md = document_directory();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, md)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(memo(md.id))));
-  const auto metadata = root / "memos" / md.id.to_string() / ".folio-dir.toml";
+      repository.create_directory(core::DirectoryKind::Document, md)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(document(md.id))));
+  const auto metadata = root / "documents" / md.id.to_string() / ".folio-dir.toml";
   ASSERT_TRUE(fs::remove(metadata));
   const auto failure = repository.scan();
   ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(failure));
@@ -332,15 +339,15 @@ TEST_F(CatalogRebuildTest, MalformedFormalAndMissingDirectoryMetadataAreFatal) {
 
 TEST_F(CatalogRebuildTest, DirectorySchemaKindAndIdentityErrorsAreFatal) {
   storage::NormalRepository repository{root};
-  const auto md = memo_directory();
+  const auto md = document_directory();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, md)));
-  const auto metadata = root / "memos" / md.id.to_string() / ".folio-dir.toml";
+      repository.create_directory(core::DirectoryKind::Document, md)));
+  const auto metadata = root / "documents" / md.id.to_string() / ".folio-dir.toml";
   const auto original = bytes(metadata);
   ASSERT_NO_FATAL_FAILURE(replace_in_file(metadata, "schema_version = 1", "schema_version = 0"));
   error_code(repository.scan(), storage::StorageErrorCode::CodecError);
   ASSERT_NO_FATAL_FAILURE(write(metadata, original));
-  ASSERT_NO_FATAL_FAILURE(replace_in_file(metadata, "kind = 'Memo'", "kind = 'Todo'"));
+  ASSERT_NO_FATAL_FAILURE(replace_in_file(metadata, "kind = 'Document'", "kind = 'Todo'"));
   error_code(repository.scan(), storage::StorageErrorCode::CodecError);
   ASSERT_NO_FATAL_FAILURE(write(metadata, original));
   ASSERT_NO_FATAL_FAILURE(replace_in_file(metadata, md.id.to_string(),
@@ -364,26 +371,27 @@ TEST_F(CatalogRebuildTest, EntrySchemaAndPhysicalDirectoryMembershipAreValidated
   storage::NormalRepository repository{root};
   const auto l = log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(l)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, l.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, l.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto log_path = root / std::get<fs::path>(locator);
   const auto original = bytes(log_path);
   ASSERT_NO_FATAL_FAILURE(replace_in_file(log_path, "schema_version = 1", "schema_version = 0"));
   error_code(repository.scan(), storage::StorageErrorCode::CodecError);
   ASSERT_NO_FATAL_FAILURE(write(log_path, original));
-  const auto md = memo_directory();
+  const auto md = document_directory();
   auto other = md;
   other.id = id("67183823-2574-4bfd-b411-99ed177d3e43");
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, md)));
+      repository.create_directory(core::DirectoryKind::Document, md)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, other)));
-  const auto m = memo(md.id);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(m)));
-  const auto memo_locator = repository.locate_record(storage::RecordType::Memo, m.id);
-  ASSERT_TRUE(std::holds_alternative<fs::path>(memo_locator));
-  const auto source = root / std::get<fs::path>(memo_locator);
-  const auto destination = root / "memos" / other.id.to_string() / source.filename();
+      repository.create_directory(core::DirectoryKind::Document, other)));
+  const auto m = document(md.id);
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(m)));
+  const auto document_locator =
+      repository.locate_record(storage::RecordType::Document, m.common.id);
+  ASSERT_TRUE(std::holds_alternative<fs::path>(document_locator));
+  const auto source = root / std::get<fs::path>(document_locator);
+  const auto destination = root / "documents" / other.id.to_string() / source.filename();
   fs::rename(source, destination);
   error_code(repository.scan(), storage::StorageErrorCode::IdentityMismatch);
   EXPECT_TRUE(fs::is_regular_file(destination));
@@ -405,7 +413,7 @@ TEST_F(CatalogRebuildTest, NestedAndSymlinkedFormalStructuresAreFatal) {
   ASSERT_TRUE(fs::remove_all(root / "logs" / "nested") > 0);
   const auto l = log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(l)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, l.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, l.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto outside = sandbox / "outside.md";
   ASSERT_NO_FATAL_FAILURE(write(outside, bytes(root / std::get<fs::path>(locator))));
@@ -416,12 +424,12 @@ TEST_F(CatalogRebuildTest, NestedAndSymlinkedFormalStructuresAreFatal) {
   EXPECT_TRUE(fs::is_regular_file(outside));
 }
 
-TEST_F(CatalogRebuildTest, NestedMemoEntryAndSymlinkedUuidDirectoryAreFatal) {
+TEST_F(CatalogRebuildTest, NestedDocumentEntryAndSymlinkedUuidDirectoryAreFatal) {
   storage::NormalRepository repository{root};
-  const auto md = memo_directory();
+  const auto md = document_directory();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, md)));
-  const auto nested = root / "memos" / md.id.to_string() / "nested";
+      repository.create_directory(core::DirectoryKind::Document, md)));
+  const auto nested = root / "documents" / md.id.to_string() / "nested";
   ASSERT_TRUE(fs::create_directory(nested));
   ASSERT_NO_FATAL_FAILURE(write(nested / "entry.md", "not an Entry"));
   error_code(repository.scan(), storage::StorageErrorCode::InvalidLayout);
@@ -430,7 +438,7 @@ TEST_F(CatalogRebuildTest, NestedMemoEntryAndSymlinkedUuidDirectoryAreFatal) {
   ASSERT_TRUE(fs::create_directory(outside));
   const auto linked_id = id("67183823-2574-4bfd-b411-99ed177d3e43");
   std::error_code ec;
-  fs::create_directory_symlink(outside, root / "memos" / linked_id.to_string(), ec);
+  fs::create_directory_symlink(outside, root / "documents" / linked_id.to_string(), ec);
   if (ec) GTEST_SKIP() << "Cannot create directory symlink: " << ec.message();
   error_code(repository.scan(), folio::io::FileErrorCode::InvalidPath);
   EXPECT_TRUE(fs::is_empty(outside));
@@ -442,35 +450,37 @@ TEST_F(CatalogRebuildTest, RebuildFailurePreservesOldCatalogAndUnpersistedState)
   ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(old)));
   catalog.mark_persisted();
   ASSERT_FALSE(catalog.unpersisted());
-  auto duplicate_memo = memo();
-  duplicate_memo.id = log().id;
-  const auto duplicate = catalog.rebuild({std::get<storage::LogMetadata>(old)},
-                                         {std::get<storage::MemoMetadata>(storage::metadata_from(
-                                             duplicate_memo, fs::path{"memos/duplicate.md"}))},
-                                         {}, {});
+  auto duplicate_document = document();
+  duplicate_document.common.id = log().common.id;
+  const auto duplicate =
+      catalog.rebuild({std::get<storage::LogMetadata>(old)},
+                      {std::get<storage::DocumentMetadata>(storage::metadata_from(
+                          duplicate_document, fs::path{"documents/duplicate.md"}))},
+                      {}, {});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(duplicate));
   EXPECT_EQ(std::get<storage::StorageError>(duplicate).code,
             storage::StorageErrorCode::DuplicateId);
-  EXPECT_TRUE(catalog.read_view().find_record(log().id).has_value());
+  EXPECT_TRUE(catalog.read_view().find_record(log().common.id).has_value());
   EXPECT_FALSE(catalog.unpersisted());
-  const auto md = memo_directory();
-  auto new_memo = storage::metadata_from(memo(md.id), fs::path{"memos/member.md"});
-  const auto bad = catalog.rebuild({}, {std::get<storage::MemoMetadata>(new_memo)}, {}, {});
+  const auto md = document_directory();
+  auto new_document = storage::metadata_from(document(md.id), fs::path{"documents/member.md"});
+  const auto bad = catalog.rebuild({}, {std::get<storage::DocumentMetadata>(new_document)}, {}, {});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(bad));
-  EXPECT_TRUE(catalog.read_view().find_record(log().id).has_value());
-  EXPECT_FALSE(catalog.read_view().find_record(memo().id).has_value());
+  EXPECT_TRUE(catalog.read_view().find_record(log().common.id).has_value());
+  EXPECT_FALSE(catalog.read_view().find_record(document().common.id).has_value());
   EXPECT_FALSE(catalog.unpersisted());
-  const auto cross_kind = catalog.rebuild({}, {},
-                                          {std::get<storage::TodoMetadata>(storage::metadata_from(
-                                              todo(md.id), fs::path{"todos/incorrect.toml"}))},
-                                          {storage::metadata_from(md, fs::path{"memos/group"})});
+  const auto cross_kind =
+      catalog.rebuild({}, {},
+                      {std::get<storage::TodoMetadata>(
+                          storage::metadata_from(todo(md.id), fs::path{"todos/incorrect.toml"}))},
+                      {storage::metadata_from(md, fs::path{"documents/group"})});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(cross_kind));
-  EXPECT_TRUE(catalog.read_view().find_record(log().id).has_value());
-  EXPECT_FALSE(catalog.read_view().find_record(todo().id).has_value());
+  EXPECT_TRUE(catalog.read_view().find_record(log().common.id).has_value());
+  EXPECT_FALSE(catalog.read_view().find_record(todo().common.id).has_value());
   EXPECT_FALSE(catalog.unpersisted());
 
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      catalog.insert_directory(storage::metadata_from(md, fs::path{"memos/group"}))));
+      catalog.insert_directory(storage::metadata_from(md, fs::path{"documents/group"}))));
   ASSERT_TRUE(catalog.unpersisted());
   const auto conflict = catalog.rebuild(
       {std::get<storage::LogMetadata>(old), std::get<storage::LogMetadata>(old)}, {}, {}, {});
@@ -481,18 +491,18 @@ TEST_F(CatalogRebuildTest, RebuildFailurePreservesOldCatalogAndUnpersistedState)
 
 TEST_F(CatalogRebuildTest, SuccessfulEmptyReplacementClearsMembershipAndMarksUnpersisted) {
   storage::MetadataCatalog catalog;
-  const auto md = memo_directory();
+  const auto md = document_directory();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      catalog.insert_directory(storage::metadata_from(md, fs::path{"memos/group"}))));
+      catalog.insert_directory(storage::metadata_from(md, fs::path{"documents/group"}))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(
-      storage::metadata_from(memo(md.id), fs::path{"memos/group/member.md"}))));
+      storage::metadata_from(document(md.id), fs::path{"documents/group/member.md"}))));
   catalog.mark_persisted();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.rebuild({}, {}, {}, {})));
   EXPECT_TRUE(catalog.unpersisted());
   EXPECT_TRUE(catalog.read_view().query().empty());
-  EXPECT_TRUE(catalog.read_view().list_directories(core::DirectoryKind::Memo).empty());
-  EXPECT_TRUE(catalog.read_view().list_root(storage::RecordType::Memo).directories.empty());
-  EXPECT_FALSE(catalog.read_view().find_record(memo().id).has_value());
+  EXPECT_TRUE(catalog.read_view().list_directories(core::DirectoryKind::Document).empty());
+  EXPECT_TRUE(catalog.read_view().list_root(storage::RecordType::Document).directories.empty());
+  EXPECT_FALSE(catalog.read_view().find_record(document().common.id).has_value());
   EXPECT_FALSE(catalog.read_view().find_directory(md.id).has_value());
 }
 
@@ -500,8 +510,9 @@ TEST_F(CatalogRebuildTest, CrossCategoryRebuildFailurePreservesActiveCatalog) {
   storage::MetadataCatalog catalog;
   const auto old = std::get<storage::LogMetadata>(storage::metadata_from(log(), "logs/old.md"));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(old)));
-  auto m = std::get<storage::MemoMetadata>(storage::metadata_from(memo(), "memos/new.md"));
-  auto directory = storage::metadata_from(memo_directory(), "memos/group");
+  auto m =
+      std::get<storage::DocumentMetadata>(storage::metadata_from(document(), "documents/new.md"));
+  auto directory = storage::metadata_from(document_directory(), "documents/group");
   directory.metadata.id = m.metadata.id;
   for (bool persisted : {false, true}) {
     if (persisted) catalog.mark_persisted();
@@ -522,19 +533,19 @@ TEST_F(CatalogRebuildTest, CrossCategoryRebuildFailurePreservesActiveCatalog) {
 TEST_F(CatalogRebuildTest, ScanRejectsCrossCategoryIdentityInEitherDiscoveryOrder) {
   for (bool record_first : {false, true}) {
     storage::NormalRepository repository{root};
-    const auto directory = memo_directory();
+    const auto directory = document_directory();
     ASSERT_TRUE(std::holds_alternative<std::monostate>(
-        repository.create_directory(core::DirectoryKind::Memo, directory)));
+        repository.create_directory(core::DirectoryKind::Document, directory)));
     const auto path = record_first ? root / "logs" / "renamed.md" : root / "todos" / "renamed.toml";
     fs::create_directories(path.parent_path());
     std::string content;
     if (record_first) {
       auto snapshot = log();
-      snapshot.id = directory.id;
+      snapshot.common.id = directory.id;
       content = std::get<std::string>(storage::codec::serialize_markdown(snapshot));
     } else {
       auto snapshot = todo();
-      snapshot.id = directory.id;
+      snapshot.common.id = directory.id;
       content =
           std::get<std::string>(storage::codec::serialize_toml(storage::codec::to_toml(snapshot)));
     }
@@ -547,9 +558,9 @@ TEST_F(CatalogRebuildTest, ScanRejectsCrossCategoryIdentityInEitherDiscoveryOrde
 
 TEST_F(CatalogRebuildTest, ReadableExtensionsAndUnfamiliarVersionsRemainCatalogable) {
   storage::NormalRepository repository{root};
-  const auto snapshot = memo();
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(snapshot)));
-  const auto located = repository.locate_record(core::RecordType::Memo, snapshot.id);
+  const auto snapshot = document();
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(snapshot)));
+  const auto located = repository.locate_record(core::RecordType::Document, snapshot.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(located));
   const auto path = root / std::get<fs::path>(located);
   ASSERT_NO_FATAL_FAILURE(replace_in_file(path, "schema_version = 1", "schema_version = 2"));
@@ -559,10 +570,10 @@ TEST_F(CatalogRebuildTest, ReadableExtensionsAndUnfamiliarVersionsRemainCataloga
   const auto scanned = repository.scan();
   ASSERT_TRUE(std::holds_alternative<storage::NormalRepositoryScanResult>(scanned));
   const auto& result = std::get<storage::NormalRepositoryScanResult>(scanned);
-  ASSERT_EQ(result.memos.size(), 1);
-  EXPECT_EQ(result.memos.front().metadata.id, snapshot.id);
+  ASSERT_EQ(result.documents.size(), 1);
+  EXPECT_EQ(result.documents.front().metadata.id, snapshot.common.id);
   EXPECT_TRUE(result.diagnostics.empty());
-  EXPECT_TRUE(result.memos.front().read_only);
+  EXPECT_TRUE(result.documents.front().read_only);
 }
 
 } // namespace

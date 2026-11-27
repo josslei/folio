@@ -61,8 +61,8 @@ TEST(TuiRecordPadViewTest, PlaceholderProtectsReadingPositionAndLoadedContentRem
   EXPECT_FALSE(view.OnEvent(ftxui::Event::Home));
   EXPECT_EQ(state.position.y, 2);
   core::TimestampContext time{core::Timestamp{std::chrono::seconds{1800000000}}, "UTC", {}};
-  core::Memo memo{"Source document", "# Heading\n  * source\nlast line", time};
-  view.show(application::RecordSnapshot{memo.snapshot()}, false);
+  core::Document document{"Source document", "# Heading\n  * source\nlast line", time};
+  view.show(application::RecordSnapshot{document.snapshot()}, false);
   EXPECT_EQ(view.presentation().title, "Source document");
   EXPECT_TRUE(view.presentation().log_date.empty());
 
@@ -83,10 +83,10 @@ TEST(TuiRecordPadViewTest, TypeSpecificLayoutsAndBodyReuseOnReload) {
   core::TimestampContext time{core::Timestamp{std::chrono::seconds{1800000000}}, "UTC", {}};
   core::DateContext date{std::chrono::year{2026} / 11 / 23, "UTC", {}};
   core::Log log{"Log title", "# Log source\n  Log body", time, date};
-  core::Memo memo{"Memo title", "# Memo source\n  Memo body", time};
+  core::Document document{"Document title", "# Document source\n  Document body", time};
   core::Todo todo{"Todo title", "Task notes", time};
-  todo.add_subtask("First task", time);
-  todo.set_subtask_completed(0, true, time);
+  todo.add_checkbox("First task", time);
+  todo.set_checkbox_completed(0, true, time);
   todo.set_priority(core::TodoPriority::High, time);
   RecordText::Cursor state;
   RecordPadView view(state);
@@ -117,8 +117,8 @@ TEST(TuiRecordPadViewTest, TypeSpecificLayoutsAndBodyReuseOnReload) {
   EXPECT_NE(render(view).find("2026 / 11 / 23"), std::string::npos);
   EXPECT_NE(render(view).find("MONDAY"), std::string::npos);
   EXPECT_NE(render(view).find("Log title"), std::string::npos);
-  check(memo.snapshot(), "Memo body");
-  EXPECT_NE(render(view).find("Memo title"), std::string::npos);
+  check(document.snapshot(), "Document body");
+  EXPECT_NE(render(view).find("Document title"), std::string::npos);
   EXPECT_EQ(render(view).find("MONDAY"), std::string::npos);
   EXPECT_TRUE(view.presentation().log_date.empty());
   check(todo.snapshot(), "Task notes");
@@ -137,14 +137,14 @@ TEST(TuiRecordPadViewTest, TitleAndBodyShareOneLocalCursorSurface) {
   core::TimestampContext time{core::Timestamp{std::chrono::seconds{1800000000}}, "UTC", {}};
   core::Log log{
       "Log title", "Body line\nLast line", time, {std::chrono::year{2026} / 11 / 23, "UTC", {}}};
-  core::Memo memo{"Memo title", "Body line\nLast line", time};
+  core::Document document{"Document title", "Body line\nLast line", time};
   core::Todo todo{"Todo title", "Notes", time};
-  todo.add_subtask("First task", time);
+  todo.add_checkbox("First task", time);
   RecordText::Cursor state;
   RecordPadView view(state);
-  for (auto snapshot :
-       {application::RecordSnapshot{log.snapshot()}, application::RecordSnapshot{memo.snapshot()},
-        application::RecordSnapshot{todo.snapshot()}}) {
+  for (auto snapshot : {application::RecordSnapshot{log.snapshot()},
+                        application::RecordSnapshot{document.snapshot()},
+                        application::RecordSnapshot{todo.snapshot()}}) {
     state = {};
     view.show(snapshot, false);
     Screen screen(80, 24);
@@ -182,7 +182,7 @@ TEST(TuiRecordPadContentTest, ExplicitAddressWaitsForLoadedContentAndAppliesOnly
   using namespace folio;
   using namespace ftxui;
   core::TimestampContext time{core::Timestamp{std::chrono::seconds{1800000000}}, "UTC", {}};
-  core::Memo memo{"Memo title", "First line\nSecond line\nThird line", time};
+  core::Document document{"Document title", "First line\nSecond line\nThird line", time};
   RecordText::Cursor state;
   TextViewState metadata;
   auto view = std::make_shared<RecordPadView>(state);
@@ -195,17 +195,18 @@ TEST(TuiRecordPadContentTest, ExplicitAddressWaitsForLoadedContentAndAppliesOnly
         view->locate(cursor);
       });
   const RecordText::Cursor address{RecordText::Area::Body, {2, 1}};
-  const auto destination = RecordPadPage::destination({core::RecordType::Memo, memo.id()}, address);
+  const auto destination =
+      RecordPadPage::destination({core::RecordType::Document, document.id()}, address);
   content->location(destination);
-  content->present({"MEMO", "Root", "VIEW", false});
+  content->present({"DOCUMENT", "Root", "VIEW", false});
   EXPECT_EQ(applied, 0);
-  view->show(application::RecordSnapshot{memo.snapshot()}, false);
-  content->present({"MEMO", "Root", "VIEW", true});
+  view->show(application::RecordSnapshot{document.snapshot()}, false);
+  content->present({"DOCUMENT", "Root", "VIEW", true});
   EXPECT_EQ(applied, 1);
   EXPECT_EQ(state, address);
   ASSERT_TRUE(content->OnEvent(Event::ArrowDown));
   EXPECT_EQ(state.position.y, 2);
-  content->present({"MEMO", "Root", "VIEW", true});
+  content->present({"DOCUMENT", "Root", "VIEW", true});
   EXPECT_EQ(applied, 1);
   EXPECT_EQ(state.position.y, 2);
   ASSERT_TRUE(content->OnEvent(Event::Tab)); // One stop, regardless of title/body position.
@@ -217,9 +218,9 @@ TEST(TuiRecordPadContentTest, ExplicitAddressWaitsForLoadedContentAndAppliesOnly
   EXPECT_EQ(actions.front().history_policy().forward, navigation::ForwardPolicy::Preserve);
   EXPECT_EQ(actions.front().source(), destination);
   EXPECT_EQ(actions.front().destination(),
-            RecordPadPage::destination({core::RecordType::Memo, memo.id()}, true));
+            RecordPadPage::destination({core::RecordType::Document, document.id()}, true));
   auto invalid = destination;
-  invalid[2] = content->navigation().anchor({{core::RecordType::Memo, memo.id()},
+  invalid[2] = content->navigation().anchor({{core::RecordType::Document, document.id()},
                                              RecordPadContent::Position::Part::Text,
                                              RecordText::Cursor{RecordText::Area::Body, {-1, 0}}});
   EXPECT_FALSE(content->navigation().visitable({invalid, 3}));
@@ -233,9 +234,9 @@ TEST(TuiRecordPadContentTest, TypeLayoutsKeepChromeVisibleAndControlsOutOfSelect
                 "# Raw source\n  * Original indentation",
                 time,
                 {std::chrono::year{2026} / 11 / 23, "UTC", {}}};
-  core::Memo memo{"Document title", "# Memo source", time};
+  core::Document document{"Document title", "# Document source", time};
   core::Todo todo{"Finish Folio", "Task notes", time};
-  todo.add_subtask("Design Viewer", time);
+  todo.add_checkbox("Design Viewer", time);
   RecordText::Cursor state;
   auto view = std::make_shared<RecordPadView>(state);
   TextViewState metadata_state;
@@ -243,9 +244,9 @@ TEST(TuiRecordPadContentTest, TypeLayoutsKeepChromeVisibleAndControlsOutOfSelect
       view, std::make_shared<TextView>(metadata_state), [] {}, [] {}, default_color_scheme(),
       record_unit);
   BottomBar status([&] { return content->status_columns(text("")); });
-  for (auto snapshot :
-       {application::RecordSnapshot{log.snapshot()}, application::RecordSnapshot{memo.snapshot()},
-        application::RecordSnapshot{todo.snapshot()}}) {
+  for (auto snapshot : {application::RecordSnapshot{log.snapshot()},
+                        application::RecordSnapshot{document.snapshot()},
+                        application::RecordSnapshot{todo.snapshot()}}) {
     view->show(snapshot, false);
     const auto& fields = view->presentation();
     content->present({fields.kind, fields.context, "VIEW", true});
@@ -296,7 +297,7 @@ TEST(TuiRecordPadContentTest, HeaderInfoKeepsPageInputAndModalOwnership) {
   auto content = std::make_shared<RecordPadContent>(
       body, std::make_shared<TextView>(state), [&] { ++opened; }, [] {}, default_color_scheme(),
       record_unit);
-  content->present({"MEMO", "Root", "VIEW", true});
+  content->present({"DOCUMENT", "Root", "VIEW", true});
   BottomBar status([&] { return content->status_columns(text("")); });
   auto draw = [&] {
     Screen screen(80, 24);
@@ -452,11 +453,11 @@ TEST(TuiRecordMetadataTest, UsesDomainFieldsAndSeparateOriginalTimeContextsWitho
   using namespace ftxui;
   core::TimestampContext created{core::Timestamp{}, "Asia/Tokyo", "Creation place"};
   core::TimestampContext modified{core::Timestamp{}, "Europe/London", "Modification place"};
-  core::Memo memo{"Understanding Model Predictive Control", "body", created};
-  auto snapshot = memo.snapshot();
-  snapshot.modified = modified;
+  core::Document document{"Understanding Model Predictive Control", "body", created};
+  auto snapshot = document.snapshot();
+  snapshot.common.modified = modified;
   snapshot.directory_id = core::Id::generate();
-  snapshot.tags = {{"control"}, {"optimization"}, {"robotics"}, {"planning"}};
+  snapshot.common.tags = {{"control"}, {"optimization"}, {"robotics"}, {"planning"}};
   RecordMetadata::State state;
   RecordMetadata metadata(state, default_color_scheme());
   metadata.show(application::RecordSnapshot{snapshot}, "Research");
@@ -471,7 +472,7 @@ TEST(TuiRecordMetadataTest, UsesDomainFieldsAndSeparateOriginalTimeContextsWitho
   EXPECT_NE(text.find("Europe/London"), std::string::npos);
   EXPECT_NE(text.find("Creation place"), std::string::npos);
   EXPECT_NE(text.find("Modification place"), std::string::npos);
-  EXPECT_EQ(text.find(snapshot.id.to_string()), std::string::npos);
+  EXPECT_EQ(text.find(snapshot.common.id.to_string()), std::string::npos);
   EXPECT_EQ(text.find(snapshot.directory_id->to_string()), std::string::npos);
   EXPECT_FALSE(metadata.OnEvent(Event::Return));
   EXPECT_FALSE(metadata.OnEvent(Event::Character('x')));
@@ -493,7 +494,7 @@ TEST(TuiRecordMetadataTest, TodoFieldsAndIndependentScrolling) {
   EXPECT_NE(text.find("Pending"), std::string::npos);
   EXPECT_NE(text.find("High"), std::string::npos);
   EXPECT_NE(text.find("2026-11-30"), std::string::npos);
-  EXPECT_EQ(text.find("TAGS"), std::string::npos);
+  EXPECT_NE(text.find("TAGS"), std::string::npos);
   EXPECT_NE(text.find("Root"), std::string::npos);
   Screen short_screen(40, 8);
   Render(short_screen, metadata.Render());
@@ -516,7 +517,7 @@ TEST(TuiRecordPadContentTest, DrawerCoversHeaderWithoutChangingUnderlyingLayout)
   auto metadata = Renderer([] { return text("Only metadata"); });
   auto content = std::make_shared<RecordPadContent>(
       body, metadata, [] {}, [] {}, default_color_scheme(), record_unit);
-  content->present({"MEMO", "Root", "VIEW", true});
+  content->present({"DOCUMENT", "Root", "VIEW", true});
   for (int width : {48, 90}) {
     Screen closed(width, 20);
     Render(closed, content->Render());
@@ -530,8 +531,10 @@ TEST(TuiRecordPadContentTest, DrawerCoversHeaderWithoutChangingUnderlyingLayout)
     EXPECT_EQ(body_box.y_max, before.y_max);
     EXPECT_NE(open.ToString().find("METADATA"), std::string::npos);
     // The panel covers the complete Page, including its header.
-    EXPECT_EQ(open.PixelAt(width - 1, 0).background_color, default_color_scheme().surface_container_high());
-    EXPECT_EQ(open.PixelAt(width - 1, 19).background_color, default_color_scheme().surface_container_high());
+    EXPECT_EQ(open.PixelAt(width - 1, 0).background_color,
+              default_color_scheme().surface_container_high());
+    EXPECT_EQ(open.PixelAt(width - 1, 19).background_color,
+              default_color_scheme().surface_container_high());
     content->metadata_open(false);
   }
 }
@@ -539,10 +542,10 @@ TEST(TuiRecordPadContentTest, DrawerCoversHeaderWithoutChangingUnderlyingLayout)
 TEST(TuiRecordMetadataTest, LongUnbrokenValuesWrapWithoutDroppingCharacters) {
   using namespace folio;
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
-  core::Memo memo{std::string(90, 'Z'), "", time};
+  core::Document document{std::string(90, 'Z'), "", time};
   RecordMetadata::State state;
   RecordMetadata metadata(state, default_color_scheme());
-  metadata.show(application::RecordSnapshot{memo.snapshot()});
+  metadata.show(application::RecordSnapshot{document.snapshot()});
   ftxui::Screen screen(38, 40);
   ftxui::Render(screen, metadata.Render());
   const auto text = screen.ToString();
@@ -579,7 +582,7 @@ TEST(TuiRecordPadContentTest, TextAddressesAreChildrenAndResumeCannotReplaceAnEx
       ftxui::Renderer([] { return ftxui::text(""); }),
       ftxui::Renderer([] { return ftxui::text(""); }), [] {}, [] {}, default_color_scheme(),
       navigation::description<RecordPadPage>().unit);
-  const application::RecordRef record{core::RecordType::Memo, core::Id::generate()};
+  const application::RecordRef record{core::RecordType::Document, core::Id::generate()};
   const RecordText::Cursor cursor{RecordText::Area::Body, {2, 30}};
   const auto root = RecordPadPage::destination(record);
   const auto text = RecordPadPage::destination(record, cursor);
@@ -595,7 +598,7 @@ TEST(TuiRecordPadContentTest, TextAddressesAreChildrenAndResumeCannotReplaceAnEx
   EXPECT_FALSE(content->navigation().visitable({invalid, 3}));
   invalid = text;
   invalid[2] = content->navigation().anchor(
-      {{core::RecordType::Memo, core::Id::generate()}, Position::Part::Text, cursor});
+      {{core::RecordType::Document, core::Id::generate()}, Position::Part::Text, cursor});
   EXPECT_FALSE(content->navigation().visitable({invalid, 3}));
 }
 
@@ -607,7 +610,8 @@ TEST(TuiDrawerTest, HeaderCloseControlStaysOnOneRow) {
   Render(screen, drawer.overlay(text("Underlying content")));
   auto row = [&](int y) {
     std::string result;
-    for (int x = 0; x < screen.dimx(); ++x) result += screen.PixelAt(x, y).character;
+    for (int x = 0; x < screen.dimx(); ++x)
+      result += screen.PixelAt(x, y).character;
     return result;
   };
   EXPECT_NE(row(1).find("METADATA"), std::string::npos);
@@ -653,8 +657,10 @@ TEST(TuiRecordPadContentTest, LongMultilingualDocumentDoesNotObscureDrawerInTerm
     screen.Clear();
     content->metadata_open(true);
     Render(screen, observe_selection(content->Render(), [](std::string) {}));
-    EXPECT_EQ(screen.PixelAt(width - 1, 0).background_color, default_color_scheme().surface_container_high());
-    EXPECT_EQ(screen.PixelAt(width - 1, height - 1).background_color, default_color_scheme().surface_container_high());
+    EXPECT_EQ(screen.PixelAt(width - 1, 0).background_color,
+              default_color_scheme().surface_container_high());
+    EXPECT_EQ(screen.PixelAt(width - 1, height - 1).background_color,
+              default_color_scheme().surface_container_high());
     EXPECT_NE(screen.ToString().find("METADATA"), std::string::npos);
     EXPECT_NE(screen.ToString().find("PROPERTIES"), std::string::npos);
   }

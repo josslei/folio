@@ -1,6 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <folio/application/revision.hpp>
+#include <optional>
+#include <folio/content/semantic_parser.hpp>
 
 namespace folio::core::storage {
 
@@ -14,6 +17,10 @@ template <class Metadata> struct Located {
   /// Valid under the no-runtime-external-modification contract; never supplied
   /// or overridden by a Frontend Mutation request.
   bool read_only = false;
+  std::vector<content::OwnershipDeclaration> ownership;
+  bool semantic_valid = true;
+  std::optional<application::Revision> revision;
+  std::optional<content::Diagnostic> semantic_diagnostic;
 };
 
 } // namespace folio::core::storage

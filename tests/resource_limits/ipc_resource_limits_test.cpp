@@ -1,3 +1,4 @@
+#include "../application/instruction_test_access.hpp"
 #include <folio/ipc/message_transport.hpp>
 #include <folio/ipc/application_codec.hpp>
 #include <gtest/gtest.h>
@@ -54,27 +55,31 @@ TEST(IpcResourceLimits, OwnershipAcquisitionIsIndependentOfOversizedLoad) {
   storage::CatalogCoordinator coordinator{paths, catalog};
   ASSERT_TRUE(std::holds_alternative<storage::InitializationOutcome>(coordinator.initialize()));
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
-  core::Memo record{"Oversized", std::string(ipc::max_application_bytes, 'x'), time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(
-      record.snapshot(), coordinator.memo_creation_callback(), coordinator.creation_check())));
-  ipc::MutationOrchestrator mutations(catalog, repository, coordinator);
+  core::Document record{"Oversized", std::string(ipc::max_application_bytes, 'x'), time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(
+      record.snapshot(), coordinator.document_creation_callback(), coordinator.creation_check())));
+  ipc::TestMutationOrchestrator mutations(catalog, repository, coordinator);
   auto first = std::make_shared<ipc::ConnectionSession>();
   auto second = std::make_shared<ipc::ConnectionSession>();
   auto acquired = mutations.handle(ipc::AcquireEditRequest{record.id()}, first);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(acquired));
-  auto loaded = ipc::AccessOrchestrator{catalog, repository, coordinator}.handle(
-      ipc::LoadMemoRequest{record.id()});
-  ASSERT_TRUE(std::holds_alternative<core::Memo::Snapshot>(loaded));
+  auto loaded = ipc::TestAccessOrchestrator{catalog, repository, coordinator}.handle(
+      ipc::LoadDocumentRequest{record.id()});
+  ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(loaded));
   EXPECT_TRUE(std::holds_alternative<ipc::IpcError>(ipc::codec::encode(loaded)));
   EXPECT_EQ(std::get<app::ApplicationError>(
                 mutations.handle(ipc::AcquireEditRequest{record.id()}, second))
                 .reason,
             app::ErrorReason::LockConflict);
-  auto update =
-      mutations.handle(ipc::MutationRequest{app::MutationId::generate(),
-                                            app::internal::UpdateMemoRequest{
-                                                record.id(), {"title", "body", {}}, time}},
-                       second);
+  auto update = mutations.handle(
+      ipc::MutationRequest{app::MutationId::generate(),
+                           app::internal::UpdateDocumentRequest{
+                               record.id(),
+                               {"title", "body", {}},
+                               time,
+                               std::get<app::Annotated<core::Document::Snapshot>>(loaded).revision,
+                               true}},
+      second);
   const auto& failure =
       std::get<app::MutationFailure>(std::get<ipc::NormalMutationResponse>(update).result);
   EXPECT_EQ(failure.error.reason, app::ErrorReason::LockConflict);

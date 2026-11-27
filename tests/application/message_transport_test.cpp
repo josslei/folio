@@ -164,8 +164,8 @@ TEST_F(MessageTransport, PublicReadRejectsInvalidAdmissionOrFinalConfirmation) {
       if (!std::holds_alternative<std::unique_ptr<app::ConnectionSession>>(connected))
         throw std::runtime_error("Synthetic handshake failed");
       auto handle_session = std::get<std::unique_ptr<app::ConnectionSession>>(std::move(connected));
-  folio::test::BlockingFrontend handle(handle_session);
-      auto result = handle.load_memo(core::Id::generate());
+      folio::test::BlockingFrontend handle(handle_session);
+      auto result = handle.load_document(core::Id::generate());
       return std::make_pair(std::move(result), handle.connected());
     });
     auto ready = owner->wait(std::chrono::steady_clock::now() + 3s);

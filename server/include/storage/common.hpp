@@ -1,6 +1,7 @@
 #pragma once
 
 #include <folio/core/result.hpp>
+#include <folio/application/error.hpp>
 #include <folio/io/filesystem.hpp>
 #include <folio/config/configuration.hpp>
 
@@ -53,6 +54,8 @@ struct StorageError {
   // True if a filesystem change was published (including removal), even when a later sync or
   // cleanup failed. This does not by itself confirm crash durability.
   bool replacement_completed = false;
+  std::optional<application::ContentDiagnostic> content_diagnostic;
+  std::vector<application::OwnershipDiagnostic> ownership_diagnostics;
 };
 
 // Repository operations preserve filesystem and Storage diagnostics independently.

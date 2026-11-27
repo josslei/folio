@@ -1,3 +1,4 @@
+#include "runtime/invariant_error.hpp"
 #include "storage/normal_repository.hpp"
 #include <folio/io/filesystem.hpp>
 #include <limits>
@@ -32,7 +33,7 @@ normal_record_filename(RecordType type, const core::Id& id, core::Timestamp crea
   const char* extension;
   switch (type) {
   case RecordType::Log:
-  case RecordType::Memo:
+  case RecordType::Document:
     extension = ".md";
     break;
   case RecordType::Todo:
@@ -63,7 +64,7 @@ normal_record_filename(RecordType type, const core::Id& id, core::Timestamp crea
   return output.str();
 }
 
-thread_local internal::RepositoryTestHooks internal::repository_test_hooks;
+internal::RepositoryTestHooks internal::repository_test_hooks;
 namespace {
 
 namespace fs = std::filesystem;
@@ -142,8 +143,8 @@ fs::path module_name(RecordType type) {
   switch (type) {
   case RecordType::Log:
     return "logs";
-  case RecordType::Memo:
-    return "memos";
+  case RecordType::Document:
+    return "documents";
   case RecordType::Todo:
     return "todos";
   }
@@ -151,15 +152,15 @@ fs::path module_name(RecordType type) {
 }
 
 RecordType record_type(DirectoryKind kind) {
-  return kind == DirectoryKind::Memo ? RecordType::Memo : RecordType::Todo;
+  return kind == DirectoryKind::Document ? RecordType::Document : RecordType::Todo;
 }
 
 bool valid_kind(DirectoryKind kind) {
-  return kind == DirectoryKind::Memo || kind == DirectoryKind::Todo;
+  return kind == DirectoryKind::Document || kind == DirectoryKind::Todo;
 }
 
 bool valid_type(RecordType type) {
-  return type == RecordType::Log || type == RecordType::Memo || type == RecordType::Todo;
+  return type == RecordType::Log || type == RecordType::Document || type == RecordType::Todo;
 }
 
 bool under(const fs::path& root, const fs::path& child) {
@@ -237,8 +238,10 @@ StorageResult<std::string> read_text(const fs::path& root, const fs::path& path)
 template <class Snapshot>
 StorageResult<std::string> encode(const Snapshot& snapshot, const fs::path& path) {
   try {
+    if (internal::repository_test_hooks.before_encode)
+      internal::repository_test_hooks.before_encode();
     if constexpr (std::is_same_v<Snapshot, core::Log::Snapshot> ||
-                  std::is_same_v<Snapshot, core::Memo::Snapshot>) {
+                  std::is_same_v<Snapshot, core::Document::Snapshot>) {
       auto encoded = codec::serialize_markdown(snapshot);
       if (auto* problem = std::get_if<codec::CodecError>(&encoded)) {
         return codec_failure(path, *problem);
@@ -251,9 +254,8 @@ StorageResult<std::string> encode(const Snapshot& snapshot, const fs::path& path
       }
       return std::get<std::string>(std::move(encoded));
     }
-  } catch (const std::exception& exception) {
-    return fail(StorageErrorCode::CodecError, path,
-                std::string{"Could not encode entry: "} + exception.what());
+  } catch (const std::invalid_argument& exception) {
+    return fail(StorageErrorCode::CodecError, path, exception.what());
   }
 }
 
@@ -270,8 +272,8 @@ StorageResult<Snapshot> decode(std::string_view text, const fs::path& path,
         std::get<folio::core::Annotated<Snapshot, codec::EntryCompatibility>>(std::move(decoded));
     if (compatibility) *compatibility = std::move(entry.annotation);
     return std::move(entry.value);
-  } else if constexpr (std::is_same_v<Snapshot, core::Memo::Snapshot>) {
-    auto decoded = codec::memo_snapshot_from_markdown(text);
+  } else if constexpr (std::is_same_v<Snapshot, core::Document::Snapshot>) {
+    auto decoded = codec::document_snapshot_from_markdown(text);
     if (auto* problem = std::get_if<codec::CodecError>(&decoded)) {
       return codec_failure(path, *problem);
     }
@@ -310,7 +312,7 @@ StorageResult<Snapshot> decode(std::string_view text, const fs::path& path,
 template <class Snapshot>
 StorageResult<std::string> checked_encoding(const Snapshot& snapshot, const fs::path& path) {
   if constexpr (!std::is_same_v<Snapshot, core::Directory::Snapshot>) {
-    if (snapshot.privacy != core::Privacy::Normal) {
+    if (snapshot.common.privacy != core::Privacy::Normal) {
       return fail(io::FileErrorCode::InvalidPath, path,
                   "Normal repository accepts only Normal privacy");
     }
@@ -335,13 +337,14 @@ struct Match {
 };
 
 template <class Snapshot>
-StorageResult<Snapshot> load_at(const fs::path& root, RecordType type, const fs::path& path,
-                                bool require_writable = false,
-                                codec::EntryCompatibility* assessment = nullptr);
+StorageResult<Snapshot>
+load_at(const fs::path& root, RecordType type, const fs::path& path, bool require_writable = false,
+        codec::EntryCompatibility* assessment = nullptr, application::Revision* revision = nullptr);
 
 StorageResult<core::Directory::Snapshot>
 load_directory_at(const fs::path& root, DirectoryKind kind, const core::Id& id,
-                  bool require_writable = false, codec::EntryCompatibility* assessment = nullptr);
+                  bool require_writable = false, codec::EntryCompatibility* assessment = nullptr,
+                  application::Revision* revision = nullptr);
 
 StorageResult<core::Id> checked_entry_id(const fs::path& root, RecordType type,
                                          const fs::path& path);
@@ -349,7 +352,7 @@ StorageResult<core::Id> checked_entry_id(const fs::path& root, RecordType type,
 StorageResult<std::vector<Match>> scan_for_id(const fs::path& root, const core::Id& id) {
   std::vector<Match> matches;
   std::set<std::string> seen_ids;
-  for (auto type : {RecordType::Log, RecordType::Memo, RecordType::Todo}) {
+  for (auto type : {RecordType::Log, RecordType::Document, RecordType::Todo}) {
     const auto base = root / module_name(type);
     if (auto checked = safe_path(root, base, true); failure(checked)) return *failure(checked);
     std::error_code ec;
@@ -402,7 +405,7 @@ StorageResult<std::vector<Match>> scan_for_id(const fs::path& root, const core::
         const auto folder_id = core::Id::parse(folder.filename().string());
         if (folder_id && folder_id->to_string() == folder.filename().string()) {
           auto metadata = load_directory_at(
-              root, type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo,
+              root, type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo,
               *folder_id);
           if (failure(metadata)) return *failure(metadata);
           if (auto checked = visit(folder); failure(checked)) return *failure(checked);
@@ -442,7 +445,7 @@ StorageResult<std::monostate> unique_id(const fs::path& root, const core::Id& id
   if (!std::get<std::vector<Match>>(found).empty()) {
     return fail(StorageErrorCode::DuplicateId, root, "Entry ID already exists");
   }
-  for (auto type : {RecordType::Memo, RecordType::Todo}) {
+  for (auto type : {RecordType::Document, RecordType::Todo}) {
     const auto folder = root / module_name(type) / id.to_string();
     if (auto checked = safe_path(root, folder, true); failure(checked)) return *failure(checked);
     std::error_code ec;
@@ -457,7 +460,8 @@ StorageResult<std::monostate> unique_id(const fs::path& root, const core::Id& id
 StorageResult<core::Directory::Snapshot> load_directory_at(const fs::path& root, DirectoryKind kind,
                                                            const core::Id& id,
                                                            bool require_writable,
-                                                           codec::EntryCompatibility* assessment) {
+                                                           codec::EntryCompatibility* assessment,
+                                                           application::Revision* revision) {
   const auto folder = root / module_name(record_type(kind)) / id.to_string();
   if (auto checked = safe_path(root, folder); failure(checked)) return *failure(checked);
   std::error_code ec;
@@ -484,12 +488,14 @@ StorageResult<core::Directory::Snapshot> load_directory_at(const fs::path& root,
     return fail(StorageErrorCode::IdentityMismatch, metadata,
                 "Directory metadata kind does not match its module");
   }
+  if (revision) *revision = application::entry_revision("directory", std::get<std::string>(text));
   return snapshot;
 }
 
 template <class Snapshot>
 StorageResult<Snapshot> load_at(const fs::path& root, RecordType type, const fs::path& path,
-                                bool require_writable, codec::EntryCompatibility* assessment) {
+                                bool require_writable, codec::EntryCompatibility* assessment,
+                                application::Revision* revision) {
   const auto extension = type == RecordType::Todo ? ".toml" : ".md";
   if (path.extension() != extension || path.filename() == ".folio-dir.toml") {
     return fail(io::FileErrorCode::InvalidPath, path, "Path is not a formal entry file");
@@ -505,7 +511,7 @@ StorageResult<Snapshot> load_at(const fs::path& root, RecordType type, const fs:
   if (failure(snapshot)) return *failure(snapshot);
   if (assessment) *assessment = compatibility;
   const auto& value = std::get<Snapshot>(snapshot);
-  if (value.privacy != core::Privacy::Normal) {
+  if (value.common.privacy != core::Privacy::Normal) {
     return fail(io::FileErrorCode::InvalidPath, path, "Non-Normal entry in Normal repository");
   }
   const auto relative = path.lexically_relative(root);
@@ -527,11 +533,14 @@ StorageResult<Snapshot> load_at(const fs::path& root, RecordType type, const fs:
     }
     if (directory_id) {
       auto directory = load_directory_at(
-          root, type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo,
+          root, type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo,
           *directory_id);
       if (failure(directory)) return *failure(directory);
     }
   }
+  if (revision)
+    *revision = application::entry_revision(module_name(type).generic_string(),
+                                            std::get<std::string>(text));
   return snapshot;
 }
 
@@ -541,17 +550,17 @@ StorageResult<core::Id> checked_entry_id(const fs::path& root, RecordType type,
   case RecordType::Log: {
     auto loaded = load_at<core::Log::Snapshot>(root, type, path);
     if (failure(loaded)) return *failure(loaded);
-    return std::get<core::Log::Snapshot>(loaded).id;
+    return std::get<core::Log::Snapshot>(loaded).common.id;
   }
-  case RecordType::Memo: {
-    auto loaded = load_at<core::Memo::Snapshot>(root, type, path);
+  case RecordType::Document: {
+    auto loaded = load_at<core::Document::Snapshot>(root, type, path);
     if (failure(loaded)) return *failure(loaded);
-    return std::get<core::Memo::Snapshot>(loaded).id;
+    return std::get<core::Document::Snapshot>(loaded).common.id;
   }
   case RecordType::Todo: {
     auto loaded = load_at<core::Todo::Snapshot>(root, type, path);
     if (failure(loaded)) return *failure(loaded);
-    return std::get<core::Todo::Snapshot>(loaded).id;
+    return std::get<core::Todo::Snapshot>(loaded).common.id;
   }
   }
   return fail(StorageErrorCode::InvalidRecordType, path, "Invalid entry type");
@@ -618,10 +627,11 @@ StorageResult<fs::path> resolve_entry_path(const fs::path& root, RecordType type
 
 template <class Snapshot>
 StorageResult<Snapshot> load_by_id(const fs::path& root, RecordType type, const core::Id& id,
-                                   const std::optional<fs::path>& relative_path) {
+                                   const std::optional<fs::path>& relative_path,
+                                   application::Revision* revision = nullptr) {
   auto path = resolve_entry_path(root, type, id, relative_path);
   if (failure(path)) return *failure(path);
-  auto loaded = load_at<Snapshot>(root, type, std::get<fs::path>(path));
+  auto loaded = load_at<Snapshot>(root, type, std::get<fs::path>(path), false, nullptr, revision);
   if (failure(loaded)) {
     const auto problem = *failure(loaded);
     if (relative_path && problem.path() == std::get<fs::path>(path) &&
@@ -631,7 +641,7 @@ StorageResult<Snapshot> load_by_id(const fs::path& root, RecordType type, const 
     }
     return problem;
   }
-  if (std::get<Snapshot>(loaded).id != id) {
+  if (std::get<Snapshot>(loaded).common.id != id) {
     return fail(relative_path ? StorageErrorCode::StaleLocator : StorageErrorCode::IdentityMismatch,
                 relative_path ? *relative_path : std::get<fs::path>(path),
                 "Stored entry ID differs from requested ID");
@@ -650,11 +660,56 @@ run_mutation(const fs::path& root, const Callback& callback, Operation operation
   auto result = [&]() -> StorageResult<std::monostate> {
     try {
       return operation(changed, callback_invoked, evidence);
+    } catch (application::internal::InvariantError& defect) {
+      RepositoryMutationError observed{
+          defect.catalog_synchronization
+              ? MutationFailureStage::CatalogSynchronizationFailed
+              : (changed ? MutationFailureStage::AuthoritativeStateMayHaveChanged
+                         : MutationFailureStage::BeforeAuthoritativeChange),
+          fail(StorageErrorCode::OperationFailure, root, "Fatal invariant defect"), evidence};
+      if (!defect.persistence)
+        defect.persistence = observed;
+      else {
+        defect.persistence->evidence = evidence;
+        if (const auto* storage = std::get_if<StorageError>(&defect.persistence->cause);
+            storage && storage->code == StorageErrorCode::PostPersistFailure)
+          defect.persistence->stage = MutationFailureStage::CatalogSynchronizationFailed;
+      }
+      if (callback) {
+        try {
+          (void)callback(std::cref(observed));
+        } catch (...) {
+        } // Preserve the original fatal defect and progress evidence.
+      }
+      throw;
     } catch (const std::exception& exception) {
-      return fail(StorageErrorCode::OperationFailure, root,
-                  std::string{"Repository mutation threw: "} + exception.what());
+      RepositoryMutationError observed{
+          changed ? MutationFailureStage::AuthoritativeStateMayHaveChanged
+                  : MutationFailureStage::BeforeAuthoritativeChange,
+          fail(StorageErrorCode::OperationFailure, root, exception.what()), evidence};
+      if (callback) {
+        try {
+          (void)callback(std::cref(observed));
+        } catch (...) {
+        }
+      }
+      application::internal::InvariantError defect(exception.what());
+      defect.persistence = std::move(observed);
+      throw defect;
     } catch (...) {
-      return fail(StorageErrorCode::OperationFailure, root, "Repository mutation threw");
+      RepositoryMutationError observed{
+          changed ? MutationFailureStage::AuthoritativeStateMayHaveChanged
+                  : MutationFailureStage::BeforeAuthoritativeChange,
+          fail(StorageErrorCode::OperationFailure, root, "Unexpected exception"), evidence};
+      if (callback) {
+        try {
+          (void)callback(std::cref(observed));
+        } catch (...) {
+        }
+      }
+      application::internal::InvariantError defect("Unexpected exception");
+      defect.persistence = std::move(observed);
+      throw defect;
     }
   }();
   if (auto problem = failure(result)) {
@@ -684,21 +739,26 @@ run_mutation(const fs::path& root, const Callback& callback, Operation operation
 template <class Snapshot, class Callback>
 StorageResult<std::monostate> notify_persisted(const Snapshot& snapshot, const fs::path& root,
                                                const fs::path& path, const Callback& callback,
-                                               bool& callback_invoked) {
+                                               bool& callback_invoked,
+                                               std::optional<application::Revision> revision = {}) {
   if (!callback) return std::monostate{};
   try {
     if (internal::repository_test_hooks.before_projection)
       internal::repository_test_hooks.before_projection();
-    const auto metadata = metadata_from(snapshot, path.lexically_relative(root));
+    auto metadata = metadata_from(snapshot, path.lexically_relative(root));
+    if constexpr (std::is_same_v<Snapshot, core::Directory::Snapshot>)
+      metadata.revision = revision;
+    else
+      std::visit([&](auto& item) { item.revision = revision; }, metadata);
     auto notify = [&]() -> core::Result<std::monostate, StorageError> {
       if constexpr (std::is_same_v<Snapshot, core::Directory::Snapshot>) {
         callback_invoked = true;
         return callback(std::cref(metadata));
       } else {
-        using Metadata =
-            std::conditional_t<std::is_same_v<Snapshot, core::Log::Snapshot>, LogMetadata,
-                               std::conditional_t<std::is_same_v<Snapshot, core::Memo::Snapshot>,
-                                                  MemoMetadata, TodoMetadata>>;
+        using Metadata = std::conditional_t<
+            std::is_same_v<Snapshot, core::Log::Snapshot>, LogMetadata,
+            std::conditional_t<std::is_same_v<Snapshot, core::Document::Snapshot>, DocumentMetadata,
+                               TodoMetadata>>;
         callback_invoked = true;
         return callback(std::cref(std::get<Metadata>(metadata)));
       }
@@ -710,17 +770,28 @@ StorageResult<std::monostate> notify_persisted(const Snapshot& snapshot, const f
           "Authoritative data was saved, but metadata callback failed; reconciliation required: " +
               problem->message,
           problem->system_error, true);
+  } catch (const application::internal::InvariantError&) {
+    throw;
   } catch (const std::exception& exception) {
-    return fail(StorageErrorCode::PostPersistFailure, path,
-                std::string{"Authoritative data was saved, but metadata projection/callback "
-                            "failed; reconciliation required: "} +
-                    exception.what(),
-                {}, true);
+    application::internal::InvariantError defect(
+        std::string{"Authoritative data was saved, but metadata projection/callback threw "
+                    "unexpectedly: "} +
+        exception.what());
+    defect.persistence = RepositoryMutationError{
+        MutationFailureStage::CatalogSynchronizationFailed,
+        fail(StorageErrorCode::PostPersistFailure, path, defect.what(), {}, true),
+        {}};
+    defect.catalog_synchronization = true;
+    throw defect;
   } catch (...) {
-    return fail(
-        StorageErrorCode::PostPersistFailure, path,
-        "Authoritative data was saved, but metadata callback threw; reconciliation required", {},
-        true);
+    application::internal::InvariantError defect(
+        "Authoritative data was saved, but metadata projection/callback threw unexpectedly");
+    defect.persistence = RepositoryMutationError{
+        MutationFailureStage::CatalogSynchronizationFailed,
+        fail(StorageErrorCode::PostPersistFailure, path, defect.what(), {}, true),
+        {}};
+    defect.catalog_synchronization = true;
+    throw defect;
   }
   return std::monostate{};
 }
@@ -730,13 +801,13 @@ StorageResult<std::monostate>
 create_entry(const fs::path& root, RecordType type, const Snapshot& snapshot,
              const Callback& on_result, const CreationCheck& check_creation, bool& changed,
              bool& callback_invoked, RepositoryMutationEvidence& evidence) {
-  auto name = filename(type, snapshot.id, snapshot.created);
+  auto name = filename(type, snapshot.common.id, snapshot.common.created);
   if (failure(name)) return *failure(name);
   fs::path parent = root / module_name(type);
   if constexpr (!std::is_same_v<Snapshot, core::Log::Snapshot>) {
     if (snapshot.directory_id) {
       auto directory = load_directory_at(
-          root, type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo,
+          root, type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo,
           *snapshot.directory_id);
       if (failure(directory)) return *failure(directory);
       parent /= snapshot.directory_id->to_string();
@@ -746,10 +817,10 @@ create_entry(const fs::path& root, RecordType type, const Snapshot& snapshot,
   auto encoded = checked_encoding(snapshot, path);
   if (failure(encoded)) return *failure(encoded);
   if (check_creation) {
-    auto checked = check_creation(snapshot.id);
+    auto checked = check_creation(snapshot.common.id);
     if (auto problem = failure(checked)) return *problem;
   } else {
-    auto checked = unique_id(root, snapshot.id);
+    auto checked = unique_id(root, snapshot.common.id);
     if (auto problem = failure(checked)) return *problem;
   }
   // TODO(Phase 5): journal and sync root/module bootstrap. If the atomic
@@ -759,7 +830,9 @@ create_entry(const fs::path& root, RecordType type, const Snapshot& snapshot,
       write_entry_file(path, std::get<std::string>(encoded), true, changed, evidence.write);
   if (failure(written)) return *failure(written);
   changed = true;
-  return notify_persisted(snapshot, root, path, on_result, callback_invoked);
+  return notify_persisted(snapshot, root, path, on_result, callback_invoked,
+                          application::entry_revision(module_name(type).generic_string(),
+                                                      std::get<std::string>(encoded)));
 }
 
 template <class Snapshot, class Callback>
@@ -767,7 +840,7 @@ StorageResult<std::monostate>
 update_record(const fs::path& root, RecordType type, const Snapshot& snapshot,
               const std::optional<fs::path>& relative_path, const Callback& on_result,
               bool& changed, bool& callback_invoked, RepositoryMutationEvidence& evidence) {
-  auto path = resolve_entry_path(root, type, snapshot.id, relative_path);
+  auto path = resolve_entry_path(root, type, snapshot.common.id, relative_path);
   if (failure(path)) return *failure(path);
   const auto& destination = std::get<fs::path>(path);
   auto existing = load_at<Snapshot>(root, type, destination, true);
@@ -781,14 +854,15 @@ update_record(const fs::path& root, RecordType type, const Snapshot& snapshot,
     return problem;
   }
   const auto& prior = std::get<Snapshot>(existing);
-  if (prior.id != snapshot.id) {
+  if (prior.common.id != snapshot.common.id) {
     return fail(relative_path ? StorageErrorCode::StaleLocator : StorageErrorCode::IdentityMismatch,
                 relative_path ? *relative_path : destination,
                 "Entry locator contains a different stored UUID");
   }
-  if (prior.created.timestamp != snapshot.created.timestamp ||
-      prior.created.timezone != snapshot.created.timezone ||
-      prior.created.location != snapshot.created.location || prior.privacy != snapshot.privacy) {
+  if (prior.common.created.timestamp != snapshot.common.created.timestamp ||
+      prior.common.created.timezone != snapshot.common.created.timezone ||
+      prior.common.created.location != snapshot.common.created.location ||
+      prior.common.privacy != snapshot.common.privacy) {
     return fail(StorageErrorCode::IdentityMismatch, destination,
                 "Update changed immutable entry identity, creation context, or privacy");
   }
@@ -804,7 +878,9 @@ update_record(const fs::path& root, RecordType type, const Snapshot& snapshot,
       write_entry_file(destination, std::get<std::string>(encoded), false, changed, evidence.write);
   if (failure(written)) return *failure(written);
   changed = true;
-  return notify_persisted(snapshot, root, destination, on_result, callback_invoked);
+  return notify_persisted(snapshot, root, destination, on_result, callback_invoked,
+                          application::entry_revision(module_name(type).generic_string(),
+                                                      std::get<std::string>(encoded)));
 }
 
 #ifndef _WIN32
@@ -841,7 +917,8 @@ move_entry(const fs::path& root, RecordType type, const core::Id& id,
   auto source = resolve_entry_path(root, type, id, relative_path);
   if (failure(source)) return *failure(source);
   const auto old_path = std::get<fs::path>(source);
-  auto loaded = load_at<Snapshot>(root, type, old_path, true);
+  application::Revision prior_revision{};
+  auto loaded = load_at<Snapshot>(root, type, old_path, true, nullptr, &prior_revision);
   if (failure(loaded)) {
     const auto problem = *failure(loaded);
     if (relative_path && problem.path() == old_path &&
@@ -850,22 +927,23 @@ move_entry(const fs::path& root, RecordType type, const core::Id& id,
                   problem.system_error());
     return problem;
   }
-  if (std::get<Snapshot>(loaded).id != id)
+  if (std::get<Snapshot>(loaded).common.id != id)
     return fail(relative_path ? StorageErrorCode::StaleLocator : StorageErrorCode::IdentityMismatch,
                 relative_path ? *relative_path : old_path,
                 "Stored entry ID differs from requested ID");
   auto snapshot = std::get<Snapshot>(std::move(loaded));
   if (snapshot.directory_id == directory_id)
-    return notify_persisted(snapshot, root, old_path, on_result, callback_invoked);
+    return notify_persisted(snapshot, root, old_path, on_result, callback_invoked, prior_revision);
   fs::path parent = root / module_name(type);
   if (directory_id) {
     auto directory = load_directory_at(
-        root, type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo, *directory_id);
+        root, type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo,
+        *directory_id);
     if (failure(directory)) return *failure(directory);
     parent /= directory_id->to_string();
   }
   snapshot.directory_id = std::move(directory_id);
-  snapshot.modified = std::move(modified);
+  snapshot.common.modified = std::move(modified);
   const auto destination = parent / old_path.filename();
   auto encoded = checked_encoding(snapshot, destination);
   if (failure(encoded)) return *failure(encoded);
@@ -890,7 +968,9 @@ move_entry(const fs::path& root, RecordType type, const core::Id& id,
   if (failure(synced)) return *failure(synced);
   evidence.source_removal = PersistenceObservation::DurabilityConfirmed;
 #endif
-  return notify_persisted(snapshot, root, destination, on_result, callback_invoked);
+  return notify_persisted(snapshot, root, destination, on_result, callback_invoked,
+                          application::entry_revision(module_name(type).generic_string(),
+                                                      std::get<std::string>(encoded)));
 }
 
 } // namespace
@@ -909,13 +989,13 @@ NormalRepository::create_log(const core::Log::Snapshot& snapshot,
                       });
 }
 ::folio::core::Result<std::monostate, RepositoryMutationError>
-NormalRepository::create_memo(const core::Memo::Snapshot& snapshot,
-                              const MutationResultCallback<MemoMetadata>& on_result,
-                              const CreationCheck& check_creation) {
+NormalRepository::create_document(const core::Document::Snapshot& snapshot,
+                                  const MutationResultCallback<DocumentMetadata>& on_result,
+                                  const CreationCheck& check_creation) {
   return run_mutation(root_, on_result,
                       [&](bool& changed, bool& callback_invoked,
                           RepositoryMutationEvidence& evidence) -> StorageResult<std::monostate> {
-                        return create_entry(root_, RecordType::Memo, snapshot, on_result,
+                        return create_entry(root_, RecordType::Document, snapshot, on_result,
                                             check_creation, changed, callback_invoked, evidence);
                       });
 }
@@ -931,16 +1011,20 @@ NormalRepository::create_todo(const core::Todo::Snapshot& snapshot,
                       });
 }
 StorageResult<core::Log::Snapshot>
-NormalRepository::load_log(const core::Id& id, std::optional<fs::path> relative_path) const {
-  return load_by_id<core::Log::Snapshot>(root_, RecordType::Log, id, relative_path);
+NormalRepository::load_log(const core::Id& id, std::optional<fs::path> relative_path,
+                           application::Revision* revision) const {
+  return load_by_id<core::Log::Snapshot>(root_, RecordType::Log, id, relative_path, revision);
 }
-StorageResult<core::Memo::Snapshot>
-NormalRepository::load_memo(const core::Id& id, std::optional<fs::path> relative_path) const {
-  return load_by_id<core::Memo::Snapshot>(root_, RecordType::Memo, id, relative_path);
+StorageResult<core::Document::Snapshot>
+NormalRepository::load_document(const core::Id& id, std::optional<fs::path> relative_path,
+                                application::Revision* revision) const {
+  return load_by_id<core::Document::Snapshot>(root_, RecordType::Document, id, relative_path,
+                                              revision);
 }
 StorageResult<core::Todo::Snapshot>
-NormalRepository::load_todo(const core::Id& id, std::optional<fs::path> relative_path) const {
-  return load_by_id<core::Todo::Snapshot>(root_, RecordType::Todo, id, relative_path);
+NormalRepository::load_todo(const core::Id& id, std::optional<fs::path> relative_path,
+                            application::Revision* revision) const {
+  return load_by_id<core::Todo::Snapshot>(root_, RecordType::Todo, id, relative_path, revision);
 }
 ::folio::core::Result<std::monostate, RepositoryMutationError>
 NormalRepository::update_log(const core::Log::Snapshot& snapshot,
@@ -954,13 +1038,13 @@ NormalRepository::update_log(const core::Log::Snapshot& snapshot,
                       });
 }
 ::folio::core::Result<std::monostate, RepositoryMutationError>
-NormalRepository::update_memo(const core::Memo::Snapshot& snapshot,
-                              std::optional<fs::path> relative_path,
-                              const MutationResultCallback<MemoMetadata>& on_result) {
+NormalRepository::update_document(const core::Document::Snapshot& snapshot,
+                                  std::optional<fs::path> relative_path,
+                                  const MutationResultCallback<DocumentMetadata>& on_result) {
   return run_mutation(root_, on_result,
                       [&](bool& changed, bool& callback_invoked,
                           RepositoryMutationEvidence& evidence) -> StorageResult<std::monostate> {
-                        return update_record(root_, RecordType::Memo, snapshot, relative_path,
+                        return update_record(root_, RecordType::Document, snapshot, relative_path,
                                              on_result, changed, callback_invoked, evidence);
                       });
 }
@@ -1018,16 +1102,19 @@ NormalRepository::create_directory(DirectoryKind kind, const core::Directory::Sn
                                         evidence.write);
         if (failure(written)) return *failure(written);
         changed = true;
-        return notify_persisted(snapshot, root_, folder, on_result, callback_invoked);
+        return notify_persisted(
+            snapshot, root_, folder, on_result, callback_invoked,
+            application::entry_revision("directory", std::get<std::string>(encoded)));
       });
 }
 
 StorageResult<core::Directory::Snapshot>
-NormalRepository::load_directory(DirectoryKind kind, const core::Id& id) const {
+NormalRepository::load_directory(DirectoryKind kind, const core::Id& id,
+                                 application::Revision* revision) const {
   if (!valid_kind(kind)) {
     return fail(StorageErrorCode::InvalidRecordType, root_, "Invalid Directory kind");
   }
-  return load_directory_at(root_, kind, id);
+  return load_directory_at(root_, kind, id, false, nullptr, revision);
 }
 
 ::folio::core::Result<std::monostate, RepositoryMutationError>
@@ -1051,18 +1138,22 @@ NormalRepository::rename_directory(DirectoryKind kind, const core::Id& id, std::
                                         evidence.write);
         if (failure(written)) return *failure(written);
         changed = true;
-        return notify_persisted(snapshot, root_, folder, on_result, callback_invoked);
+        return notify_persisted(
+            snapshot, root_, folder, on_result, callback_invoked,
+            application::entry_revision("directory", std::get<std::string>(encoded)));
       });
 }
 
-::folio::core::Result<std::monostate, RepositoryMutationError> NormalRepository::move_memo(
-    const core::Id& id, std::optional<core::Id> directory_id, core::TimestampContext modified,
-    const MutationResultCallback<MemoMetadata>& on_result, std::optional<fs::path> relative_path) {
+::folio::core::Result<std::monostate, RepositoryMutationError>
+NormalRepository::move_document(const core::Id& id, std::optional<core::Id> directory_id,
+                                core::TimestampContext modified,
+                                const MutationResultCallback<DocumentMetadata>& on_result,
+                                std::optional<fs::path> relative_path) {
   return run_mutation(root_, on_result,
                       [&](bool& changed, bool& callback_invoked,
                           RepositoryMutationEvidence& evidence) -> StorageResult<std::monostate> {
-                        return move_entry<core::Memo::Snapshot>(
-                            root_, RecordType::Memo, id, std::move(directory_id),
+                        return move_entry<core::Document::Snapshot>(
+                            root_, RecordType::Document, id, std::move(directory_id),
                             std::move(modified), on_result, relative_path, changed,
                             callback_invoked, evidence);
                       });
@@ -1090,8 +1181,8 @@ StorageResult<fs::path> NormalRepository::locate_record(RecordType type, const c
     if (failure(loaded)) return *failure(loaded);
     break;
   }
-  case RecordType::Memo: {
-    auto loaded = load_at<core::Memo::Snapshot>(root_, type, path);
+  case RecordType::Document: {
+    auto loaded = load_at<core::Document::Snapshot>(root_, type, path);
     if (failure(loaded)) return *failure(loaded);
     break;
   }
@@ -1228,36 +1319,30 @@ NormalRepository::scan(std::optional<RecordType> scan_type, std::optional<core::
             auto loaded = load_at<core::Log::Snapshot>(root_, type, path, false, &compatibility);
             if (failure(loaded)) return *failure(loaded);
             auto value = std::get<core::Log::Snapshot>(std::move(loaded));
-            if (!entry_ids.insert(value.id.to_string()).second)
+            if (!entry_ids.insert(value.common.id.to_string()).second)
               return fail(StorageErrorCode::DuplicateId, path, "Duplicate stored Entry UUID");
-            inventory.logs.push_back(
-                {{value.id, value.privacy, std::move(value.created), std::move(value.modified),
-                  std::move(value.title), std::move(value.tags), std::move(value.log_date)},
-                 relative,
-                 !compatibility.writable()});
-          } else if (type == RecordType::Memo) {
-            auto loaded = load_at<core::Memo::Snapshot>(root_, type, path, false, &compatibility);
+            auto projection = std::get<LogMetadata>(metadata_from(value, relative));
+            projection.read_only = !compatibility.writable();
+            inventory.logs.push_back(std::move(projection));
+          } else if (type == RecordType::Document) {
+            auto loaded =
+                load_at<core::Document::Snapshot>(root_, type, path, false, &compatibility);
             if (failure(loaded)) return *failure(loaded);
-            auto value = std::get<core::Memo::Snapshot>(std::move(loaded));
-            if (!entry_ids.insert(value.id.to_string()).second)
+            auto value = std::get<core::Document::Snapshot>(std::move(loaded));
+            if (!entry_ids.insert(value.common.id.to_string()).second)
               return fail(StorageErrorCode::DuplicateId, path, "Duplicate stored Entry UUID");
-            inventory.memos.push_back(
-                {{value.id, value.privacy, std::move(value.created), std::move(value.modified),
-                  std::move(value.title), std::move(value.tags), std::move(value.directory_id)},
-                 relative,
-                 !compatibility.writable()});
+            auto projection = std::get<DocumentMetadata>(metadata_from(value, relative));
+            projection.read_only = !compatibility.writable();
+            inventory.documents.push_back(std::move(projection));
           } else {
             auto loaded = load_at<core::Todo::Snapshot>(root_, type, path, false, &compatibility);
             if (failure(loaded)) return *failure(loaded);
             auto value = std::get<core::Todo::Snapshot>(std::move(loaded));
-            if (!entry_ids.insert(value.id.to_string()).second)
+            if (!entry_ids.insert(value.common.id.to_string()).second)
               return fail(StorageErrorCode::DuplicateId, path, "Duplicate stored Entry UUID");
-            inventory.todos.push_back(
-                {{value.id, value.privacy, std::move(value.created), std::move(value.modified),
-                  std::move(value.title), value.status, value.priority, std::move(value.due_date),
-                  std::move(value.directory_id)},
-                 relative,
-                 !compatibility.writable()});
+            auto projection = std::get<TodoMetadata>(metadata_from(value, relative));
+            projection.read_only = !compatibility.writable();
+            inventory.todos.push_back(std::move(projection));
           }
         } else {
           note(path, "Unrelated object was not parsed");
@@ -1276,16 +1361,17 @@ NormalRepository::scan(std::optional<RecordType> scan_type, std::optional<core::
     while (!ec && root_item != end) {
       const auto path = root_item->path();
       const auto name = path.filename();
-      if (name != "logs" && name != "memos" && name != "todos")
+      if (name != "logs" && name != "documents" && name != "todos")
         note(path, "Unrelated root object was not parsed");
       root_item.increment(ec);
     }
     if (ec) return fail(io::FileErrorCode::IoError, root_, "Could not enumerate Normal root", ec);
   }
-  for (auto type : {RecordType::Log, RecordType::Memo, RecordType::Todo}) {
+  for (auto type : {RecordType::Log, RecordType::Document, RecordType::Todo}) {
     if (scan_type && type != *scan_type) continue;
     if (directory_id) {
-      const auto kind = type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo;
+      const auto kind =
+          type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo;
       codec::EntryCompatibility compatibility;
       auto loaded = load_directory_at(root_, kind, *directory_id, false, &compatibility);
       if (failure(loaded)) return *failure(loaded);
@@ -1326,7 +1412,8 @@ NormalRepository::scan(std::optional<RecordType> scan_type, std::optional<core::
                         "Unexpected folder contains formal Entry files or Directory metadata");
           note(folder, "Unrelated folder was not traversed");
         } else {
-          const auto kind = type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo;
+          const auto kind =
+              type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo;
           codec::EntryCompatibility compatibility;
           auto loaded = load_directory_at(root_, kind, *folder_id, false, &compatibility);
           if (failure(loaded)) return *failure(loaded);
@@ -1348,7 +1435,7 @@ NormalRepository::scan(std::optional<RecordType> scan_type, std::optional<core::
   }
   auto by_path = [](const auto& a, const auto& b) { return a.relative_path < b.relative_path; };
   std::sort(inventory.logs.begin(), inventory.logs.end(), by_path);
-  std::sort(inventory.memos.begin(), inventory.memos.end(), by_path);
+  std::sort(inventory.documents.begin(), inventory.documents.end(), by_path);
   std::sort(inventory.todos.begin(), inventory.todos.end(), by_path);
   std::sort(inventory.directories.begin(), inventory.directories.end(),
             [](const auto& a, const auto& b) { return a.relative_path < b.relative_path; });

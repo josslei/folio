@@ -12,17 +12,21 @@ responsibilities. Subsystem plans own detailed contracts and existing TODOs.
 Use foundation-first development, an early usable Normal application and incremental
 capability expansion. Preserve the current UUID, authoritative files, Normal
 Storage, Repository/Coordinator, immutable Catalog, concurrent Access, sequential
-Mutations, typed IPC, lifecycle, locks, evidence, Check/Refresh and Push foundations.
+Mutations as a temporary restriction, typed IPC, lifecycle, locks, evidence,
+Check/Refresh, Push and DF's typed Command/Process foundation.
 Reuse Browser/Explorers, semantic Navigation/History, Exact/Resume, State Preservation,
 RecordPad Viewer/Drawer and shared UI. These are implemented starting points, not
 new Work Packages to rebuild.
 
-The starting point is completed Phase 4.4a and partial Phase 4.4b. Phase 4.4b remains
-paused as a standalone implementation sequence; its unfinished work is redistributed
-below, not cancelled. Historical Phase identifiers and
-[implementation/verification reports](reports/phase-4-implementation.md) remain unchanged.
-The next major implementation package is DF, after its separate design review and
-authorization. This revision does not begin that review's detailed plan or any code.
+The starting point is completed Phase 4.4a, partial Phase 4.4b and DF corrective
+implementation formally accepted on 2026-11-27.
+Phase 4.4b remains paused as a standalone implementation sequence; its unfinished
+work is redistributed below, not cancelled. Historical Phase identifiers remain;
+current capabilities live in [status](status.md), and accepted DF evidence in its
+[completion record](reports/df-completion.md).
+The next immediate action is the deferred
+[CAT-FACTORY-01 Catalog candidate-construction review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
+Later Work Packages remain separately gated and are not authorized by this roadmap.
 
 The first usable application supports daily Log, Document and TODO use. Event,
 Habit, the full Temporal System, recurrence, Agenda, embedded Commands, advanced
@@ -54,17 +58,17 @@ that every optional improvement in a package is required for that milestone.
 
 | WP | Responsibility and intended outcome | Principal dependencies | Milestone contribution |
 | --- | --- | --- | --- |
-| **DF — Domain Foundation Refactor** | Evolve Memo→Document and Subtask→Checkbox; shared properties and Tags for implemented Types; real Ownership Foundation; adapt serialization/schema, Storage/Repository, Catalog, Application/IPC and Frontend consumers as needed. Restore coherent tested Log/Document/TODO workflows with stable identity and compatibility. | Current implemented foundations; dedicated DF design review | A; foundation for B–D |
+| **DF — Domain Foundation Refactor** | Corrective implementation of Memo→Document and Subtask→Checkbox migration; composed common Record data/behavior and Tags for Log/Document/TODO; Owner Authority/explicit Root, static Composition Schema and reusable Semantic Parser; structured Command IR, generic interpreter, Instruction Contracts, scoped Reservations and Revision validation; adapted serialization/Storage/Repository/Catalog/Application/IPC and Frontend consumers. Coherent tested Log/Document/TODO workflows remain the foundation for later packages. | Accepted DF baseline; confirmed audit defects closed | A foundation; foundation for B–D |
 | **NR-Core — Normal Recovery Foundation** | Recoverable authoritative mutations; compound planning, durable Journal and multi-Record coordination where actual failure modes require them; partial-application reconciliation, evidence, candidates and fault verification. Extend existing Recovery design incrementally. | DF baseline for adapted operations; concrete operation failure analysis | A safety; extended for DO and later work |
 | **NR-Lifecycle — Normal Lifecycle Operations** | Safe Delete/Trash/Restore, temporary retention, manual/automatic cleanup policy, identity/placement conflicts, necessary Directory lifecycle, Catalog/Browser integration and applicable recovery. | DF; required NR-Core guarantees | A; expanded with DO |
 | **NA — Basic Normal Application** | Practical Log/Document/TODO creation, updates, moves, Directory/Tags, search/filter/sort, source editing, buffers, Save/Discard, close lifecycle, locks, uncertain-save presentation, maintenance, reconnection and Browser/Navigation follow-ups. | DF; scoped NR-Core guarantees; NR-Lifecycle for Delete/Restore exposure; co-design with NR-Draft | A |
 | **NR-Draft — Draft and Editing Recovery** | Durable unsubmitted edits, pending-operation reconciliation, save uncertainty, connection loss, isolated draft restoration and user-facing recovery controls without unsafe replay. | Relevant NA Editor design/buffer capabilities; required NR-Core outcome/reconciliation support | A editing safety; extended by VR |
 | **DO — Domain Operations** | Ownership-aware creation/maintenance, Composition validation, Extract Subtree, ownership lifecycle/cascade, Cancel, cross-Record operations and applicable historical facts/propagation with compound safety. | DF; operation-specific NR-Core extensions; NR-Lifecycle where deletion/restoration participates | B |
-| **SC — Semantic Content** | URI Refs/ownership representations/Links, structured blocks, embedded Commands, executed Actions/contextual history, aliases, relevant title/state propagation, section anchors, extraction and Catalog/Query integration. | Corresponding DO capabilities; existing persistence/query foundations | B |
+| **SC — Semantic Content** | Extend DF's shared Semantic Parser for URI Refs/ownership representations/Links, structured blocks, embedded Commands, executed Actions/contextual history, aliases, relevant title/state propagation, section anchors, extraction and Catalog/Query integration. | Corresponding DO capabilities; existing persistence/query foundations | B |
 | **TS — Temporal System** | Shared Occurrence/Scheduled/Deadline, preserved technical types, structured rules, calendar arithmetic, timezone/DST, calendar recurrence, completion-relative intervals, Periodic Quota and evaluation. | DF; concrete TODO/Event/Habit requirements; independent of SC where appropriate | B |
 | **EH — Event and Habit** | New independent Record Types, shared persistence/Catalog/operations and management UI. Event: Start, optional End/Until, recurrence and temporal projections. Habit: calendar/interval/min–max cadence, authoritative Check-ins, quota/weekly N-times and derived progress/consistency. | DF; corresponding TS increments and operation/recovery capabilities; Event and Habit can ship separately | B |
 | **FV — Functional Views** | Agenda, Calendar/Timeline, Habit Tracking/Check-in/quota/basic consistency visualization, ownership inspection, expanded search/filter and basic structured Query. Deliver independent View slices. | Only the domain/Backend capabilities consumed by each View; e.g. Event for Calendar, Habit for tracking, SC extraction for structured Query | B; slices can arrive earlier |
-| **SE — Semantic Editing** | Extend the usable Editor with completion, diagnostics, reference/ownership/Composition/Privacy validation, warnings, content-to-Mutation mapping and interactive Frontend–Backend analysis. | NA Editor; relevant DO/SC and Backend validation | B minimum remains open; later extensions possible |
+| **SE — Semantic Editing** | Reuse the shared Semantic Parser and extend the usable Editor with completion, diagnostics, reference/ownership/Composition/Privacy validation, warnings, content-to-Mutation mapping and interactive Frontend–Backend analysis. | NA Editor; relevant DO/SC and Backend validation | B minimum remains open; later extensions possible |
 | **VE — Vault and Encryption** | Three Privacy levels, compatibility/inheritance, authenticated persistence, key lifecycle, public/private projections, lock visibility, cross-Privacy representations, encrypted-draft capability and compatibility/migration. | Established Normal foundations and relevant domain operations; full Vault/Ownership security review | C |
 | **VR — Vault-aware Recovery** | Encrypted recovery/drafts, lock/key constraints, Vault and cross-Normal/Vault compound preparation and interruption reconciliation. | VE capabilities; necessary NR-Core/NR-Draft foundations | C |
 | **VA — Vault Application Integration** | Lock/unlock, Protected/Hidden visibility, Privacy-aware operations/representations, editing and recovery UI using Backend enforcement. | Relevant VE/VR capabilities; established NA application | C |
@@ -82,23 +86,42 @@ organization Entry, not business Ownership.
 Ownership Foundation is required in DF: authoritative Owner representation,
 conceptual Folio Root, rooted acyclic structure, Composition Schema, structural
 invariants and permissible-relationship validation, with necessary serialization,
-Storage and Catalog support. Existing Records need a compatible representation,
-including migration to Root-owned Records where appropriate. This is more than a
-placeholder Owner field. Preserve unresolved Composition cells until their Types
+Storage and Catalog support. Follow [Owner Authority](../domain/ownership.md#ownership-authority):
+Owner-content declarations for non-root relationships, explicit Root declarations,
+no implicit Root promotion or authoritative Child-side duplication. Direct relations
+are indexed; validation is not a placeholder Owner field. No existing Dataset needs
+preservation or migration implementation in this breaking DF; all schema versions
+remain 1 under the [pre-release policy](../contracts/storage.md#pre-v10-refactor-policy).
+Preserve unresolved Composition cells until their Types
 or supported relationships need decisions; never invent permissions.
 
 DF does not require ownership-aware compound creation, extraction, cascade,
 embedded ownership Commands, propagation or cross-Privacy compounds. Those move
-to DO and relevant later packages. Full Event/Habit, recurrence, semantic parser,
-interactive Semantic Editing, Vault and sync are also outside DF. Completion means
-coherent tested existing-Type workflows and foundations extensible to new Types,
-not completion of every domain capability. The concrete DF representation,
-compatibility strategy, task breakdown and tests belong to a separate design plan.
+to DO and relevant later packages. Full Event/Habit, recurrence, complete semantic-content grammar,
+interactive Semantic Editing, Vault and sync are also outside DF. DF does establish
+the reusable [Folio-specific Semantic Parser](../domain/content.md#folio-specific-semantic-parser)
+foundation needed by Ownership, with source/context information and diagnostics.
+SC and SE extend it. DF also establishes the accepted
+[Command System](../architecture/command-system.md) foundation: immutable structured
+Command IR, runtime Process interpretation, hybrid planning, scoped resource Reservations and safe
+editing/revision separation, reusing existing execution mechanisms. Complete
+embedded Command functionality, all content grammar and compound Recovery remain
+outside DF; production parallel writers are deferred, not architecturally forbidden.
+DF acceptance requires coherent tested existing-Type workflows and foundations
+extensible to new Types, not completion of every domain capability. The concrete
+representation, compatibility strategy, task breakdown and verification are recorded
+in the [DF implementation plan](plans/domain-foundation.md), design and [status](status.md).
+
+With DF formally accepted, the immediate follow-up is
+[CAT-FACTORY-01 — Catalog candidate construction](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction)
+before proceeding to the next implementation Work Package. This is a focused
+deferred follow-up, not an additional Work Package or part of DF's completion scope;
+the factory-style API and naming remain subject to review.
 
 ## First usable application critical path
 
 ```text
-DF: reviewed domain and Ownership Foundation
+DF: accepted structured-IR domain and Command foundation
                  |
        +---------+--------------------+
        |                              |
@@ -175,12 +198,14 @@ LLM and scripting retain their [existing future-design status](plans/domain-deci
 
 The [domain decision register](plans/domain-decisions.md) remains the canonical
 source of unresolved domain definitions. This table schedules review, not answers
-or duplicate specifications. Each implementation increment needs explicit scope,
-acceptance criteria and verification, with further authorization before code.
+or duplicate specifications. DF and its targeted corrections are accepted;
+every later implementation increment
+needs explicit scope, acceptance criteria and verification, with further
+authorization before code.
 
 | WP | Gate before dependent implementation / exposure |
 | --- | --- |
-| DF | Dedicated review of concrete refactor scope, Record representation, real Owner/tree/Composition validation, affected boundaries and compatibility/migration. Open Habit cells do not justify placeholder Types or guessed permissions. Detailed DF plan follows this revision. |
+| DF | Accepted baseline: common Record behavior, Owner Authority/explicit Root, Composition/Parser foundation, structured Command IR/Instruction Contracts/Reservation runtime, Revision safety, effects/fatal boundaries, structured diagnostics and pre-v1.0 persistence policy. DF is closed. CAT-FACTORY-01 is next and remains unstarted; separate authorization is required. |
 | NR-Core | Analyze failures/guarantees of operations planned for early use; select necessary Journal/compound/reconciliation capabilities and fault verification. Extend at later operation gates. |
 | NR-Lifecycle | Delete/Trash/Restore, retention/cleanup, identity/placement conflicts, Directory behavior and recovery. Full ownership cascade waits for DO before exposing non-root lifecycle workflows. |
 | NA | Editor model/contexts, buffer isolation, tabs/external-editor scope, Save/Discard, close vs departure, lock/outcome presentation, reconnect and supported source workflows; existing alert/navigation gates retained. |
@@ -218,23 +243,24 @@ implement the missing guarantee.
 | [MUT-01/02/09](../contracts/mutations.md#traceable-follow-up-work) | NR-Core/NR-Lifecycle evidence, durability and partial Move/Trash handling; extend with DO/VR; native verification RL |
 | MUT-03/04/11 | NR-Core/NR-Draft reconciliation design, later DO/VR as needed; receipts/idempotency only with justified design, no exactly-once or safe automatic replay promise |
 | MUT-05 | Revisit RequestId only with concrete request concurrency/protocol need; affected WP review, not a new prerequisite for A |
-| MUT-06/07/10 | NA + NR-Draft stale-buffer/draft/reconnect design; existing locks retained |
+| MUT-06/07/10 | DF implemented exact-content Revision rejection on affected existing writes before relaxing blanket lock checks; NA + NR-Draft own stale-buffer/draft/reconnect UX and advanced dependency checks. Exclusive editing remains default policy |
 | MUT-08 | VE/VR encrypted drafts/evidence; VA integration |
-| MUT-12/13 | Implemented dispatch retained through DF; version policy review for actual compatibility changes in DF and release promises in RL |
+| MUT-12/13 | Implemented dispatch retained through corrective DF; schema versions remain 1 under the accepted DF pre-release policy. Release compatibility promises remain RL work |
 | [IPC-03/04/06](../contracts/ipc.md#deferred-decisions), [PUSH-03/05](plans/application.md#cross-connection-ordering-and-remaining-decisions) | Remaining NA/NR-Draft UI and reconnect/lock-status needs; transport, Browser/Viewer handoff already implemented |
 | IPC-05 | Required durable Batch preparation in NR-Core/DO/VR before dependent authoritative changes, inside execution rather than as a condition of Accepted |
 | IPC-07 | Operation-specific cancellation only when affected WP requires it; separate review, no disconnect-implies-cancel semantics |
-| IPC-01/08, PUSH-REPORT-01 | Preserve implemented lifecycle/report boundaries; native verification continuously and RL support gate |
+| IPC-01/08, PUSH-REPORT-01, [PUSH-VERIFY-01](plans/application.md#push-verify-01--shutdown-timing-investigation) | Preserve implemented lifecycle/report boundaries; investigate recurring orderly-exit failures before claiming shutdown timing reliability; native verification continuously and RL support gate |
 | PUSH-01/02/04 | Keep implemented pairing/limits; subscriptions/coalescing only on measured need in NA/FV/VA; delivery/replay limitations retained |
 | [APP-QUERY-SEPARATION](plans/application.md#query-responsibility-follow-up), [CAT-LOAD-FORWARDING](plans/catalog-concurrency.md#implementation-review-gates-and-deferred-work) | SC/FV concrete query/content needs or measured duplicate loads; optional boundary/performance review, not automatic framework/cache extraction in DF |
-| [ENTRY-COMPAT-01/02/03/04, ENTRY-MIG-01/02](../contracts/storage.md#compatibility-follow-up-work) | DF compatibility/migration review, NA read-only UI, NR-Core failure recovery, VE/VR private migration and RL coverage; continuous for every schema change |
+| [ENTRY-COMPAT-01/02/03/04, ENTRY-MIG-01/02](../contracts/storage.md#compatibility-follow-up-work) | Continuous for every schema change; no Dataset conversion was required for DF. NA owns relevant read-only UI, NR-Core failure recovery, VE/VR private migration and RL coverage |
 | [Recovery](plans/recovery.md) | NR-Core authoritative safety; NR-Lifecycle retention; NR-Draft editing; DO compounds; VR encryption/cross-domain extensions |
 | [Vault](plans/vault.md), [Git Sync](plans/git-sync.md) | VE/VR/VA and GS respectively; retained security boundaries apply earlier |
 | [Harness cleanup](documentation-harness-plan.md), BACKEND-01/02 and platform policy in [status](status.md) | Continuous documentation/discovery/verification and failure-safety obligations; RL support gates. Completed reviews and agreed hang limits are not reopened without concrete requirements. |
 
-CONS-03 is the next maintenance-scheduling design review when that work is planned,
-not an instruction to implement priority during this roadmap revision or a reason
-to delay unrelated DF design. Precise placement follows operation dependencies.
+CONS-03 remains a later maintenance-scheduling design review when that work is
+planned. DF implements the accepted pending-Refresh progress rule and deterministic
+conflict fairness; general priority and remaining starvation questions stay open.
+Precise placement follows operation dependencies.
 Unassigned optional traffic/performance/cancellation improvements remain conditional
 reviews rather than silently becoming milestone requirements.
 
@@ -242,7 +268,9 @@ reviews rather than silently becoming milestone requirements.
 
 - **Compatibility/migration:** preserve Entry compatibility/read-only safeguards,
   unknown-field write protection, ENTRY-COMPAT and ENTRY-MIG-01/02, independent
-  Entry/Index/IPC versions and conversion-failure recovery. Real use makes data
+  Entry/Index/IPC version domains and conversion-failure recovery. All schema versions
+  remain 1 before v1.0; current DF needs no existing-Dataset migration implementation.
+  Real use makes data
   preservation ongoing. Choose migration support for each change rather than
   assuming every schema change needs the same conversion mechanism.
 - **Data safety:** analyze every exposed operation; preserve atomic persistence vs
@@ -263,6 +291,7 @@ reviews rather than silently becoming milestone requirements.
   can be omitted from the first release under existing policy. RL does not defer
   earlier operational safety or imply completion/shutdown time bounds.
 
-The next discussion establishes the dedicated DF design and plan. No detailed DF
-implementation plan, domain decision, new interface or implementation is approved
-by this roadmap alone.
+DF and its corrections are implemented. The next action is the
+[CAT-FACTORY-01 review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
+Work Package order and provisional milestones are unchanged. This roadmap
+authorizes no later implementation.

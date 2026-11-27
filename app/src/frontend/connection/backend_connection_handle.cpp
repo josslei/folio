@@ -144,14 +144,14 @@ MutationResult<Metadata> mutate(IpcStream& stream, Receiver& receiver, const Mut
     return NoMutationResponse{id, std::move(*error), submission};
   auto confirmed = std::get<NormalMutationResponse>(std::move(response));
   if (auto* failure = std::get_if<MutationFailure>(&confirmed.result))
-    return MutationResponse<Metadata>{id, std::move(*failure)};
+    return MutationResponse<Metadata>{id, std::move(*failure), confirmed.revision};
   auto& result = std::get<MutationValue>(confirmed.result);
   if constexpr (std::is_same_v<Metadata, core::RecordMetadata>) {
     return std::visit(
         [&](auto&& value) -> MutationResult<Metadata> {
           using T = std::decay_t<decltype(value)>;
           if constexpr (!std::is_same_v<T, core::DirectoryMetadata>)
-            return MutationResponse<Metadata>{id, Metadata{std::move(value)}};
+            return MutationResponse<Metadata>{id, Metadata{std::move(value)}, confirmed.revision};
           receiver.close();
           stream = IpcStream{};
           return NoMutationResponse{
@@ -160,7 +160,7 @@ MutationResult<Metadata> mutate(IpcStream& stream, Receiver& receiver, const Mut
         },
         std::move(result));
   } else if (auto* metadata = std::get_if<Metadata>(&result))
-    return MutationResponse<Metadata>{id, std::move(*metadata)};
+    return MutationResponse<Metadata>{id, std::move(*metadata), confirmed.revision};
   receiver.close();
   stream = IpcStream{};
   return NoMutationResponse{
@@ -293,13 +293,13 @@ bool BackendConnectionHandle::load_log(const core::Id& id,
       },
       std::move(completed)));
 }
-bool BackendConnectionHandle::load_memo(const core::Id& id,
-                                        AnnotatedAccessCallback<core::Memo::Snapshot> completed) {
+bool BackendConnectionHandle::load_document(
+    const core::Id& id, AnnotatedAccessCallback<core::Document::Snapshot> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
       [id](ConnectionSession& session) {
-        return invoke_operation<Annotated<core::Memo::Snapshot>>(session.request_connection(),
-                                                                 session, LoadMemoRequest{id});
+        return invoke_operation<Annotated<core::Document::Snapshot>>(
+            session.request_connection(), session, LoadDocumentRequest{id});
       },
       std::move(completed)));
 }
@@ -313,6 +313,18 @@ bool BackendConnectionHandle::load_todo(const core::Id& id,
       },
       std::move(completed)));
 }
+bool BackendConnectionHandle::load_directory(
+    core::DirectoryKind kind, const core::Id& id,
+    AnnotatedAccessCallback<core::Directory::Snapshot> completed) {
+  if (!completed) return false;
+  return session_->submit(request_with_completion(
+      [kind, id](ConnectionSession& session) {
+        return invoke_operation<Annotated<core::Directory::Snapshot>>(
+            session.request_connection(), session, LoadDirectoryRequest{kind, id});
+      },
+      std::move(completed)));
+}
+
 bool BackendConnectionHandle::acquire_edit(const core::Id& id,
                                            AccessCallback<std::monostate> completed) {
   if (!completed) return false;
@@ -346,17 +358,17 @@ bool BackendConnectionHandle::create(const MutationId& mutation_id, const LogEdi
       std::move(completed)));
 }
 bool BackendConnectionHandle::create(const MutationId& mutation_id,
-                                     const MemoEditableFields& fields,
+                                     const DocumentEditableFields& fields,
                                      const core::TimestampContext& created,
                                      const core::TimestampContext& modified,
                                      std::optional<core::Id> directory_id,
-                                     MutationCallback<core::MemoMetadata> completed) {
+                                     MutationCallback<core::DocumentMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
       [mutation_id, fields, created, modified, directory_id](ConnectionSession& session) {
-        return mutate<core::MemoMetadata>(
+        return mutate<core::DocumentMetadata>(
             session.request_connection(), session, mutation_id,
-            internal::CreateMemoRequest{fields, created, modified, directory_id});
+            internal::CreateDocumentRequest{fields, created, modified, directory_id});
       },
       std::move(completed)));
 }
@@ -378,36 +390,42 @@ bool BackendConnectionHandle::create(const MutationId& mutation_id,
 bool BackendConnectionHandle::update(const MutationId& mutation_id, const core::Id& entry_id,
                                      const LogEditableFields& fields,
                                      const core::TimestampContext& modified,
+                                     const Revision& expected,
                                      MutationCallback<core::LogMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, fields, modified](ConnectionSession& session) {
-        return mutate<core::LogMetadata>(session.request_connection(), session, mutation_id,
-                                         internal::UpdateLogRequest{entry_id, fields, modified});
+      [mutation_id, entry_id, fields, modified, expected](ConnectionSession& session) {
+        return mutate<core::LogMetadata>(
+            session.request_connection(), session, mutation_id,
+            internal::UpdateLogRequest{entry_id, fields, modified, expected, true});
       },
       std::move(completed)));
 }
 bool BackendConnectionHandle::update(const MutationId& mutation_id, const core::Id& entry_id,
-                                     const MemoEditableFields& fields,
+                                     const DocumentEditableFields& fields,
                                      const core::TimestampContext& modified,
-                                     MutationCallback<core::MemoMetadata> completed) {
+                                     const Revision& expected,
+                                     MutationCallback<core::DocumentMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, fields, modified](ConnectionSession& session) {
-        return mutate<core::MemoMetadata>(session.request_connection(), session, mutation_id,
-                                          internal::UpdateMemoRequest{entry_id, fields, modified});
+      [mutation_id, entry_id, fields, modified, expected](ConnectionSession& session) {
+        return mutate<core::DocumentMetadata>(
+            session.request_connection(), session, mutation_id,
+            internal::UpdateDocumentRequest{entry_id, fields, modified, expected, true});
       },
       std::move(completed)));
 }
 bool BackendConnectionHandle::update(const MutationId& mutation_id, const core::Id& entry_id,
                                      const TodoEditableFields& fields,
                                      const core::TimestampContext& modified,
+                                     const Revision& expected,
                                      MutationCallback<core::TodoMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, fields, modified](ConnectionSession& session) {
-        return mutate<core::TodoMetadata>(session.request_connection(), session, mutation_id,
-                                          internal::UpdateTodoRequest{entry_id, fields, modified});
+      [mutation_id, entry_id, fields, modified, expected](ConnectionSession& session) {
+        return mutate<core::TodoMetadata>(
+            session.request_connection(), session, mutation_id,
+            internal::UpdateTodoRequest{entry_id, fields, modified, expected, true});
       },
       std::move(completed)));
 }
@@ -415,11 +433,20 @@ bool BackendConnectionHandle::move(const MutationId& mutation_id, const core::Id
                                    std::optional<core::Id> destination,
                                    const core::TimestampContext& modified,
                                    MutationCallback<core::RecordMetadata> completed) {
+  return move(mutation_id, entry_id, std::move(destination), modified, std::nullopt,
+              std::move(completed));
+}
+bool BackendConnectionHandle::move(const MutationId& mutation_id, const core::Id& entry_id,
+                                   std::optional<core::Id> destination,
+                                   const core::TimestampContext& modified,
+                                   std::optional<Revision> expected,
+                                   MutationCallback<core::RecordMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, destination, modified](ConnectionSession& session) {
-        return mutate<core::RecordMetadata>(session.request_connection(), session, mutation_id,
-                                            MoveRecordRequest{entry_id, destination, modified});
+      [mutation_id, entry_id, destination, modified, expected](ConnectionSession& session) {
+        return mutate<core::RecordMetadata>(
+            session.request_connection(), session, mutation_id,
+            MoveRecordRequest{entry_id, destination, modified, expected});
       },
       std::move(completed)));
 }
@@ -436,13 +463,13 @@ bool BackendConnectionHandle::create(const MutationId& mutation_id, core::Direct
 }
 bool BackendConnectionHandle::rename_directory(
     const MutationId& mutation_id, const core::Id& entry_id, const std::string& new_name,
-    MutationCallback<core::DirectoryMetadata> completed) {
+    const Revision& expected, MutationCallback<core::DirectoryMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, new_name](ConnectionSession& session) {
+      [mutation_id, entry_id, new_name, expected](ConnectionSession& session) {
         return mutate<core::DirectoryMetadata>(
             session.request_connection(), session, mutation_id,
-            internal::RenameDirectoryRequest{entry_id, new_name});
+            internal::RenameDirectoryRequest{entry_id, new_name, expected});
       },
       std::move(completed)));
 }
@@ -450,12 +477,20 @@ bool BackendConnectionHandle::set_todo_status(const MutationId& mutation_id,
                                               const core::Id& entry_id, core::TodoStatus status,
                                               const core::TimestampContext& modified,
                                               MutationCallback<core::TodoMetadata> completed) {
+  return set_todo_status(mutation_id, entry_id, status, modified, std::nullopt,
+                         std::move(completed));
+}
+bool BackendConnectionHandle::set_todo_status(const MutationId& mutation_id,
+                                              const core::Id& entry_id, core::TodoStatus status,
+                                              const core::TimestampContext& modified,
+                                              std::optional<Revision> expected,
+                                              MutationCallback<core::TodoMetadata> completed) {
   if (!completed) return false;
   return session_->submit(request_with_completion(
-      [mutation_id, entry_id, status, modified](ConnectionSession& session) {
+      [mutation_id, entry_id, status, modified, expected](ConnectionSession& session) {
         return mutate<core::TodoMetadata>(
             session.request_connection(), session, mutation_id,
-            internal::SetTodoStatusRequest{entry_id, status, modified});
+            internal::SetTodoStatusRequest{entry_id, status, modified, expected});
       },
       std::move(completed)));
 }

@@ -6,7 +6,7 @@
 #include <string_view>
 #include <folio/core/directory.hpp>
 #include <folio/core/log.hpp>
-#include <folio/core/memo.hpp>
+#include <folio/core/document.hpp>
 #include <folio/core/todo.hpp>
 #include <variant>
 #include <vector>
@@ -45,7 +45,7 @@ struct LogEditableFields {
   core::DateContext log_date;
   std::vector<core::Tag> tags;
 };
-struct MemoEditableFields {
+struct DocumentEditableFields {
   std::string title;
   std::string content;
   std::vector<core::Tag> tags;
@@ -56,7 +56,8 @@ struct TodoEditableFields {
   core::TodoStatus status;
   core::TodoPriority priority;
   std::optional<core::DueDate> due_date;
-  std::vector<core::Subtask> subtasks;
+  std::vector<core::Checkbox> checkboxes;
+  std::vector<core::Tag> tags;
 };
 
 // Mutation outcomes and evidence
@@ -105,6 +106,7 @@ struct MutationFailure {
 template <class T> struct MutationResponse {
   MutationId mutation_id;
   core::Result<T, MutationFailure> result;
+  std::optional<Revision> revision;
 };
 
 enum class SubmissionState {

@@ -31,10 +31,10 @@ CatalogCoordinator::CatalogCoordinator(StoragePaths paths, MetadataCatalog& cata
           [this](const LogMetadata& metadata) { return catalog_.insert_record(metadata); })),
       log_update_callback_(wrap_catalog_update<LogMetadata>(
           [this](const LogMetadata& metadata) { return catalog_.update_record(metadata); })),
-      memo_creation_callback_(wrap_catalog_update<MemoMetadata>(
-          [this](const MemoMetadata& metadata) { return catalog_.insert_record(metadata); })),
-      memo_update_callback_(wrap_catalog_update<MemoMetadata>(
-          [this](const MemoMetadata& metadata) { return catalog_.update_record(metadata); })),
+      document_creation_callback_(wrap_catalog_update<DocumentMetadata>(
+          [this](const DocumentMetadata& metadata) { return catalog_.insert_record(metadata); })),
+      document_update_callback_(wrap_catalog_update<DocumentMetadata>(
+          [this](const DocumentMetadata& metadata) { return catalog_.update_record(metadata); })),
       todo_creation_callback_(wrap_catalog_update<TodoMetadata>(
           [this](const TodoMetadata& metadata) { return catalog_.insert_record(metadata); })),
       todo_update_callback_(wrap_catalog_update<TodoMetadata>(
@@ -80,7 +80,10 @@ CatalogCoordinator::refresh_all() {
   if (status_ == CatalogStatus::Stopped)
     return error(CoordinatorErrorCode::Lifecycle, {}, "Session already finalized");
   auto built = maintenance_->reconstruct_full();
-  if (auto* problem = std::get_if<CoordinatorError>(&built)) return *problem;
+  if (auto* problem = std::get_if<CoordinatorError>(&built)) {
+    if (problem->storage_error) authoritative_divergence(*problem->storage_error);
+    return *problem;
+  }
   auto candidate = std::get<CatalogCandidate>(std::move(built));
   auto published = publish_full_refresh(std::move(candidate.catalog));
   if (auto* problem = std::get_if<CoordinatorError>(&published)) return *problem;
@@ -190,4 +193,22 @@ void CatalogCoordinator::mark_needs_refresh() noexcept {
   }
 }
 
+} // namespace folio::core::storage
+
+namespace folio::core::storage {
+void CatalogCoordinator::authoritative_divergence(const StorageError& evidence) {
+  switch (evidence.code) {
+  case StorageErrorCode::InvalidMetadata:
+  case StorageErrorCode::DuplicateId:
+  case StorageErrorCode::IdentityMismatch:
+  case StorageErrorCode::CodecError:
+  case StorageErrorCode::InvalidLayout:
+  case StorageErrorCode::StaleLocator:
+    break;
+  default:
+    return; // failure to inspect alone does not establish divergence
+  }
+  std::lock_guard lock(publication_mutex_);
+  if (session_active_) mark_needs_refresh();
+}
 } // namespace folio::core::storage

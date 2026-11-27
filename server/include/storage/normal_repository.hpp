@@ -2,7 +2,7 @@
 
 #include "folio/core/directory.hpp"
 #include "folio/core/log.hpp"
-#include "folio/core/memo.hpp"
+#include "folio/core/document.hpp"
 #include "folio/core/todo.hpp"
 #include "storage/common.hpp"
 #include "storage/metadata_catalog.hpp"
@@ -25,7 +25,7 @@ struct ExcludedObject {
 };
 struct NormalRepositoryScanResult {
   std::deque<LogMetadata> logs;
-  std::deque<MemoMetadata> memos;
+  std::deque<DocumentMetadata> documents;
   std::deque<TodoMetadata> todos;
   std::deque<DirectoryMetadata> directories;
   std::vector<ExcludedObject> diagnostics;
@@ -86,7 +86,7 @@ normal_record_filename(RecordType type, const core::Id& id, core::Timestamp crea
 // exclude external filesystem mutation during an operation, as required by
 // the single-file atomic writer. Stored UUIDs are authoritative for entries;
 // existing entry filenames may differ from generated canonical names, while
-// Logs/Memos require .md and Todos require .toml. Generated atomic temporary
+// Logs/Documents require .md and Todos require .toml. Generated atomic temporary
 // names lack those extensions, and .folio-dir.toml is Directory metadata.
 class NormalRepository {
 public:
@@ -97,9 +97,9 @@ public:
              const MutationResultCallback<LogMetadata>& on_result = {},
              const CreationCheck& check_creation = {});
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
-  create_memo(const core::Memo::Snapshot& snapshot,
-              const MutationResultCallback<MemoMetadata>& on_result = {},
-              const CreationCheck& check_creation = {});
+  create_document(const core::Document::Snapshot& snapshot,
+                  const MutationResultCallback<DocumentMetadata>& on_result = {},
+                  const CreationCheck& check_creation = {});
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
   create_todo(const core::Todo::Snapshot& snapshot,
               const MutationResultCallback<TodoMetadata>& on_result = {},
@@ -108,14 +108,15 @@ public:
   // A supplied locator is read directly, without discovery or fallback.
   // It must still contain the requested stored UUID.
   [[nodiscard]] StorageResult<core::Log::Snapshot>
-  load_log(const core::Id& id,
-           std::optional<std::filesystem::path> relative_path = std::nullopt) const;
-  [[nodiscard]] StorageResult<core::Memo::Snapshot>
-  load_memo(const core::Id& id,
-            std::optional<std::filesystem::path> relative_path = std::nullopt) const;
+  load_log(const core::Id& id, std::optional<std::filesystem::path> relative_path = std::nullopt,
+           application::Revision* revision = nullptr) const;
+  [[nodiscard]] StorageResult<core::Document::Snapshot>
+  load_document(const core::Id& id,
+                std::optional<std::filesystem::path> relative_path = std::nullopt,
+                application::Revision* revision = nullptr) const;
   [[nodiscard]] StorageResult<core::Todo::Snapshot>
-  load_todo(const core::Id& id,
-            std::optional<std::filesystem::path> relative_path = std::nullopt) const;
+  load_todo(const core::Id& id, std::optional<std::filesystem::path> relative_path = std::nullopt,
+            application::Revision* revision = nullptr) const;
 
   /// Replaces the complete serialized Snapshot at the current authoritative path.
   /// Reads and validates existing identity/membership first; changing membership
@@ -127,9 +128,9 @@ public:
              std::optional<std::filesystem::path> relative_path = std::nullopt,
              const MutationResultCallback<LogMetadata>& on_result = {});
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
-  update_memo(const core::Memo::Snapshot& snapshot,
-              std::optional<std::filesystem::path> relative_path = std::nullopt,
-              const MutationResultCallback<MemoMetadata>& on_result = {});
+  update_document(const core::Document::Snapshot& snapshot,
+                  std::optional<std::filesystem::path> relative_path = std::nullopt,
+                  const MutationResultCallback<DocumentMetadata>& on_result = {});
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
   update_todo(const core::Todo::Snapshot& snapshot,
               std::optional<std::filesystem::path> relative_path = std::nullopt,
@@ -141,8 +142,9 @@ public:
                    const CreationCheck& check_creation = {});
   // Directory kind and UUID determine the path; validate only that metadata.
   // Global conflicts are detected by explicit discovery/full reconstruction.
-  [[nodiscard]] StorageResult<core::Directory::Snapshot> load_directory(DirectoryKind kind,
-                                                                        const core::Id& id) const;
+  [[nodiscard]] StorageResult<core::Directory::Snapshot>
+  load_directory(DirectoryKind kind, const core::Id& id,
+                 application::Revision* revision = nullptr) const;
   /// Rejects readable metadata extensions before replacement to preserve unknown fields.
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
   rename_directory(DirectoryKind kind, const core::Id& id, std::string name,
@@ -156,10 +158,10 @@ public:
   /// discovery. Managed callers supply the current Catalog locator and callback.
   /// Stale supplied locators never fall back. See docs/contracts/mutations.md.
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
-  move_memo(const core::Id& id, std::optional<core::Id> directory_id,
-            core::TimestampContext modified,
-            const MutationResultCallback<MemoMetadata>& on_result = {},
-            std::optional<std::filesystem::path> relative_path = std::nullopt);
+  move_document(const core::Id& id, std::optional<core::Id> directory_id,
+                core::TimestampContext modified,
+                const MutationResultCallback<DocumentMetadata>& on_result = {},
+                std::optional<std::filesystem::path> relative_path = std::nullopt);
   [[nodiscard]] ::folio::core::Result<std::monostate, RepositoryMutationError>
   move_todo(const core::Id& id, std::optional<core::Id> directory_id,
             core::TimestampContext modified,

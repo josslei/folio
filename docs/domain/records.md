@@ -32,6 +32,16 @@ independent Record UUID or file.
 
 ## Properties, Metadata and Tags
 
+Common Record data and behavior use composition-based reuse. A shared component
+covers identity, Title, Created/Modified contexts, Privacy, Tags and applicable
+ownership information, including local invariants and reusable behavior rather
+than only a passive field bundle. Type-specific domain behavior remains independent;
+property reuse does not justify a polymorphic Record base class. Domain Objects,
+Snapshots and Metadata projections retain distinct purposes. Directory membership
+is not universal Record data. Concrete C++ interfaces remain for design/code review.
+Ownership information obeys the [single-authority rules](ownership.md#ownership-authority);
+common composition does not require a persisted authoritative Child-side Owner field.
+
 System-defined properties, user-defined structured information and content are
 useful distinctions without requiring an elaborate Metadata taxonomy. Identity,
 Owner and temporal information remain important properties regardless of the
@@ -76,7 +86,8 @@ become a Record. Time-based browsing remains a first-class Log use case.
 Document is general-purpose Markdown content and organization: research, ideas,
 technical documentation, meeting notes, reference material and long-term plans.
 A project can be a Document owning other Records rather than a new Record Type.
-Memo capabilities form its foundation; compatibility is owned by the integration plan.
+The former Memo implementation supplied the initial content, Tag and Directory
+capabilities; their current evolution is owned by the integration plan.
 
 Markdown content includes headings, paragraphs, lists, tables, code, blockquotes,
 images, TeX/math and links. Headings form an internal outline, without Record UUIDs
@@ -98,7 +109,8 @@ separate from a Domain invariant. Scheduled and Deadline use [shared time](tempo
 Simple ordered Checkbox items have content and a completion flag, without an
 independent UUID, file, lifecycle or Browser/Agenda listing. They replace the
 concept of nested independent TODO Records. Complex task organization uses
-Document plus TODO. The existing embedded Subtask model supplies this foundation.
+Document plus TODO. The former embedded Subtask model supplies this implementation
+foundation and is now represented as Checkboxes.
 TODO is a composition leaf but can issue applicable Commands against other Records.
 
 ## Event

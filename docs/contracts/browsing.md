@@ -34,7 +34,7 @@ no separate Anchor or Location segment.
 
 ```text
 BrowserPage (unique tree root; structural, non-visitable)
-  LogsExplorer / MemosExplorer / TodosExplorer (Section Roots on TopBar)
+  LogsExplorer / DocumentsExplorer / TodosExplorer (Section Roots on TopBar)
     typed browsing positions (same live Explorer object)
 
 RecordPadPage (another unique tree root)
@@ -82,7 +82,7 @@ Explorer class Anchors identify reachable Section Roots without extra fabricated
 Root IDs. `BrowsePosition` distinguishes a highlighted Record entry, a highlighted
 Directory entry, and an opened Directory scope. These are semantic roles, not
 separate components or nested domain Directories. Directory nesting is unsupported;
-Memo and Todo Directories are implemented, and Logs have no user Directories.
+Document and Todo Directories are implemented, and Logs have no user Directories.
 
 Highlighting a Directory stays in the parent list. Enter opens its scope beneath
 the highlighted Directory position. Structural Up from that scope returns to the
@@ -227,7 +227,7 @@ Implementation entry points: [Manager](../../app/src/tui/logic/navigation/naviga
 [Explorer UI](../../app/src/tui/pages/browser/explorers/explorer.cpp),
 [browsing model](../../app/src/tui/pages/browser/explorers/explorer_model.cpp),
 [LogsExplorer](../../app/include/tui/pages/browser/explorers/logs_explorer.hpp),
-[MemosExplorer](../../app/include/tui/pages/browser/explorers/memos_explorer.hpp),
+[DocumentsExplorer](../../app/include/tui/pages/browser/explorers/documents_explorer.hpp),
 [TodosExplorer](../../app/include/tui/pages/browser/explorers/todos_explorer.hpp),
 [ListView](../../app/include/tui/components/list_view.hpp),
 [State Preservation](../../app/include/tui/logic/state/state_preservation.hpp).

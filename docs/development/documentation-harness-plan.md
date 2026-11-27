@@ -72,15 +72,16 @@ tooling or repository-wide formatting passes.
 
 ## Status and preservation
 
-Keep contracts, current capabilities, active future plans and historical reports
-distinct. A plan may contain accepted decisions and open questions. Completed
+Keep contracts, current capabilities, active future plans and completion records
+distinct; apply the [report retention policy](../engineering/coding.md#development-report-retention). A plan may contain accepted decisions and open questions. Completed
 plans retain rationale but must not be the sole home of current requirements.
 Preserve existing MUT/IPC/BACKEND follow-ups rather than creating duplicate TODOs.
 Resolve contradictions explicitly; do not let reorganization silently change
 Storage semantics, runtime behavior or approved design.
 
-The architecture/contracts/engineering/development layout is now in use; the
-[migration record](reports/documentation-migration.md) locates former documents.
+The architecture/contracts/engineering/development layout and
+[documentation index](../README.md) are now the navigation authority. The obsolete
+location-migration report has fulfilled its purpose.
 No empty reference tree or extra nested indexes were introduced. Continue keeping
 source, build configuration, Git staging and unrelated working-tree changes intact
 during documentation-only work. Remaining tooling and code documentation follow

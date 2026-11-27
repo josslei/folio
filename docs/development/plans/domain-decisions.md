@@ -26,12 +26,52 @@ Normal use. Candidate solutions below remain candidates.
 | Transfer | Extract selected subtree to Root; retain UUIDs, internal ownership, physical locations and Privacy | Not unrestricted arbitrary reparenting; large-subtree UX remains undesigned |
 | Previous Owner representation | Extraction changes Owner without erasing internal relationships | Converting previous representation to ordinary Ref is a candidate, not mandatory |
 | Ownership representation edits | Intelligent IDE-like interaction preferred; semantic effects must be considered | Direct Domain operation versus diagnostic/warning/confirmation; removal meaning and timing of any Mutation remain open |
-| Semantic Editing architecture | Extend existing Access/Mutation/async typed IPC where suitable; no replacement assumed | Analysis responsibility, local vs Backend validation, communication timing, intermediate edit state, preview and confirmation protocol |
-| Creation and persistent relation | Creation establishes Owner; no separate creation-context authority | Exact durable representation/validation and compound consistency require design, not a parallel creation system |
+| Semantic Editing architecture | Extend the shared Command System and reuse async typed IPC where suitable | Analysis responsibility, local vs Backend validation, communication timing, intermediate edit state, preview and confirmation protocol |
+| Creation and persistent relation | Owner Authority and explicit Root are confirmed; Joint/Child-only Authority and implicit Root are rejected | DF implements `root_owned = true`, unified `rel=owned` recognition and passive resolution for supported paths; DO/NR-Core/GS own interrupted creation, missing established targets and their conflict/recovery handling, with no automatic recreation |
+| Ownership invariants and projection | One authoritative declaration per UUID; direct Owner/Children indexing, traversable ancestry/descendants; invalid authoritative Ownership is not itself Catalog Inconsistent | DF implements whole-tree validation and direct projection indexes for supported maintenance/operation paths; DO/Recovery/GS extend handling for their concrete failure scenarios |
+| Shared component and Parser | Composition-based common data/behavior and reusable Folio-specific Semantic Parser are confirmed | DF implements `RecordProperties`, Snapshot/metadata integration, the shared content module, cmark-backed source recognition and minimum ownership grammar; SC/SE extend rather than replace |
+| Command System implementation | [D21](../../architecture/decisions.md#d21--ir-based-command-system-and-scoped-process-execution) confirms typed IR, Processes, hybrid planning, scoped Reservations and optional Session context; earlier investigation-only direction superseded | DF implements the [concrete design](domain-foundation-design.md) for IR, composition, continuations, resources, revisions, effects and context; production parallel-writer Inconsistent boundaries and later instruction breadth remain deferred |
 
 “Semantic Editing” is a provisional name. No automatic cascade deletion or mandatory
 confirmation policy has been selected. Current editing contracts do not specify
 continuous interactive semantic analysis before Apply.
+
+## Application execution design gates
+
+The [Command System](../../architecture/command-system.md) is confirmed, not an
+open Interpreter proposal. The [DF plan](domain-foundation.md#review-gates) records
+the accepted implementation boundary and scheduling decisions without duplicating
+domain semantics. Concrete IR, authored Process representation, continuation and
+bounded-wait mechanisms are implemented for DF. Revision validation is implemented;
+advanced conflict presentation and dependency rules remain later work. Parallel
+writers are permitted architecturally and deferred until Repository/publication/
+in-flight Inconsistent assumptions are addressed.
+
+Owner Drafts do not create authoritative Children before Save. Save explicitly
+resolves parsed declarations and invokes Commands; persistence hooks do not.
+DF must settle minimal grammar and non-executing handling of declarations outside
+its supported operations. DO/SC resolve compound Save, instruction boundaries,
+write order, consumption/history and operation-specific Recovery. Existence alone
+does not prove creation/Ownership success; missing established targets are not
+automatically recreated. Unsaved preview and future semantic interaction remain
+NA/SE design, not parser side effects.
+
+## Concrete DF implementation decisions
+
+The accepted architecture/scope are not reopened. The
+[Implementation Design](domain-foundation-design.md) records the implemented typed
+variants and structured Command IR evaluated by a generic coroutine interpreter;
+one scheduler with all-or-none resource
+grants and a temporary WriterPermit; existing Move for dynamic/repeated
+Reservations; exact-byte BLAKE2b revisions; per-effect results; explicit Root
+persistence and an ownership URI subset; cmark-backed passive recognition; and
+NotApplied/preserved-draft Save rejection for unsupported creation.
+
+The exact syntax/DF Save policy, cmark dependency and exact Snapshot/
+indexed-or-excluded guard changes were accepted for implementation. Remaining
+decisions concern deferred capabilities and later WPs. DO/NR-Core own interrupted
+pending-declaration finalization, compound execution/recovery and future
+intended-UUID acquisition workflows.
 
 ## Content syntax and propagation
 
@@ -59,6 +99,14 @@ continuous interactive semantic analysis before Apply.
   rules, privacy checks, timestamps and consistency/recovery boundaries remain open.
   No indiscriminate body/property/timestamp copying. Auxiliary path updates are
   low-priority maintenance; future Recovery/Batch foundations may help.
+
+## Persistence planning
+
+The [pre-v1.0 policy](../../contracts/storage.md#pre-v10-refactor-policy) is confirmed,
+not an open versioning decision: schemas remain 1; current DF needs no Dataset
+migration implementation. DF still selects concrete serialization and API/format
+transitions, including explicit Root ownership and Owner-content declarations.
+Future compatibility/migration needs retain ENTRY-COMPAT/ENTRY-MIG owners and safeguards.
 
 ## Properties and organization
 

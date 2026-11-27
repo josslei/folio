@@ -27,18 +27,29 @@ The baseline below describes current implementation names and structures; see th
 [coverage/migration mapping](../development/plans/domain-integration.md) before extending it.
 Business Ownership is distinct from resource ownership in the runtime diagrams.
 
+## Target Application architecture
+
+The accepted [Command System](command-system.md) supersedes the binary top-level
+Application Operation taxonomy and permanent single-writer requirement. DF implements
+strongly typed structured IR, a generic coroutine interpreter for that IR, hybrid
+planning and scoped Reservations over the existing components shown below. One writer
+remains a temporary dispatch
+restriction for production parallel writers; it is not a second execution framework.
+See the [DF plan](../development/plans/domain-foundation.md) for the implemented
+boundary and deliberately deferred capabilities.
+
 ## Domain baseline — Implemented
 
 ```text
 Entry
 ├── Record
 │   ├── Log
-│   ├── Memo
+│   ├── Document
 │   └── Todo
 └── Directory
 ```
 
-These categories imply no C++ inheritance. All four independent classes are first-class Entries. Directory's distinct fields and layout justify specialized operations, but never a lower conceptual status. `RecordType` names only Log/Memo/Todo; `DirectoryKind` is Memo/Todo. Within a Normal Catalog all four share one UUID namespace. Normal/Vault are storage/privacy domains, not new identities; future transfers must preserve identity. Cross-domain enforcement is not implemented.
+These categories imply no C++ inheritance. All four independent classes are first-class Entries. The three Record classes compose `RecordProperties` for common values and behavior while retaining Type-specific models. Directory's distinct fields and layout justify specialized operations, but never a lower conceptual status. `RecordType` names only Log/Document/Todo; `DirectoryKind` is Document/Todo. Within a Normal Catalog all four share one UUID namespace. Normal/Vault are storage/privacy domains, not new identities; future transfers must preserve identity. Cross-domain enforcement is not implemented.
 
 [Public headers](../../lib/include/folio/core) define:
 
@@ -48,18 +59,19 @@ These categories imply no C++ inheritance. All four independent classes are firs
 | Snapshot / restore | Typed complete state; restore preserves UUID and creation data without generating another identity |
 | TimestampContext | Absolute system-clock timestamp, original timezone string, optional UTF-8 location |
 | DateContext | Calendar date, timezone string, optional location; distinct from an instant |
-| Log | UUID, created/modified contexts, title, Markdown content, Log date, ordered tags, privacy; defaults Protected |
-| Memo | UUID, created/modified contexts, title, Markdown content, tags, optional directory_id, privacy; defaults Normal |
-| Todo | UUID, created/modified contexts, title, notes, status, priority, optional DueDate/directory_id, privacy, ordered embedded subtasks; defaults Normal |
-| Directory | UUID, Memo/Todo kind, UTF-8 name; no body, privacy field, timestamps, parent_id, or owned member list |
+| Common Record properties | UUID, title, created/modified contexts, Tags, Privacy and explicit Root ownership; composed into each Record through `RecordProperties` |
+| Log | Common properties, Markdown content and Log date; defaults Protected |
+| Document | Common properties, Markdown content and optional directory_id; defaults Normal |
+| Todo | Common properties, notes, status, priority, optional DueDate/directory_id and ordered embedded Checkboxes; defaults Normal |
+| Directory | UUID, Document/Todo kind, UTF-8 name; no body, privacy field, timestamps, parent_id, or owned member list |
 | DueDate | DateContext or TimestampContext; optional on Todo |
-| Subtask | Todo-owned content and completion flag; not independently persisted or indexed |
+| Checkbox | Todo-owned content and completion flag; not independently persisted or indexed |
 
-Todo status is Pending/Completed and priority None/Low/Medium/High. Privacy is Normal/Protected/Hidden and has no ordinary post-creation setter. These values alone provide no encryption. NormalRepository accepts only Normal privacy; the default Protected Log therefore needs an explicit Normal choice for current plaintext persistence.
+Todo status is Pending/Completed and priority None/Low/Medium/High. Privacy is Normal/Protected/Hidden and has no ordinary post-creation setter. These values alone provide no encryption. NormalRepository accepts only Normal privacy; the default Protected Log therefore needs an explicit Normal choice for current plaintext persistence. `root_owned = true` is the explicit local Root declaration. The Semantic Parser extracts ownership declarations without executing creation intent.
 
-Core validation is deliberately limited: restore validates enum values and applicable calendar dates; Directory validates kind, Todo validates due dates/status/priority and subtask indices, and Log validates Log dates. Core does not verify filesystem membership, timezone databases, or persistence consistency. Empty Todo title/notes are allowed; localized placeholders belong to Frontends. Do not infer uniform validation on all constructors/setters from restore validation. See [domain implementations](../../lib/src/core).
+Core validation is deliberately limited: restore validates enum values and applicable calendar dates; Directory validates kind, Todo validates due dates/status/priority and Checkbox indices, and Log validates Log dates. Core does not verify filesystem membership, timezone databases, or persistence consistency. Empty Todo title/notes are allowed; localized placeholders belong to Frontends. Catalog reconstruction applies shared Composition and whole-tree Ownership validation to collected declarations. See [domain implementations](../../lib/src/core) and [ownership validation](../../lib/include/folio/core/ownership.hpp).
 
-Logs have no user Directory. Memos/Todos support one level, optional membership on the Record, and no nested Directories. The Catalog derives reverse membership; Directory never duplicates it.
+Logs have no user Directory. Documents/Todos support one level, optional membership on the Record, and no nested Directories. The Catalog derives reverse membership; Directory never duplicates it. Catalog ownership indexes expose direct Owner/Children relations and compute ancestors/descendants by traversal without materializing a separate child authority.
 
 ## Current component and build boundary — Implemented
 
@@ -69,21 +81,27 @@ depend on shared code; neither role depends on the other. The single `folio`
 executable is their shared dispatcher. Only lib/include propagates shared headers; app/include and server/include remain
 role-private, with explicit dispatcher access; only internal tests receive private source paths.
 FTXUI belongs to the Frontend and CLI11 to the dispatcher. Dependencies remain
-pinned submodules; no database or JSON serialization is introduced.
+exactly pinned where FetchContent is used; no database or JSON serialization is
+introduced. cmark is fetched privately for Markdown recognition behind the shared
+Semantic Parser adapter.
 
 Private process code uses `folio::application::internal`. Domain/Storage namespaces are `folio::core`, `folio::core::storage`, `folio::core::storage::codec`, and Storage `internal` atomic helpers. The shared core::Result<T, E> is a variant; subsystem signatures select their own error contracts.
 
 | Component | Responsibility / evidence |
 | --- | --- |
 | [NormalRepository](../../server/include/storage/normal_repository.hpp) | Authoritative Normal Entry operations; targeted identity verification, explicit UUID discovery, scoped/full scan and direct-entry counts |
-| [MetadataCatalog](../../server/include/storage/metadata_catalog.hpp) | Four typed maps, derived UUID membership sets, non-recursive listing and Record metadata search; no filesystem I/O |
-| [CatalogCoordinator](../../server/include/storage/catalog_coordinator.hpp) | Borrows owner-supplied Catalog; startup, full Refresh, Index shutdown persistence, stored synchronization callbacks and consistency status |
-| [CatalogMaintenance](../../server/include/operations/catalog_maintenance.hpp) | Check/Refresh handling, Index/Marker I/O and candidate reconstruction; managed publication through Coordinator |
+| [MetadataCatalog](../../server/include/storage/metadata_catalog.hpp) | Four typed maps, derived UUID membership and Ownership relation sets, non-recursive listing and Record metadata search; no filesystem I/O |
+| [CatalogCoordinator](../../server/include/storage/catalog_coordinator.hpp) | Borrows owner-supplied Catalog; startup, full Refresh, Index shutdown persistence, stored synchronization callbacks, immutable views and consistency status |
+| [CatalogMaintenance](../../server/include/operations/catalog_maintenance.hpp) | Check/Refresh handling, Index/Marker I/O, candidate reconstruction and ownership validation orchestration; managed publication through Coordinator |
 | [IndexCodec](../../server/include/storage/index_codec.hpp) | Pure deterministic MessagePack encode/decode; temporary validated Catalog, no file I/O |
 | [I/O](../../lib/include/folio/io/filesystem.hpp) | Generic byte reads, atomic create/replace, and durability operations |
 | [Storage common types](../../server/include/storage/common.hpp) | Storage-specific errors, mixed Repository results, and effective-path validation |
 
-There is no separate BinaryIO, IndexStore or IndexBuilder. Frontend launching
+Revision values are computed from exact authoritative bytes by the shared
+Revision module; they are Application/Repository evidence rather than Core Snapshot
+fields or Catalog metadata. The reusable Semantic Parser in `lib/content/` recognizes
+Folio ownership links while remaining independent of Catalog, Repository and runtime
+execution. There is no separate BinaryIO, IndexStore or IndexBuilder. Frontend launching
 lives under `app/src/`; Backend ownership/lifecycle under
 `server/src/runtime/`. The [dispatcher](../../app/src/main.cpp) selects the role;
 only the Backend initializes Catalog lifecycle and finalizes its Index/Marker.
@@ -112,12 +130,14 @@ to AccessOrchestrator::handle() and mutation/editing requests to MutationOrchest
 |   +-- Connection identity and lifetime (ConnectionSession)
 |
 +-- [Execution]
-|   +-- Shared bounded admission, scheduling and completion (RequestCoordinator)
-|   +-- Shared bounded Access workers and one Mutation worker (ExecutionPool)
+|   +-- Typed Commands and bounded Process continuations (command/process)
+|   +-- Admission, resource grants, fairness and completion (RequestCoordinator)
+|   +-- Shared bounded Access workers and one temporary Mutation writer (ExecutionPool)
 |
 +-- [Operation handling]
-|   +-- [Operation dispatch]
-|   |     Routes to the appropriate peer below; no dispatcher class required
+|   +-- [Operation handling]
+|   |     Decoded requests adapt to typed Commands; no generic registry
+|   |     Authored Processes compose business sequencing (record_processes)
 |   +-- Access orchestration (AccessOrchestrator)
 |   |     Browse / Metadata Query / Directory Listing / Record Loading
 |   +-- Mutation orchestration and editing (MutationOrchestrator)
@@ -133,10 +153,12 @@ to AccessOrchestrator::handle() and mutation/editing requests to MutationOrchest
           Entry codecs / Index codec / locators / path validation
 ```
 
-Access and Mutation handling are peers and both use Storage. AccessOrchestrator borrows its Storage dependencies and owns no mutable editing
-state; MutationOrchestrator owns editing state.
-Edit Lock requests are editing-control operations supporting mutation workflows,
-rather than authoritative data mutations or ordinary read-only Access.
+Access and Mutation handlers both use Storage. AccessOrchestrator borrows its
+Storage dependencies and owns no mutable editing state; MutationOrchestrator owns
+editing state. Existing request categories guide dispatch and dispatch capacity.
+One Process can combine read-only discovery and authoritative modification. Edit
+Lock requests are Editing Policy control, separate from write authorization and
+scheduling Reservations.
 
 BackendContext owns the resource instances; BackendStateMachine enforces
 lifecycle transitions. BackendContext owns IpcServer and RequestCoordinator as peers. Operation handlers
@@ -149,20 +171,20 @@ framework is implied.
 
 ### Backend module responsibilities
 
-Application operation categories and execution resources are different dimensions.
-Access versus Mutation describes business effects, not a required worker hierarchy.
-Edit Lock acquisition/release is editing control. Worker allocation and conflict
-scheduling are execution policy; they do not define new domain operation types.
+Application request categories and execution resources are different dimensions.
+Access versus Mutation describes behavior, not a required worker hierarchy.
+Edit Lock acquisition/release is Editing Policy control. Worker allocation and
+conflict scheduling are execution policy; they do not define new domain operation types.
 
 | Directory under `server/include/` and `server/src/` | Responsibility and placement rule |
 | --- | --- |
 | `runtime/` | Backend lifecycle, resource assembly and lifetime, Repo ownership and safe finalization; not a container for all threaded code |
 | `ipc/` | Connections, protocol handling, admission acknowledgments and response delivery |
-| `execution/` | RequestCoordinator, scheduling eligibility, execution capacity and worker/completion coordination; one shared queue, short coordination and bounded execution workers |
-| `operations/` | Application business rules and orchestration through AccessOrchestrator, MutationOrchestrator and CatalogMaintenance: prerequisites, lower-level call sequencing and public result interpretation |
+| `execution/` | Typed Command IR and Builder, generic Process interpreter, trusted Instruction Contracts, resource requirements, RequestCoordinator, scheduling eligibility, execution capacity and worker/completion coordination |
+| `operations/` | Built-in structured Command definitions plus AccessOrchestrator, MutationOrchestrator and CatalogMaintenance: prerequisites, lower-level call sequencing and public result interpretation |
 | `storage/` | Authoritative persistence, Catalog projections and Coordinator consistency mechanisms |
 
-Put a future operation helper under `operations/` when it implements Application
+Put an operation helper under `operations/` when it implements Application
 semantics by coordinating lower-level components. Delete or Trash orchestration could fit
 there once separately authorized. One operation does not
 require one class/file. Worker pools, queue accounting, codecs, filesystem
@@ -193,7 +215,7 @@ Backend (one active owner for this user's configuration)
     ├── MetadataCatalog
     ├── CatalogCoordinator (borrows that Catalog)
     ├── NormalRepository / future VaultRepository
-    ├── shared request queue / concurrent Access / sequential Mutations
+    ├── Process scheduler / scoped Reservations / concurrent Access / one temporary writer
     └── connection-owned Entry Edit Lock registry
 ```
 
@@ -415,10 +437,10 @@ The Page composes RecordPadView and the shared RecordPadContent, both under
 bodies and owns the header, Drawer composition, local focus and alerts. It has no
 independent Navigation identity or preservation Slot. Future Edit can use the same UI while
 providing different bodies; View is not its base class, and no empty Edit layer
-is implemented. RecordPadView selects the separate LogContent, MemoContent and
+is implemented. RecordPadView selects the separate LogContent, DocumentContent and
 TodoContent bodies under `pages/record_pad/content/`. These own type-specific layout composition
 without additional Navigation identities or Slots. Log emphasizes its calendar
-date, Memo its document title, and Todo its task fields and completion summary.
+date, Document its document title, and Todo its task fields and completion summary.
 RecordMetadata composes type-specific read-only fields, wrapping values/tags and
 independent scrolling inside the shared Drawer. The Page supplies its scroll state
 and asynchronously resolves Directory names through the Frontend connection.
@@ -463,7 +485,7 @@ requiring a live Shell object. It introduces no controller or service registry.
 `TuiShell::copy_selection()` owns automatic selection-copy output; OSC52 encoding
 is private implementation, not a separate clipboard or terminal module.
 
-Browser is one **Page Type** with Logs/Memos/Todos module contexts. A **Page
+Browser is one **Page Type** with Logs/Documents/TODOs module contexts. A **Page
 Instance** is a concrete page and its state, while a **context** identifies the
 module or Record. Record viewing/editing are modes of one RecordPad Page Type.
 These distinctions do not impose inheritance or identical layouts on variants.
@@ -493,7 +515,7 @@ current guarantees and deferred boundaries.
 
 ```text
 BrowserPage (unique tree root; non-visitable structural Page)
-  LogsExplorer / MemosExplorer / TodosExplorer (Section Roots on TopBar)
+  LogsExplorer / DocumentsExplorer / TodosExplorer (Section Roots on TopBar)
     typed positions, resolved by the same Explorer
 
 RecordPadPage (another unique tree root)
@@ -705,3 +727,13 @@ A submitted Request callback exception closes the session and is rethrown by
 connection. No fabricated Mutation outcome or retry results. Completion callback
 exceptions likewise close the session and propagate to the caller. Public shutdown
 can surface an unconsumed failure; destructors close/join safely without throwing.
+
+## Single authority
+
+Where practical, a business fact has one authoritative source. Purposeful redundancy
+may serve readability, performance, query efficiency, derived projections or
+consistency evidence; redundant representations do not independently acquire
+business authority. [Owner Authority](../domain/ownership.md#ownership-authority)
+applies this principle to Ownership. Reducing competing authorities simplifies
+interrupted-operation and sync interpretation, but does not eliminate compound
+failure modes or ownership conflicts.

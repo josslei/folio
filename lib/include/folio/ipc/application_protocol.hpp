@@ -7,7 +7,7 @@
 #include <folio/application/maintenance.hpp>
 #include <folio/application/mutation.hpp>
 #include <folio/core/log.hpp>
-#include <folio/core/memo.hpp>
+#include <folio/core/document.hpp>
 
 // Shared wire value types, not Backend handlers or the public business API.
 namespace folio::application::internal {
@@ -40,10 +40,15 @@ struct ListDirectoriesRequest {
 struct LoadLogRequest {
   core::Id id;
 };
-struct LoadMemoRequest {
+struct LoadDocumentRequest {
   core::Id id;
 };
 struct LoadTodoRequest {
+  core::Id id;
+};
+
+struct LoadDirectoryRequest {
+  core::DirectoryKind kind;
   core::Id id;
 };
 
@@ -61,8 +66,8 @@ struct CreateLogRequest {
   core::TimestampContext created;
   core::TimestampContext modified;
 };
-struct CreateMemoRequest {
-  MemoEditableFields fields;
+struct CreateDocumentRequest {
+  DocumentEditableFields fields;
   core::TimestampContext created;
   core::TimestampContext modified;
   std::optional<core::Id> directory_id;
@@ -77,26 +82,34 @@ struct UpdateLogRequest {
   core::Id id;
   LogEditableFields fields;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
+  bool editor = false;
 };
-struct UpdateMemoRequest {
+struct UpdateDocumentRequest {
   core::Id id;
-  MemoEditableFields fields;
+  DocumentEditableFields fields;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
+  bool editor = false;
 };
 struct UpdateTodoRequest {
   core::Id id;
   TodoEditableFields fields;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
+  bool editor = false;
 };
-struct MoveMemoRequest {
+struct MoveDocumentRequest {
   core::Id id;
   std::optional<core::Id> directory_id;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
 };
 struct MoveTodoRequest {
   core::Id id;
   std::optional<core::Id> directory_id;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
 };
 struct CreateDirectoryRequest {
   core::DirectoryKind kind;
@@ -107,41 +120,45 @@ struct CreateDirectoryRequest {
 struct RenameDirectoryRequest {
   core::Id id;
   std::string name;
+  std::optional<Revision> expected;
 };
 struct SetTodoStatusRequest {
   core::Id id;
   core::TodoStatus status;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
 };
 
 struct MoveRecordRequest {
   core::Id id;
   std::optional<core::Id> directory_id;
   core::TimestampContext modified;
+  std::optional<Revision> expected;
 };
 using MutationPayload =
-    std::variant<CreateLogRequest, CreateMemoRequest, CreateTodoRequest, UpdateLogRequest,
-                 UpdateMemoRequest, UpdateTodoRequest, MoveMemoRequest, MoveTodoRequest,
+    std::variant<CreateLogRequest, CreateDocumentRequest, CreateTodoRequest, UpdateLogRequest,
+                 UpdateDocumentRequest, UpdateTodoRequest, MoveDocumentRequest, MoveTodoRequest,
                  CreateDirectoryRequest, RenameDirectoryRequest, SetTodoStatusRequest,
                  MoveRecordRequest>;
 struct MutationRequest {
   MutationId mutation_id;
   MutationPayload payload;
 };
-using MutationValue = std::variant<core::LogMetadata, core::MemoMetadata, core::TodoMetadata,
+using MutationValue = std::variant<core::LogMetadata, core::DocumentMetadata, core::TodoMetadata,
                                    core::DirectoryMetadata>;
 using NormalMutationResponse = MutationResponse<MutationValue>;
 
 using OperationRequest =
     std::variant<BrowseRequest, QueryRecordsRequest, ListDirectoriesRequest, LoadLogRequest,
-                 LoadMemoRequest, LoadTodoRequest, MutationRequest, AcquireEditRequest,
-                 ReleaseEditRequest, CheckConsistencyRequest, RefreshRequest>;
+                 LoadDocumentRequest, LoadTodoRequest, MutationRequest, AcquireEditRequest,
+                 ReleaseEditRequest, CheckConsistencyRequest, RefreshRequest, LoadDirectoryRequest>;
 
 using OperationResponse =
     std::variant<Annotated<BrowseResult>, Annotated<std::vector<core::RecordMetadata>>,
                  Annotated<std::vector<core::DirectoryMetadata>>, Annotated<core::Log::Snapshot>,
-                 Annotated<core::Memo::Snapshot>, Annotated<core::Todo::Snapshot>, ApplicationError,
-                 NormalMutationResponse, std::monostate, ConsistencyCheckResult>;
+                 Annotated<core::Document::Snapshot>, Annotated<core::Todo::Snapshot>,
+                 ApplicationError, NormalMutationResponse, std::monostate, ConsistencyCheckResult,
+                 Annotated<core::Directory::Snapshot>>;
 
 /// Push delivery identity is connection-local, unrelated to Application requests/MutationId.
 struct PushEnvelope {

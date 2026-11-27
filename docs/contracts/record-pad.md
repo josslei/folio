@@ -8,7 +8,7 @@ presentation may differ and compose useful shared components.
 
 The [domain specification](../domain/records.md) describes expanded Record Types
 and shared Tags/content semantics. The implementation details below retain current
-Log/Memo/Todo fields and source presentation; [coverage/migration](../development/plans/domain-integration.md)
+Log/Document/Todo fields and source presentation; [coverage/migration](../development/plans/domain-integration.md)
 is separate. [Semantic Editing](../domain/content.md#semantic-editing) adds a future
 design topic without resuming Editor work or replacing Navigation/State Preservation.
 
@@ -23,7 +23,7 @@ relevance generations and latest pending Load intention. There is no separate
 Record load controller or UI-owned request worker.
 
 The Page calls the reusable Frontend `load_record()` API, which dispatches
-Log/Memo/Todo Loads through `BackendConnectionHandle`. The handle/session own
+Log/Document/Todo Loads through `BackendConnectionHandle`. The handle/session own
 execution, communication and completion delivery; the Page decides whether a
 result applies to its current Record and how to display it. A busy submission
 retains only the Page's latest intention until communication becomes available.
@@ -42,7 +42,7 @@ Load result into an implicit overwrite of draft changes.
 ### View, Edit and shared UI boundaries
 
 `RecordPadView` under `pages/record_pad/` is the non-Navigable read-only content
-component. It selects `LogContent`, `MemoContent` or `TodoContent` under
+component. It selects `LogContent`, `DocumentContent` or `TodoContent` under
 `pages/record_pad/content/`, and supplies title/date and status fields to
 the Page. `RecordMetadata` separately composes the Drawer fields from the snapshot. Each body owns its type-specific layout composition and uses `TextView`
 for the current source presentation, scrolling and selection. The type-specific
@@ -50,9 +50,9 @@ content names are mode-neutral. Their shared `RecordText` base handles one local
 title/body cursor surface; the concrete classes retain their different layouts.
 Sharing their layout with future Edit controls
 requires further work. This rename does not implement editable content.
-Log and Memo bodies display source text in different reading layouts: Log emphasizes its date and
-weekday above the title, while Memo begins with the document title. Todo owns its
-task-detail composition, including due date, priority and subtask completion count.
+Log and Document bodies display source text in different reading layouts: Log emphasizes its date and
+weekday above the title, while Document begins with the document title. Todo owns its
+task-detail composition, including due date, priority and Checkbox completion count.
 Layout-selection policy does not belong in shared RecordPad controls. A body is reused across same-type source updates
 and replaced when the Record type changes. The Page owns its reading offsets and
 preservation Slot; the View borrows offsets and does not load Records, navigate or
@@ -115,14 +115,14 @@ Connection-wide notices supplement Page content in separate columns.
 BottomBar uses the generic ColumnLayout layout for all columns. The header Info
 control retains Page-owned focus and input routing, including Drawer/alert blocking.
 Log's reading area shows its calendar date and weekday above its title and source
-body. Memo uses a title-led document layout. Todo separates its completion/title,
-due date and priority, subtask completion count, and scrolling subtasks/notes.
+body. Document uses a title-led document layout. Todo separates its completion/title,
+due date and priority, Checkbox completion count, and scrolling Checkboxes/notes.
 Missing due dates display an em dash. Log uses its stored calendar date without
 timezone conversion. Headers, separators and the shared Status Bar do not scroll with
 the body; raw source and original indentation remain intact. Content uses available
 width with modest margins, not a narrow centered reading column.
 
-The shared Status Bar shows Log's ISO date, Memo's Root/Directory membership indicator, or
+The shared Status Bar shows Log's ISO date, Document's Root/Directory membership indicator, or
 Todo's Active/Completed state. Directory names are not loaded for this presentation.
 Shell reserves the first row for future global History Back, History Forward and
 Contextual Back (the existing Escape action) controls. The Page header immediately
@@ -157,7 +157,7 @@ line; Up from the first body line returns to the title. Left/Right move within t
 active text, Home returns to the title start, and End goes to the last body line.
 Tab/Shift-Tab switches between this surface and the header Info control. Read-only
 semantics and the type-specific layouts remain unchanged. For Todo, the current
-body includes the existing subtasks/notes presentation; independently addressed
+body includes the existing Checkboxes/notes presentation; independently addressed
 Todo fields are not introduced by this change.
 
 `RecordText::Cursor` identifies Title or Body and a zero-based terminal-cell
@@ -256,7 +256,7 @@ request the same Structural Up action.
 
 `RecordMetadata` supplies read-only, Record-specific sections inside the common
 Drawer. PROPERTIES contains Title and Privacy for all Records; Logs add Log Date,
-Memos add Directory, and Todos add Directory, Pending/Completed Status,
+Documents add Directory, and Todos add Directory, Pending/Completed Status,
 None/Low/Medium/High Priority and optional Due Date. Log-date and due-date contexts
 also retain their stored timezone/location. Privacy uses Normal/Protected/Hidden;
 there is no invented Private value. No Entry ID, Directory ID or Identity section
@@ -265,8 +265,8 @@ Directory Listing API after Record Load; Root denotes absent membership and `—
 denotes an unavailable name. Obsolete completions cannot replace newer Record
 presentation. This query does not change Navigation or access Storage directly.
 
-Logs and Memos have a TAGS section with unbordered `#tag` values in wrapping
-horizontal flow; Todos have none. CREATED and MODIFIED each retain their own
+Logs, Documents and TODOs have a TAGS section with unbordered `#tag` values in wrapping
+horizontal flow. CREATED and MODIFIED each retain their own
 Time/Timezone/Location fields. Missing values display `—`. Section headings and
 labels use semantic theme colors, with one blank row between sections, modest
 interior margins, a header separator and no outer border. The Drawer explicitly applies

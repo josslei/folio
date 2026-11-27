@@ -141,6 +141,7 @@ public:
   /// Safe during managed mutations. Startup/finalization require drained work; Refresh excludes
   /// Mutations.
   [[nodiscard]] ReadState read_state() const;
+  void authoritative_divergence(const StorageError& evidence);
   // Created once by the constructor. Accessors borrow the stored callbacks;
   // use them by const reference and keep this coordinator alive during use.
   // Creation inserts explicitly; update also covers moves and Directory rename.
@@ -150,12 +151,13 @@ public:
   [[nodiscard]] const MutationResultCallback<LogMetadata>& log_update_callback() const noexcept {
     return log_update_callback_;
   }
-  [[nodiscard]] const MutationResultCallback<MemoMetadata>&
-  memo_creation_callback() const noexcept {
-    return memo_creation_callback_;
+  [[nodiscard]] const MutationResultCallback<DocumentMetadata>&
+  document_creation_callback() const noexcept {
+    return document_creation_callback_;
   }
-  [[nodiscard]] const MutationResultCallback<MemoMetadata>& memo_update_callback() const noexcept {
-    return memo_update_callback_;
+  [[nodiscard]] const MutationResultCallback<DocumentMetadata>&
+  document_update_callback() const noexcept {
+    return document_update_callback_;
   }
   [[nodiscard]] const MutationResultCallback<TodoMetadata>&
   todo_creation_callback() const noexcept {
@@ -176,7 +178,7 @@ public:
   /// Application supplies the known body-change fact after reconstructing current
   /// authoritative fields. Publication and notification remain one callback boundary.
   template <class Metadata>
-    requires(std::same_as<Metadata, LogMetadata> || std::same_as<Metadata, MemoMetadata> ||
+    requires(std::same_as<Metadata, LogMetadata> || std::same_as<Metadata, DocumentMetadata> ||
              std::same_as<Metadata, TodoMetadata>)
   MutationResultCallback<Metadata> update_callback(bool content_changed) {
     return wrap_catalog_update<Metadata>(
@@ -238,8 +240,9 @@ private:
                         return core::RecordType::Log;
                       else {
                         if (item.metadata.directory_id) return *item.metadata.directory_id;
-                        return std::is_same_v<M, core::MemoMetadata> ? core::RecordType::Memo
-                                                                     : core::RecordType::Todo;
+                        return std::is_same_v<M, core::DocumentMetadata>
+                                   ? core::RecordType::Document
+                                   : core::RecordType::Todo;
                       }
                     },
                     *old);
@@ -255,9 +258,10 @@ private:
             return Change{DirectoryChange{incoming.metadata.id, incoming.metadata.kind},
                           std::holds_alternative<StorageError>(result), content};
           } else {
-            constexpr auto type = std::is_same_v<Metadata, LogMetadata>    ? core::RecordType::Log
-                                  : std::is_same_v<Metadata, MemoMetadata> ? core::RecordType::Memo
-                                                                           : core::RecordType::Todo;
+            constexpr auto type = std::is_same_v<Metadata, LogMetadata> ? core::RecordType::Log
+                                  : std::is_same_v<Metadata, DocumentMetadata>
+                                      ? core::RecordType::Document
+                                      : core::RecordType::Todo;
             std::optional<core::Id> directory;
             if constexpr (!std::is_same_v<Metadata, LogMetadata>)
               directory = incoming.metadata.directory_id;
@@ -292,8 +296,8 @@ private:
   const CreationCheck creation_check_;
   const MutationResultCallback<LogMetadata> log_creation_callback_;
   const MutationResultCallback<LogMetadata> log_update_callback_;
-  const MutationResultCallback<MemoMetadata> memo_creation_callback_;
-  const MutationResultCallback<MemoMetadata> memo_update_callback_;
+  const MutationResultCallback<DocumentMetadata> document_creation_callback_;
+  const MutationResultCallback<DocumentMetadata> document_update_callback_;
   const MutationResultCallback<TodoMetadata> todo_creation_callback_;
   const MutationResultCallback<TodoMetadata> todo_update_callback_;
   const MutationResultCallback<DirectoryMetadata> directory_creation_callback_;

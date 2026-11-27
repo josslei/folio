@@ -6,6 +6,18 @@ containment. [IPC](ipc.md) owns transport/admission details; [Storage](storage.m
 owns Catalog/Index/Marker safety. The [system overview](../architecture/system.md)
 explains component relationships.
 
+## Command Process integration
+
+A Command [Process](../architecture/command-system.md) is distinct from the OS
+Backend process. Explicit Backend business submissions can have no Frontend Session;
+do not fabricate one. Retain accepted Process context across suspension and
+connection loss; close admission, drain applicable accepted work and release
+Reservations before finalization. The current lifecycle below remains the baseline.
+Accepted DF verifies last-Frontend shutdown and optional-context work retention together;
+no autonomous background producer, cancellation or bounded-hang guarantee is added.
+Fatal safety constraints cannot be downgraded by Composite failure handling. Review
+future exception adapters against the known-defect contract before new execution.
+
 ## Principles and invariants
 
 The lifecycle owner controls termination; modules return errors. Applicable cleanup
@@ -18,7 +30,7 @@ finalization; Report attempts sanitized fatal availability delivery through the 
 
 One OS user has one Folio data configuration with separately configurable Normal/Vault authoritative roots. OS accounts provide user separation. There is no Multi-Workspace Manager, named Workspace selection, registry, or management UUID.
 
-The agreed direction is a single `folio` executable: default invocation launches TUI; command arguments request CLI operations such as `folio todo ...`. Exact grammar is Open/Deferred. Both modes use the same formal Public Application API. Current default `folio` opens the Logs/Memos/Todos Browser; private Backend dispatch is implemented as described below.
+The agreed direction is a single `folio` executable: default invocation launches TUI; command arguments request CLI operations such as `folio todo ...`. Exact grammar is Open/Deferred. Both modes use the same formal Public Application API. Current default `folio` opens the Logs/Documents/TODOs Browser; private Backend dispatch is implemented as described below.
 
 The same executable has an internal Backend mode. Process launching and exclusive ownership are implemented in Phase 4.1a;
 connection handshake and readiness in 4.1b. Default TUI startup connects to or
@@ -141,11 +153,26 @@ finalizes the Marker; those remain explicit Backend lifecycle responsibilities.
 
 ## Module failure containment
 
-**BACKEND-01 completed for current Normal Storage and Query paths:** see the
-[audit findings, tests and limitations](../development/reports/backend-failure-containment-audit.md).
-No confirmed production-code defect was found. Phase 4.3a Mutation handlers
-enforce pre-write readiness and operation-specific preconditions;
-post-persistence callbacks cannot substitute for those checks.
+**BACKEND-01 completed:** the NormalRepository, MetadataCatalog,
+CatalogCoordinator, Query and runtime/lifecycle review found no confirmed
+production defect at that snapshot. Mutation integration subsequently completed
+pre-write readiness, operation-specific validation and persistence-evidence mapping;
+DF further tightened checked execution and unexpected-exception propagation.
+Post-persistence callbacks cannot substitute for preconditions.
+
+The review verified failed-candidate isolation, old-view preservation, Inconsistent
+Index-save refusal, Marker retention, primary/secondary error preservation and
+request-specific failure routing. Regression evidence remains in
+[Repository callback tests](../../tests/storage/normal_repository_callbacks_test.cpp)
+(`NonstandardPreflightExceptionDoesNotPoisonSession`),
+[Access tests](../../tests/application/metadata_access_test.cpp)
+(`MalformedRecordFailureDoesNotPoisonOtherReadsOrFinalizeSession`,
+`FinalizedSessionRejectsAccessAndManagedCreation`) and
+[multi-Frontend integration tests](../../tests/application/metadata_access_integration_test.cpp)
+(`MissingWrongTypeAndStaleErrorsLeaveConnectionUsableWithoutDiscovery`). The
+original macOS Debug audit passed 378 regular tests; current DF evidence supersedes
+that count. New operations still require corresponding boundary review; no
+arbitrary-hang, exhausted-allocation, power-loss or other-platform proof follows.
 
 Backend modules, currently `NormalRepository`, `MetadataCatalog`, and
 `CatalogCoordinator`, must not terminate the process on operational failure.
@@ -176,8 +203,8 @@ The executor continues consuming accepted requests, invoking handlers and
 retaining their actual results or exceptions. Draining guarantees an execution
 attempt, not success. Modules enforce their own state and operation preconditions;
 the executor does not add a general health check or classify which queued
-operations may succeed after a previous failure. See the BACKEND-01 audit for
-verification of existing modules against this principle.
+operations may succeed after a previous failure. BACKEND-01 scope and regression
+evidence above record verification of this principle.
 
 `run_backend()` defines five lifecycle states: Bootstrap, Serve, Stopping,
 Report, and Finish. Bootstrap performs configuration, ownership acquisition,
@@ -251,7 +278,7 @@ Establish durable Marker
 
 [Serve]
 Construct RequestCoordinator ----------------------> Start coordinate()
-    Construct ExecutionPools --------------------------------------------------> Shared Access / Mutation
+    Construct ExecutionPools --------------------------------------------------> Shared Access / one writer
                                                                                 workers wait for tasks
 Construct IpcServer (borrows coordinator and reporter)
 IpcServer::run() [blocks]
@@ -259,8 +286,8 @@ IpcServer::run() [blocks]
                            Handshake -> Ready
                            Receive/decode
                            admit_operation() ---------> Shared bounded queue
-                           Send Accepted               Select eligible request
-                           Wait for result             Reserve / dispatch -----> Prepare Access / execute / encode
+                           Send Accepted               Select eligible Process
+                           Wait for result             Grant Reservations ------> Resume / execute / encode
                            Deliver final result <------ Complete ticket <-------- Report completion
                            Repeat
   Accept more connections  Detect disconnection;
@@ -293,7 +320,8 @@ Release RepositoryOwnership
 
 The [Steps 5–6 plan](../development/plans/catalog-concurrency.md#lifecycle-and-thread-ownership)
 records the design rationale. The diagram above describes the implemented concurrent
-execution baseline; authoritative Mutations remain sequential.
+execution baseline; ordinary business work runs through typed Processes and scoped
+Reservations. One write worker remains a temporary DF restriction.
 
 `drain_backend_requests()` is idempotent and does not close usable connections. The
 repeated calls establish the prerequisite on both termination paths and provide
@@ -373,3 +401,29 @@ Implementation: [reporter](../../server/include/runtime/fatal_error_reporter.hpp
 [execution boundary](../../server/src/execution/request_coordinator.cpp),
 [Backend wiring](../../server/src/runtime/backend_states.cpp). Fatal inbox
 allocation/synchronization exhaustion is not guaranteed recoverable.
+
+## Failure cause and invariant boundary
+
+Distinguish unpredictable environmental failure, interruption of supported operations,
+supported synchronization conflicts, implementation defects and misuse. Supported
+operation failures require appropriate handling and Recovery. Do not impose
+persistence/runtime/architectural overhead solely for arbitrary misuse; low-cost
+detection/rejection is appropriate, comprehensive misuse recovery is not guaranteed.
+
+A confirmed implementation defect violating an invariant is a fatal error governed
+by the existing containment/reporting lifecycle, not a reason to design automatic
+bug-repair machinery. An invariant violation alone does not identify its cause:
+interruption, supported conflicts and other failure scenarios require investigation
+before labeling the violation a bug. Concrete operation guarantees remain owned
+by the operation and Recovery designs. Unexpected unclassified exceptions from
+Access/Command handlers or Repository mutation/projection code cross the fatal
+boundary with any already-known authoritative evidence. Expected invalid data,
+filesystem, compatibility and synchronization outcomes use typed operational errors
+instead. Fatal containment preserves known effects; it does not convert them to a
+fabricated NotApplied result.
+
+Codec adapters translate only declared validation failures (`std::invalid_argument`)
+and TOML syntax errors into ordinary invalid-data results. Unexpected exceptions,
+including invariant markers, escape to fatal containment with persistence evidence.
+Index codecs retain their explicit bounded-allocation failure result; unrelated
+logic exceptions are not treated as malformed cache data.

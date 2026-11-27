@@ -44,9 +44,9 @@ Normal counts direct filesystem entries without decoding or classifying files:
 | Logical scope | Expected clean-layout direct-entry count |
 | --- | --- |
 | Log Root | Root-level Logs |
-| Memo Root | Root-level Memos + Memo Directories |
+| Document Root | Root-level Documents + Document Directories |
 | Todo Root | Root-level Todos + Todo Directories |
-| User Memo/Todo Directory | Direct Records + 1 (`.folio-dir.toml`) |
+| User Document/TODO Directory | Direct Records + 1 (`.folio-dir.toml`) |
 
 Use appropriate compile-time layout-overhead constants in implementation: 0 for
 module Roots, 1 for user Directories. Unrelated files and temporary artifacts may
@@ -89,8 +89,8 @@ Scan and replacement scopes must agree:
 | Scan scope | Reconciliation responsibility |
 | --- | --- |
 | One user Directory | Its immediate Record members |
-| Memo/Todo Root, Immediate | Root-level Records and immediate Directory metadata; preserve unscanned Directory members |
-| Memo/Todo Root, Recursive | The Root, its Directories and their members |
+| Document/TODO Root, Immediate | Root-level Records and immediate Directory metadata; preserve unscanned Directory members |
+| Document/TODO Root, Recursive | The Root, its Directories and their members |
 | Full Repository | Complete Catalog reconstruction |
 
 Build and validate a private candidate before atomic publication. Failed validation
@@ -301,13 +301,11 @@ This is an execution reservation, not an Edit Lock. Coherence assumes the agreed
 absence of concurrent external filesystem modifications; equal counts remain only
 a heuristic consistency indication.
 
-This settles execution safety, not dispatch precedence. Until a priority system is
-implemented, Checks use ordinary eligible-request selection; do not add a special
-Check-versus-Refresh priority branch. An already running Check retains its
-reservation until completion. The future priority system must give Refresh its
-highest priority. Implementing that system is an important follow-up: maintenance
-reservations make dispatch policy increasingly consequential, not merely an
-optional performance optimization.
+DF implements the concrete Refresh progress rule: a pending Refresh precedes
+ungranted ordinary writers and Checks, including older writers it defers, while
+active grants are never preempted. Checks otherwise use ordinary eligible-request
+selection. General priority, repeated-Refresh starvation and Batch priority remain
+CONS-03 follow-ups; the DF rule does not establish a general priority system.
 
 Frontend navigation and explicit Refresh behavior are defined above. Track related
 scheduling cases together below.
@@ -321,8 +319,8 @@ policy can be designed from actual requirements rather than scattered exceptions
 
 | Case | Settled execution requirement | Dispatch policy / unresolved interaction |
 | --- | --- | --- |
-| Refresh (Full and Scoped workflows) | Wait for active Mutation completion; exclude new Mutations while pending/running; allow Access; execute off the coordinator thread. | Completion-first ordinary eligible selection; pending Refresh defers Mutations. No dedicated Check/Refresh priority branch until the priority system exists. General coalescing/fairness policy remains open. |
-| Consistency Check (initial Normal count strategy) | Reserve against Mutations before Catalog capture; hold through physical counting/comparison and completion; allow Access; execute off the coordinator thread. | Ordinary eligible selection initially; no dedicated Check priority rule. General fairness/coalescing policy remains open. |
+| Refresh (Full and Scoped workflows) | Wait for active writer completion; exclude new ordinary writers while pending/running; allow Access; execute off the coordinator thread. | Implemented pending-Refresh barrier over older/conflicting ungranted writers and Checks, without preemption. General consolidating/fairness policy and CONS-03 priority remain open. |
+| Consistency Check (initial Normal count strategy) | Reserve against writers before Catalog capture; hold through physical counting/comparison and completion; allow Access; execute off the coordinator thread. | Ordinary eligible selection, behind a pending Refresh; no general Check priority rule. General fairness/coalescing policy remains open. |
 
 Reservation answers what may overlap; precedence answers what is dispatched next.
 Reconcile both cases at the dispatch-selection point described above, including

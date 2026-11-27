@@ -14,9 +14,9 @@ Normal plaintext must never be described as encrypted private storage.
 
 ## Privacy contract
 
-Normal data is plaintext. Protected and Hidden data belongs to Vault and uses the same cryptographic strength. Locked visibility: Protected Logs expose only the permitted Log date; Protected Memos/Todos expose existence placeholders; Hidden Entries are absent. Private titles, tags, timezone/location, and logical organization must remain encrypted. Unlocked views expose permitted full data. Ordinary MVP privacy mutation remains unavailable; cross-domain operations are later Recovery work.
+Normal data is plaintext. Protected and Hidden data belongs to Vault and uses the same cryptographic strength. Locked visibility: Protected Logs expose only the permitted Log date; Protected Documents/TODOs expose existence placeholders; Hidden Entries are absent. Private titles, tags, timezone/location, and logical organization must remain encrypted. Unlocked views expose permitted full data. Ordinary MVP privacy mutation remains unavailable; cross-domain operations are later Recovery work.
 
-Directory is a first-class Entry. Vault must have an authoritative persistent representation for Directory UUID and metadata; a rebuildable Index alone is insufficient. Directory has Memo/Todo kind, no parent_id, no nested organization. Exact Vault Directory representation and locked visibility need design.
+Directory is a first-class Entry. Vault must have an authoritative persistent representation for Directory UUID and metadata; a rebuildable Index alone is insufficient. Directory has Document/TODO kind, no parent_id, no nested organization. Exact Vault Directory representation and locked visibility need design.
 
 ## Intended components
 
@@ -58,4 +58,4 @@ extraction, future Privacy changes and compound Normal/Vault questions. More-pri
 children must not leak through less-private Owner content. No new Privacy level,
 encrypted annotation scheme or cryptographic mechanism is selected here.
 Event/Habit locked presentation and Directory applicability also need review before
-extending existing Log/Memo/Todo visibility contracts.
+extending existing Log/Document/TODO visibility contracts.

@@ -11,10 +11,26 @@ or a proof against every failure.
 | Principle / status | Contract owner | Implementation and verification |
 | --- | --- | --- |
 | Runtime-role separation; shared binary does not authorize bypassing IPC. Implemented. | [Module boundaries](system.md#runtime-role-module-structure--implemented) | [CMake targets](../../CMakeLists.txt), [dispatcher](../../app/src/main.cpp) |
-| Directory is a first-class Entry; Record means Log/Memo/Todo only. Logical Root is not a fabricated Directory Entry. Implemented. | [Domain model](system.md#domain-baseline--implemented), [navigation](../contracts/access.md#operations) | [Core models](../../lib/include/folio/core), [Access tests](../../tests/application/metadata_access_test.cpp) |
-| Entry files are authoritative; Catalog/Index are projections; unpersisted is Index state. Inconsistent blocks publication. Implemented. | [Catalog coordination](../contracts/storage.md#catalog-centric-flows--implemented-internal-capabilities) | [Coordinator](../../server/include/storage/catalog_coordinator.hpp), [tests](../../tests/storage/catalog_coordinator_test.cpp) |
+| Directory is a first-class Entry; Record means Log/Document/TODO only. Logical Root is not a fabricated Directory Entry. Implemented. | [Domain model](system.md#domain-baseline--implemented), [navigation](../contracts/access.md#operations) | [Core models](../../lib/include/folio/core), [Access tests](../../tests/application/metadata_access_test.cpp) |
+| Entry files are authoritative; Catalog/Index are projections; unpersisted is Index state. Inconsistent blocks Index persistence. Implemented. | [Catalog coordination](../contracts/storage.md#catalog-centric-flows--implemented-internal-capabilities) | [Coordinator](../../server/include/storage/catalog_coordinator.hpp), [tests](../../tests/storage/catalog_coordinator_test.cpp) |
 | Peer Access/Mutation orchestrators borrow Storage; Repository plus matching Coordinator callbacks owns persistence/synchronization sequencing. Implemented. | [Orchestration boundary](../contracts/mutations.md#application-orchestration-boundary--reviewed) | [Orchestrators](../../server/include/operations), [mutation tests](../../tests/application/mutation_orchestrator_test.cpp) |
 | Ordinary access uses current known locators, not implicit discovery/Full Refresh. Missing Catalog identity differs from stale authoritative location; usable inconsistent metadata may carry a warning. Implemented. | [Access errors](../contracts/access.md#errors-and-consistency) | [AccessOrchestrator](../../server/src/operations/access_orchestrator.cpp), [integration tests](../../tests/application/metadata_access_integration_test.cpp) |
+
+## Shared domain authority and foundation
+
+[Single authority](system.md#single-authority) governs purposeful redundancy;
+[Owner Authority and explicit Root](../domain/ownership.md#ownership-authority)
+define the source of ownership facts. The implemented [common Record component](../domain/records.md#properties-metadata-and-tags)
+uses composition and local behavior, not a polymorphic property base. Shared Core
+owns [Composition Schema](../domain/ownership.md#composition-schema); the
+[Semantic Parser](../domain/content.md#folio-specific-semantic-parser) is shared,
+side-effect-free infrastructure, distinct from execution. DF also projects validated
+Owner/Children relations through immutable Catalog views. Coverage and later
+extensions live in the integration plan and roadmap.
+
+[Failure cause and invariant boundary](../contracts/backend-lifecycle.md#failure-cause-and-invariant-boundary)
+distinguishes supported failures, confirmed defects and misuse. Invalid authoritative
+Ownership is not itself [Catalog inconsistency](../contracts/storage.md#ownership-projection-and-maintenance-boundary).
 
 ## Entry compatibility — approved direction, implementation gaps
 
@@ -24,7 +40,10 @@ rewriting. Compatible field structures can be read and written despite a version
 difference. Safe reading does not authorize a lossy rewrite. Release, Entry, Index and IPC versions remain independent.
 [Storage compatibility](../contracts/storage.md#entry-compatibility-and-version-domains)
 owns the current codec audit, limitations and ENTRY-COMPAT / ENTRY-MIG follow-ups.
-Historical Migration is deferred required work, including Vault-aware handling;
+[Pre-v1.0 policy](../contracts/storage.md#pre-v10-refactor-policy) keeps all schema
+versions at 1 and requires no Dataset preservation/migration for the current DF.
+Historical Migration remains deferred required work when actual compatibility needs
+arise, including Vault-aware handling;
 universal compatibility and unknown-field preservation are not implemented guarantees.
 
 ## Consistency Checking and Refresh — implemented Backend contracts
@@ -44,22 +63,33 @@ Refresh is projection reconstruction, not Draft/uncertain-Mutation Recovery.
 | State machine controls transitions independently of state actions; run_backend shows the lifecycle. Implemented. | [Lifecycle responsibilities](../contracts/backend-lifecycle.md#module-failure-containment) | [Transition table](../../server/src/backend.cpp), [state-machine tests](../../tests/application/backend_lifecycle_test.cpp) |
 | Acquire ownership before initialization; attempt applicable cleanup after ordinary failure; finalize only when eligible; release ownership last. Implemented. | [Lifecycle call flow](../contracts/backend-lifecycle.md#backend-lifecycle-call-flow--implemented), [Marker safety](../contracts/storage.md#session-lifecycle--implemented-internal-support) | [State handlers](../../server/src/runtime/backend_states.cpp), [state tests](../../tests/application/backend_states_test.cpp) |
 | Stopping handles normal draining; Report also handles failures that bypass it; Finish remains mandatory. Usable streams survive until reporting opportunity; Report uses bounded sanitized fatal Push before Finish terminates sessions. | [Lifecycle call flow](../contracts/backend-lifecycle.md#backend-lifecycle-call-flow--implemented) | [IpcServer](../../server/src/ipc/ipc_server.cpp), [runtime tests](../../tests/application/runtime_test.cpp) |
-| Operational module errors are collected, not process termination. Nonfatal errors stay request-specific; fatal service failures reach lifecycle owner. Modules enforce safety, not a generic executor health test. Approved; current paths audited. | [Containment contract](../contracts/backend-lifecycle.md#module-failure-containment) | [Audit scope and evidence](../development/reports/backend-failure-containment-audit.md), [mutation tests](../../tests/application/mutation_orchestrator_test.cpp) |
+| Operational module errors are collected, not process termination. Nonfatal errors stay request-specific; fatal service failures reach lifecycle owner. Modules enforce safety, not a generic executor health test. Approved; current paths audited. | [Containment contract](../contracts/backend-lifecycle.md#module-failure-containment) | [BACKEND-01 scope/evidence](../contracts/backend-lifecycle.md#module-failure-containment), [mutation tests](../../tests/application/mutation_orchestrator_test.cpp) |
 | Drain attempts remaining accepted actions after errors/exceptions; completion is not operational success. Do not hide infrastructure failure with noexcept or claim incomplete draining is complete. Implemented. | [Drain exception contract](../contracts/backend-lifecycle.md#drain-exception-contract) | [RequestCoordinator::drain](../../server/include/execution/request_coordinator.hpp), [request coordination tests](../../tests/application/runtime_test.cpp) |
 | Fix concrete preventable hangs; arbitrary hang freedom/bounded shutdown is not guaranteed. Never terminate operation threads or finalize beneath active work. Approved limitation. | [Hang boundary](../contracts/backend-lifecycle.md#unpredictable-hangs--agreed-limitation) | [Review record](../development/status.md#backend-02--preventable-hang-review-and-agreed-limitation) |
+
+## Target Command execution
+
+[Command System](command-system.md) owns structured typed IR, runtime Process
+execution, hybrid planning, all-or-none Reservations, conflict fairness, optional
+Session context, effect/result separation and editing/revision separation. DF
+implements the IR through a generic coroutine interpreter and retains one write
+worker as a temporary restriction. Global writer
+serialization and Edit Locks as universal mutation permission are not permanent
+constraints. [DF scope and gates](../development/plans/domain-foundation.md) preserve
+safety while production parallel writers remain deferred.
 
 ## Scheduling, mutation and editing
 
 | Principle / status | Contract owner | Implementation and verification |
 | --- | --- | --- |
-| One shared bounded queue, short request coordination and independent connection handling. Queries/Loads use bounded workers; Mutations remain sequential. Connection workers never access live Storage. Implemented. | [Scheduling](../contracts/ipc.md#scheduling-and-lifecycle) | [RequestCoordinator](../../server/src/execution/request_coordinator.cpp), [runtime tests](../../tests/application/runtime_test.cpp) |
+| One shared bounded queue, short Process coordination and independent connection handling. Queries/Loads use bounded workers; one writer remains a temporary restriction. Connection workers never access live Storage. Implemented. | [Scheduling](../contracts/ipc.md#scheduling-and-lifecycle) | [RequestCoordinator](../../server/src/execution/request_coordinator.cpp), [runtime tests](../../tests/application/runtime_test.cpp) |
 | Admission, execution and final confirmation differ. Acceptance is session-only; disconnection does not cancel accepted actions. Implemented. | [Scheduling](../contracts/ipc.md#scheduling-and-lifecycle) | [IpcServer](../../server/src/ipc/ipc_server.cpp), [runtime tests](../../tests/application/runtime_test.cpp) |
 | Access and Mutation share bounded complete-message IPC, protocol v1; no chunks, multiplexing or separate Mutation transport. Implemented. | [IPC](../contracts/ipc.md#complete-messages-and-bounded-transfers) | [Shared IPC](../../lib/include/folio/ipc), [transport tests](../../tests/application/message_transport_test.cpp) |
 | Errors answer what failed, what happened and available user choices. Cause/status/evidence/confirmation stay distinct; user actions are not automatic retries. Implemented contracts; Recovery UI deferred. | [Application errors](../contracts/access.md#errors-and-consistency), [mutation results](../contracts/mutations.md#results-and-evidence) | [ApplicationError](../../lib/include/folio/application/error.hpp), [mutation contracts](../../lib/include/folio/application/mutation.hpp) |
 | Publication differs from durability; Applied can accompany later Catalog failure. Evidence is historical, not recovery authorization. Implemented for current operations. | [Failure mapping](../contracts/mutations.md#failure-mappings-and-evidence--implemented) | [I/O evidence](../../lib/include/folio/io/filesystem.hpp), [fault tests](../../tests/application/mutation_orchestrator_test.cpp) |
 | Frontend generates MutationId; Backend generates Entry UUID. Identity does not imply deduplication, receipts or execution proof; missing response never fabricates NotApplied. Implemented; stronger guarantees absent. | [Results and identity](../contracts/mutations.md#results-and-evidence) | [Mutation contracts](../../lib/include/folio/application/mutation.hpp), [correlation tests](../../tests/application/runtime_test.cpp) |
-| Update owns Full Editable Fields; Move owns membership/location; Frontend context is shared and not a revision token. Resolve current state before writing; no duplicate Catalog update. Implemented. | [Field model](../contracts/mutations.md#normal-execution-and-field-semantics--implemented) | [MutationOrchestrator](../../server/src/operations/mutation_orchestrator.cpp), [mutation tests](../../tests/application/mutation_orchestrator_test.cpp) |
-| Acquire ownership in memory, Load separately; full Update requires ownership. Immediate Move/Rename/status respects ownership without temporary lock records. Accepted actions retain session ownership after disconnect. Implemented. | [Lock lifetime](../contracts/mutations.md#edit-lock-ownership--implemented) | [ConnectionSession](../../server/include/ipc/connection_session.hpp), [lock and disconnect tests](../../tests/application/mutation_orchestrator_test.cpp) |
+| Update owns Full Editable Fields and validates an exact-content Revision; Move owns membership/location and revalidates placement. Modified context is not a revision token. Implemented. | [Field model](../contracts/mutations.md#normal-execution-and-field-semantics--implemented) | [MutationOrchestrator](../../server/src/operations/mutation_orchestrator.cpp), [mutation tests](../../tests/application/mutation_orchestrator_test.cpp) |
+| Acquire editing ownership in memory and Load separately. Editor Saves require ownership; non-editor Commands use Revision/dependency validation instead of universal lock rejection. Accepted actions retain session ownership after disconnect. Implemented. | [Lock lifetime](../contracts/mutations.md#edit-lock-ownership--implemented) | [ConnectionSession](../../server/include/ipc/connection_session.hpp), [lock and disconnect tests](../../tests/application/mutation_orchestrator_test.cpp) |
 
 ## Supporting systems and future boundaries
 

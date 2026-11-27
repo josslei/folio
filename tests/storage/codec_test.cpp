@@ -1,6 +1,8 @@
+#include "storage/codec_test_hooks.hpp"
+#include "runtime/invariant_error.hpp"
 #include "storage/codec.hpp"
 #include "folio/core/log.hpp"
-#include "folio/core/memo.hpp"
+#include "folio/core/document.hpp"
 
 #include <gtest/gtest.h>
 
@@ -77,7 +79,8 @@ void expect_due_date_eq(const std::optional<DueDate>& actual,
   }
 }
 
-void expect_subtasks_eq(const std::vector<Subtask>& actual, const std::vector<Subtask>& expected) {
+void expect_checkboxes_eq(const std::vector<Checkbox>& actual,
+                          const std::vector<Checkbox>& expected) {
   ASSERT_EQ(actual.size(), expected.size());
   for (std::size_t index = 0; index < actual.size(); ++index) {
     EXPECT_EQ(actual[index].content, expected[index].content);
@@ -162,7 +165,7 @@ TEST(CoreCodecSnapshotTest, RoundTripsDefaultTodoAndOmittedOptionals) {
 
   EXPECT_FALSE(table.contains("due"));
   EXPECT_FALSE(table.contains("directory_id"));
-  EXPECT_FALSE(table.contains("subtasks"));
+  EXPECT_FALSE(table.contains("checkboxes"));
   EXPECT_FALSE(table.contains("description"));
   EXPECT_EQ(table.get("title")->value<std::string>(), std::optional<std::string>{"Default task"});
   EXPECT_EQ(table.get("notes")->value<std::string>(), std::optional<std::string>{""});
@@ -174,17 +177,17 @@ TEST(CoreCodecSnapshotTest, RoundTripsDefaultTodoAndOmittedOptionals) {
   ASSERT_FALSE(is_error(decoded));
   const Todo restored = Todo::restore(value_of(decoded));
   const auto actual = restored.snapshot();
-  EXPECT_EQ(actual.id, snapshot.id);
-  expect_timestamp_context_eq(actual.created, snapshot.created);
-  expect_timestamp_context_eq(actual.modified, snapshot.modified);
-  EXPECT_EQ(actual.title, snapshot.title);
+  EXPECT_EQ(actual.common.id, snapshot.common.id);
+  expect_timestamp_context_eq(actual.common.created, snapshot.common.created);
+  expect_timestamp_context_eq(actual.common.modified, snapshot.common.modified);
+  EXPECT_EQ(actual.common.title, snapshot.common.title);
   EXPECT_EQ(actual.notes, snapshot.notes);
   EXPECT_EQ(actual.status, snapshot.status);
   EXPECT_EQ(actual.priority, snapshot.priority);
   expect_due_date_eq(actual.due_date, snapshot.due_date);
   EXPECT_EQ(actual.directory_id, snapshot.directory_id);
-  EXPECT_EQ(actual.privacy, snapshot.privacy);
-  expect_subtasks_eq(actual.subtasks, snapshot.subtasks);
+  EXPECT_EQ(actual.common.privacy, snapshot.common.privacy);
+  expect_checkboxes_eq(actual.checkboxes, snapshot.checkboxes);
 }
 
 TEST(CoreCodecSnapshotTest, PreservesEmptyTodoTitleAndNotesWithoutLegacyDescription) {
@@ -195,7 +198,7 @@ TEST(CoreCodecSnapshotTest, PreservesEmptyTodoTitleAndNotesWithoutLegacyDescript
   EXPECT_FALSE(table.contains("description"));
   const auto decoded = codec::todo_snapshot_from_toml(table);
   ASSERT_FALSE(is_error(decoded));
-  EXPECT_TRUE(value_of(decoded).title.empty());
+  EXPECT_TRUE(value_of(decoded).common.title.empty());
   EXPECT_TRUE(value_of(decoded).notes.empty());
   const auto restored = Todo::restore(value_of(decoded));
   EXPECT_TRUE(restored.title().empty());
@@ -220,9 +223,9 @@ TEST(CoreCodecSnapshotTest, RoundTripsFullTodoAndSerializedText) {
                                                  "Asia/Tokyo", std::nullopt}},
                         modified);
   original.set_directory_id(sample_id(), modified);
-  original.add_subtask("First", modified);
-  original.add_subtask("\xE7\xAC\xAC\xE4\xBA\x8C", modified);
-  original.set_subtask_completed(1, true, modified);
+  original.add_checkbox("First", modified);
+  original.add_checkbox("\xE7\xAC\xAC\xE4\xBA\x8C", modified);
+  original.set_checkbox_completed(1, true, modified);
 
   const auto snapshot = original.snapshot();
   const auto document = codec::to_toml(snapshot);
@@ -234,8 +237,8 @@ TEST(CoreCodecSnapshotTest, RoundTripsFullTodoAndSerializedText) {
   EXPECT_EQ(due->get("kind")->value<std::string>(), std::optional<std::string>{"Datetime"});
   EXPECT_FALSE(due->contains("date"));
   EXPECT_TRUE(document.contains("directory_id"));
-  ASSERT_NE(document.get_as<toml::array>("subtasks"), nullptr);
-  ASSERT_EQ(document.get_as<toml::array>("subtasks")->size(), 2U);
+  ASSERT_NE(document.get_as<toml::array>("checkboxes"), nullptr);
+  ASSERT_EQ(document.get_as<toml::array>("checkboxes")->size(), 2U);
   const auto serialized = codec::serialize_toml(codec::to_toml(snapshot));
   ASSERT_FALSE(is_error(serialized));
   const auto parsed = codec::parse_toml(value_of(serialized));
@@ -245,21 +248,21 @@ TEST(CoreCodecSnapshotTest, RoundTripsFullTodoAndSerializedText) {
 
   const Todo restored = Todo::restore(value_of(decoded));
   const auto actual = restored.snapshot();
-  EXPECT_EQ(actual.id, snapshot.id);
-  expect_timestamp_context_eq(actual.created, snapshot.created);
-  expect_timestamp_context_eq(actual.modified, snapshot.modified);
-  EXPECT_EQ(actual.title, snapshot.title);
+  EXPECT_EQ(actual.common.id, snapshot.common.id);
+  expect_timestamp_context_eq(actual.common.created, snapshot.common.created);
+  expect_timestamp_context_eq(actual.common.modified, snapshot.common.modified);
+  EXPECT_EQ(actual.common.title, snapshot.common.title);
   EXPECT_EQ(actual.notes, snapshot.notes);
   EXPECT_EQ(actual.status, snapshot.status);
   EXPECT_EQ(actual.priority, snapshot.priority);
   expect_due_date_eq(actual.due_date, snapshot.due_date);
   EXPECT_EQ(actual.directory_id, snapshot.directory_id);
-  EXPECT_EQ(actual.privacy, snapshot.privacy);
-  ASSERT_EQ(actual.subtasks.size(), 2U);
-  EXPECT_EQ(actual.subtasks[0].content, snapshot.subtasks[0].content);
-  EXPECT_EQ(actual.subtasks[0].completed, snapshot.subtasks[0].completed);
-  EXPECT_EQ(actual.subtasks[1].content, snapshot.subtasks[1].content);
-  EXPECT_EQ(actual.subtasks[1].completed, snapshot.subtasks[1].completed);
+  EXPECT_EQ(actual.common.privacy, snapshot.common.privacy);
+  ASSERT_EQ(actual.checkboxes.size(), 2U);
+  EXPECT_EQ(actual.checkboxes[0].content, snapshot.checkboxes[0].content);
+  EXPECT_EQ(actual.checkboxes[0].completed, snapshot.checkboxes[0].completed);
+  EXPECT_EQ(actual.checkboxes[1].content, snapshot.checkboxes[1].content);
+  EXPECT_EQ(actual.checkboxes[1].completed, snapshot.checkboxes[1].completed);
 }
 
 TEST(CoreCodecSnapshotTest, DirectoryNameAndIdentitySurviveRoundTrip) {
@@ -287,21 +290,22 @@ TEST(CoreCodecSnapshotTest, DirectoryNameAndIdentitySurviveRoundTrip) {
 
 TEST(CoreCodecSnapshotTest, DirectoryLegacyKindRequiresTrustedContext) {
   auto legacy =
-      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Legacy notes"});
+      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Legacy notes"});
   legacy.erase("kind");
   const auto untrusted = codec::directory_snapshot_from_toml(legacy);
   ASSERT_TRUE(is_error(untrusted));
   EXPECT_EQ(std::get<codec::CodecError>(untrusted).code, codec::CodecErrorCode::MissingField);
   EXPECT_EQ(std::get<codec::CodecError>(untrusted).path, "kind");
 
-  const auto trusted = codec::directory_snapshot_from_toml(legacy, DirectoryKind::Memo);
+  const auto trusted = codec::directory_snapshot_from_toml(legacy, DirectoryKind::Document);
   ASSERT_FALSE(is_error(trusted));
-  EXPECT_EQ(value_of(trusted).kind, DirectoryKind::Memo);
+  EXPECT_EQ(value_of(trusted).kind, DirectoryKind::Document);
   EXPECT_EQ(value_of(trusted).name, "Legacy notes");
 
   auto explicit_kind = legacy;
   explicit_kind.insert("kind", "Todo");
-  const auto conflicting = codec::directory_snapshot_from_toml(explicit_kind, DirectoryKind::Memo);
+  const auto conflicting =
+      codec::directory_snapshot_from_toml(explicit_kind, DirectoryKind::Document);
   ASSERT_TRUE(is_error(conflicting));
   EXPECT_EQ(std::get<codec::CodecError>(conflicting).code, codec::CodecErrorCode::InvalidField);
   EXPECT_EQ(std::get<codec::CodecError>(conflicting).path, "kind");
@@ -314,7 +318,7 @@ TEST(CoreCodecSnapshotTest, DirectoryLegacyKindRequiresTrustedContext) {
   EXPECT_EQ(std::get<codec::CodecError>(invalid).code, codec::CodecErrorCode::InvalidField);
   EXPECT_EQ(std::get<codec::CodecError>(invalid).path, "kind");
   auto wrong_type =
-      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Wrong type"});
+      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Wrong type"});
   wrong_type.insert_or_assign("kind", 42);
   const auto invalid_type = codec::directory_snapshot_from_toml(wrong_type);
   ASSERT_TRUE(is_error(invalid_type));
@@ -342,6 +346,8 @@ TEST(CoreCodecSnapshotTest, EncodesExplicitSchemaWithoutPlaceholderValues) {
       {{"Read", true}, {"Reply", false}}};
   const auto expected = codec::parse_toml(R"toml(
 schema_version = 1
+root_owned = true
+tags = []
 id = "47183823-2574-4bfd-b411-99ed177d3e43"
 title = "Review"
 notes = "First line\n第二行"
@@ -364,11 +370,11 @@ kind = "Date"
 date = "2026-10-25"
 timezone = "Asia/Shanghai"
 
-[[subtasks]]
+[[checkboxes]]
 content = "Read"
 completed = true
 
-[[subtasks]]
+[[checkboxes]]
 content = "Reply"
 completed = false
 )toml");
@@ -377,9 +383,9 @@ completed = false
 
   const toml::table expected_directory{{"schema_version", 1},
                                        {"id", sample_id().to_string()},
-                                       {"kind", "Memo"},
+                                       {"kind", "Document"},
                                        {"name", "Research"}};
-  EXPECT_EQ(codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Research"}),
+  EXPECT_EQ(codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Research"}),
             expected_directory);
 }
 
@@ -432,7 +438,7 @@ TEST(CoreCodecErrorTest, RejectsEachMissingRequiredSnapshotField) {
   }
 
   const auto directory =
-      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Work"});
+      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Work"});
   for (const auto* field : {"schema_version", "id", "kind", "name"}) {
     SCOPED_TRACE(field);
     auto incomplete = directory;
@@ -503,7 +509,7 @@ TEST(CoreCodecErrorTest, RejectsInvalidDateTimestampAndSchemaVersion) {
       "due", toml::table{{"kind", "DateTime"}, {"date", "2025-03-04"}, {"timezone", "UTC"}});
   EXPECT_TRUE(is_error(codec::todo_snapshot_from_toml(invalid_due_kind)));
 
-  auto directory = codec::to_toml(Directory(DirectoryKind::Memo, "Projects").snapshot());
+  auto directory = codec::to_toml(Directory(DirectoryKind::Document, "Projects").snapshot());
   directory.insert_or_assign("schema_version", 0);
   EXPECT_TRUE(is_error(codec::directory_snapshot_from_toml(directory)));
 }
@@ -537,27 +543,27 @@ Log::Snapshot markdown_log() {
           Privacy::Hidden};
 }
 
-Memo::Snapshot markdown_memo() {
+Document::Snapshot markdown_document() {
   const auto log = markdown_log();
-  return {log.id,
-          log.created,
-          log.modified,
-          log.title,
+  return {log.common.id,
+          log.common.created,
+          log.common.modified,
+          log.common.title,
           log.content,
-          log.tags,
+          log.common.tags,
           *Id::parse("27183823-2574-4bfd-b411-99ed177d3e43"),
-          log.privacy};
+          log.common.privacy};
 }
 
 template <typename Snapshot>
 void expect_markdown_common_eq(const Snapshot& actual, const Snapshot& expected) {
-  EXPECT_EQ(actual.id, expected.id);
-  expect_timestamp_context_eq(actual.created, expected.created);
-  expect_timestamp_context_eq(actual.modified, expected.modified);
-  EXPECT_EQ(actual.title, expected.title);
+  EXPECT_EQ(actual.common.id, expected.common.id);
+  expect_timestamp_context_eq(actual.common.created, expected.common.created);
+  expect_timestamp_context_eq(actual.common.modified, expected.common.modified);
+  EXPECT_EQ(actual.common.title, expected.common.title);
   EXPECT_EQ(actual.content, expected.content);
-  EXPECT_EQ(actual.tags, expected.tags);
-  EXPECT_EQ(actual.privacy, expected.privacy);
+  EXPECT_EQ(actual.common.tags, expected.common.tags);
+  EXPECT_EQ(actual.common.privacy, expected.common.privacy);
 }
 
 void expect_log_eq(const Log::Snapshot& actual, const Log::Snapshot& expected) {
@@ -565,7 +571,7 @@ void expect_log_eq(const Log::Snapshot& actual, const Log::Snapshot& expected) {
   expect_date_context_eq(actual.log_date, expected.log_date);
 }
 
-void expect_memo_eq(const Memo::Snapshot& actual, const Memo::Snapshot& expected) {
+void expect_document_eq(const Document::Snapshot& actual, const Document::Snapshot& expected) {
   expect_markdown_common_eq(actual, expected);
   EXPECT_EQ(actual.directory_id, expected.directory_id);
 }
@@ -586,7 +592,7 @@ void expect_markdown_error(bool is_log, const std::string& document, codec::Code
     ASSERT_TRUE(is_error(result));
     check_error(std::get<codec::CodecError>(result));
   } else {
-    const auto result = codec::memo_snapshot_from_markdown(document);
+    const auto result = codec::document_snapshot_from_markdown(document);
     ASSERT_TRUE(is_error(result));
     check_error(std::get<codec::CodecError>(result));
   }
@@ -600,12 +606,12 @@ TEST(CoreCodecMarkdownTest, DecodesIndependentFixturesAndRestoresAllFields) {
   expect_log_eq(value_of(decoded_log), log);
   expect_log_eq(Log::restore(value_of(decoded_log)).snapshot(), log);
 
-  const auto memo = markdown_memo();
-  const auto decoded_memo = codec::memo_snapshot_from_markdown("+++\n" + markdown_metadata(false) +
-                                                               "+++\n" + memo.content);
-  ASSERT_FALSE(is_error(decoded_memo));
-  expect_memo_eq(value_of(decoded_memo), memo);
-  expect_memo_eq(Memo::restore(value_of(decoded_memo)).snapshot(), memo);
+  const auto document = markdown_document();
+  const auto decoded_document = codec::document_snapshot_from_markdown(
+      "+++\n" + markdown_metadata(false) + "+++\n" + document.content);
+  ASSERT_FALSE(is_error(decoded_document));
+  expect_document_eq(value_of(decoded_document), document);
+  expect_document_eq(Document::restore(value_of(decoded_document)).snapshot(), document);
 }
 
 TEST(CoreCodecMarkdownTest, RoundTripsFullSnapshotsWithLfFraming) {
@@ -618,14 +624,14 @@ TEST(CoreCodecMarkdownTest, RoundTripsFullSnapshotsWithLfFraming) {
   ASSERT_FALSE(is_error(decoded_log));
   expect_log_eq(Log::restore(value_of(decoded_log)).snapshot(), log);
 
-  const auto memo = markdown_memo();
-  const auto encoded_memo = codec::serialize_markdown(memo);
-  ASSERT_FALSE(is_error(encoded_memo));
-  EXPECT_TRUE(value_of(encoded_memo).starts_with("+++\n"));
-  EXPECT_TRUE(value_of(encoded_memo).ends_with("\n+++\n" + memo.content));
-  const auto decoded_memo = codec::memo_snapshot_from_markdown(value_of(encoded_memo));
-  ASSERT_FALSE(is_error(decoded_memo));
-  expect_memo_eq(Memo::restore(value_of(decoded_memo)).snapshot(), memo);
+  const auto document = markdown_document();
+  const auto encoded_document = codec::serialize_markdown(document);
+  ASSERT_FALSE(is_error(encoded_document));
+  EXPECT_TRUE(value_of(encoded_document).starts_with("+++\n"));
+  EXPECT_TRUE(value_of(encoded_document).ends_with("\n+++\n" + document.content));
+  const auto decoded_document = codec::document_snapshot_from_markdown(value_of(encoded_document));
+  ASSERT_FALSE(is_error(decoded_document));
+  expect_document_eq(Document::restore(value_of(decoded_document)).snapshot(), document);
 }
 
 TEST(CoreCodecMarkdownTest, PreservesEveryBodyByteAcrossFramingLineEndings) {
@@ -641,19 +647,20 @@ TEST(CoreCodecMarkdownTest, PreservesEveryBodyByteAcrossFramingLineEndings) {
   for (const auto& body : bodies) {
     SCOPED_TRACE(body);
     auto log = markdown_log();
-    auto memo = markdown_memo();
+    auto document = markdown_document();
     log.content = body;
-    memo.content = body;
+    document.content = body;
     const auto encoded_log = codec::serialize_markdown(log);
-    const auto encoded_memo = codec::serialize_markdown(memo);
+    const auto encoded_document = codec::serialize_markdown(document);
     ASSERT_FALSE(is_error(encoded_log));
-    ASSERT_FALSE(is_error(encoded_memo));
+    ASSERT_FALSE(is_error(encoded_document));
     const auto roundtrip_log = codec::log_snapshot_from_markdown(value_of(encoded_log));
-    const auto roundtrip_memo = codec::memo_snapshot_from_markdown(value_of(encoded_memo));
+    const auto roundtrip_document =
+        codec::document_snapshot_from_markdown(value_of(encoded_document));
     ASSERT_FALSE(is_error(roundtrip_log));
-    ASSERT_FALSE(is_error(roundtrip_memo));
+    ASSERT_FALSE(is_error(roundtrip_document));
     EXPECT_EQ(value_of(roundtrip_log).content, body);
-    EXPECT_EQ(value_of(roundtrip_memo).content, body);
+    EXPECT_EQ(value_of(roundtrip_document).content, body);
 
     for (const auto* opening : {"+++\n", "+++\r\n"}) {
       for (const auto* closing : {"+++\n", "+++\r\n"}) {
@@ -672,7 +679,7 @@ TEST(CoreCodecMarkdownTest, PreservesEveryBodyByteAcrossFramingLineEndings) {
             ASSERT_FALSE(is_error(result));
             EXPECT_EQ(value_of(result).content, body);
           } else {
-            const auto result = codec::memo_snapshot_from_markdown(document);
+            const auto result = codec::document_snapshot_from_markdown(document);
             ASSERT_FALSE(is_error(result));
             EXPECT_EQ(value_of(result).content, body);
           }
@@ -685,23 +692,23 @@ TEST(CoreCodecMarkdownTest, PreservesEveryBodyByteAcrossFramingLineEndings) {
 TEST(CoreCodecMarkdownTest, RoundTripsEmptyValuesPrivacyAndOmittedOptionals) {
   for (const auto privacy : {Privacy::Normal, Privacy::Protected, Privacy::Hidden}) {
     auto log = markdown_log();
-    auto memo = markdown_memo();
-    log.privacy = memo.privacy = privacy;
-    log.title = memo.title = "";
-    log.content = memo.content = "";
-    log.tags.clear();
-    memo.tags.clear();
-    log.created.location.reset();
-    log.modified.location.reset();
+    auto document = markdown_document();
+    log.common.privacy = document.common.privacy = privacy;
+    log.common.title = document.common.title = "";
+    log.content = document.content = "";
+    log.common.tags.clear();
+    document.common.tags.clear();
+    log.common.created.location.reset();
+    log.common.modified.location.reset();
     log.log_date.location.reset();
-    memo.created.location.reset();
-    memo.modified.location.reset();
-    memo.directory_id.reset();
+    document.common.created.location.reset();
+    document.common.modified.location.reset();
+    document.directory_id.reset();
     const auto encoded_log = codec::serialize_markdown(log);
-    const auto encoded_memo = codec::serialize_markdown(memo);
+    const auto encoded_document = codec::serialize_markdown(document);
     ASSERT_FALSE(is_error(encoded_log));
-    ASSERT_FALSE(is_error(encoded_memo));
-    for (const auto* text : {&value_of(encoded_log), &value_of(encoded_memo)}) {
+    ASSERT_FALSE(is_error(encoded_document));
+    for (const auto* text : {&value_of(encoded_log), &value_of(encoded_document)}) {
       EXPECT_EQ(text->find("location"), std::string::npos);
       EXPECT_EQ(text->find("directory_id"), std::string::npos);
       const auto end = text->find("\n+++\n", 4);
@@ -713,11 +720,12 @@ TEST(CoreCodecMarkdownTest, RoundTripsEmptyValuesPrivacyAndOmittedOptionals) {
       EXPECT_FALSE(value_of(metadata).contains("content"));
     }
     const auto decoded_log = codec::log_snapshot_from_markdown(value_of(encoded_log));
-    const auto decoded_memo = codec::memo_snapshot_from_markdown(value_of(encoded_memo));
+    const auto decoded_document =
+        codec::document_snapshot_from_markdown(value_of(encoded_document));
     ASSERT_FALSE(is_error(decoded_log));
-    ASSERT_FALSE(is_error(decoded_memo));
+    ASSERT_FALSE(is_error(decoded_document));
     expect_log_eq(value_of(decoded_log), log);
-    expect_memo_eq(value_of(decoded_memo), memo);
+    expect_document_eq(value_of(decoded_document), document);
   }
 }
 
@@ -725,22 +733,23 @@ TEST(CoreCodecMarkdownTest, EscapesDelimiterLinesInsideMetadataStrings) {
   for (const auto& collision :
        {std::string("before\n+++\nafter"), std::string("before\r\n+++\r\nafter")}) {
     auto log = markdown_log();
-    auto memo = markdown_memo();
-    log.title = memo.title = collision;
-    log.tags = memo.tags = {{collision}, {"quotes \"\"\" and ''' \\"}};
-    log.created.location = memo.created.location = collision;
-    log.modified.location = memo.modified.location = collision;
+    auto document = markdown_document();
+    log.common.title = document.common.title = collision;
+    log.common.tags = document.common.tags = {{collision}, {"quotes \"\"\" and ''' \\"}};
+    log.common.created.location = document.common.created.location = collision;
+    log.common.modified.location = document.common.modified.location = collision;
     log.log_date.location = collision;
     const auto encoded_log = codec::serialize_markdown(log);
-    const auto encoded_memo = codec::serialize_markdown(memo);
+    const auto encoded_document = codec::serialize_markdown(document);
     ASSERT_FALSE(is_error(encoded_log));
-    ASSERT_FALSE(is_error(encoded_memo));
+    ASSERT_FALSE(is_error(encoded_document));
     const auto decoded_log = codec::log_snapshot_from_markdown(value_of(encoded_log));
-    const auto decoded_memo = codec::memo_snapshot_from_markdown(value_of(encoded_memo));
+    const auto decoded_document =
+        codec::document_snapshot_from_markdown(value_of(encoded_document));
     ASSERT_FALSE(is_error(decoded_log));
-    ASSERT_FALSE(is_error(decoded_memo));
+    ASSERT_FALSE(is_error(decoded_document));
     expect_log_eq(value_of(decoded_log), log);
-    expect_memo_eq(value_of(decoded_memo), memo);
+    expect_document_eq(value_of(decoded_document), document);
   }
 }
 
@@ -848,7 +857,8 @@ TEST(CoreCodecMarkdownErrorTest, ReadsUnknownFieldsWithoutShadowingContent) {
         ASSERT_FALSE(is_error(decoded));
         EXPECT_EQ(value_of(decoded).content, "body");
       } else {
-        const auto decoded = assessed(codec::memo_snapshot_from_markdown(document), compatibility);
+        const auto decoded =
+            assessed(codec::document_snapshot_from_markdown(document), compatibility);
         ASSERT_FALSE(is_error(decoded));
         EXPECT_EQ(value_of(decoded).content, "body");
       }
@@ -956,19 +966,19 @@ TEST(CoreCodecMarkdownErrorTest, RejectsSignedDateAndTimestampFields) {
 
 TEST(CoreCodecMarkdownErrorTest, EncodingInvalidSnapshotsReturnsErrors) {
   auto log = markdown_log();
-  auto memo = markdown_memo();
-  log.privacy = memo.privacy = static_cast<Privacy>(999);
+  auto document = markdown_document();
+  log.common.privacy = document.common.privacy = static_cast<Privacy>(999);
   EXPECT_TRUE(is_error(codec::serialize_markdown(log)));
-  EXPECT_TRUE(is_error(codec::serialize_markdown(memo)));
+  EXPECT_TRUE(is_error(codec::serialize_markdown(document)));
   log = markdown_log();
   log.log_date.date = std::chrono::year{2025} / 2 / 30;
   EXPECT_TRUE(is_error(codec::serialize_markdown(log)));
   log = markdown_log();
-  memo = markdown_memo();
-  log.created.timezone.clear();
-  memo.modified.timezone.clear();
+  document = markdown_document();
+  log.common.created.timezone.clear();
+  document.common.modified.timezone.clear();
   EXPECT_TRUE(is_error(codec::serialize_markdown(log)));
-  EXPECT_TRUE(is_error(codec::serialize_markdown(memo)));
+  EXPECT_TRUE(is_error(codec::serialize_markdown(document)));
 }
 
 TEST(CoreCodecCompatibilityTest, DifferentVersionsWithSupportedFieldsRemainWritable) {
@@ -979,7 +989,8 @@ TEST(CoreCodecCompatibilityTest, DifferentVersionsWithSupportedFieldsRemainWrita
     ASSERT_FALSE(is_error(assessed(codec::todo_snapshot_from_toml(todo), compatibility)));
     EXPECT_EQ(compatibility.source_version, version);
     EXPECT_TRUE(compatibility.writable());
-    auto directory = codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Work"});
+    auto directory =
+        codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Work"});
     directory.insert_or_assign("schema_version", version);
     ASSERT_FALSE(is_error(
         assessed(codec::directory_snapshot_from_toml(directory, std::nullopt), compatibility)));
@@ -994,7 +1005,7 @@ TEST(CoreCodecCompatibilityTest, DifferentVersionsWithSupportedFieldsRemainWrita
             is_error(assessed(codec::log_snapshot_from_markdown(document), compatibility)));
       else
         ASSERT_FALSE(
-            is_error(assessed(codec::memo_snapshot_from_markdown(document), compatibility)));
+            is_error(assessed(codec::document_snapshot_from_markdown(document), compatibility)));
       EXPECT_EQ(compatibility.source_version, version);
       EXPECT_TRUE(compatibility.writable());
     }
@@ -1018,16 +1029,72 @@ TEST(CoreCodecCompatibilityTest, TodoAndDirectoryExtensionsAreReadOnlyAndKnownVa
       EXPECT_TRUE(is_error(assessed(codec::todo_snapshot_from_toml(extended), compatibility)));
     }
   }
-  todo.insert("subtasks", toml::array{toml::table{
-                              {"content", "item"}, {"completed", false}, {"future", true}}});
+  todo.insert("checkboxes", toml::array{toml::table{
+                                {"content", "item"}, {"completed", false}, {"future", true}}});
   codec::EntryCompatibility compatibility;
   ASSERT_FALSE(is_error(assessed(codec::todo_snapshot_from_toml(todo), compatibility)));
-  EXPECT_EQ(compatibility.unknown_field, "subtasks[0].future");
-  auto directory = codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Memo, "Work"});
+  EXPECT_EQ(compatibility.unknown_field, "checkboxes[0].future");
+  auto directory =
+      codec::to_toml(Directory::Snapshot{sample_id(), DirectoryKind::Document, "Work"});
   directory.insert("future", true);
   ASSERT_FALSE(is_error(
       assessed(codec::directory_snapshot_from_toml(directory, std::nullopt), compatibility)));
   EXPECT_FALSE(compatibility.writable());
 }
 
+} // namespace
+
+namespace {
+TEST(CodecExceptionBoundaryTest, ExpectedMalformedInputRemainsOperational) {
+  EXPECT_TRUE(std::holds_alternative<codec::CodecError>(codec::parse_toml("broken = [")));
+  folio::core::Document document{"title", "body", {}};
+  auto invalid = document.snapshot();
+  invalid.common.privacy = static_cast<folio::core::Privacy>(99);
+  EXPECT_TRUE(std::holds_alternative<codec::CodecError>(codec::serialize_markdown(invalid)));
+}
+} // namespace
+
+namespace {
+TEST(CodecExceptionBoundaryTest, UnexpectedExceptionsAndInvariantMarkersEscapeEveryAdapter) {
+  struct Reset {
+    ~Reset() { codec::internal::before_operation = nullptr; }
+  } reset;
+  const folio::core::TimestampContext time{folio::core::Timestamp{}, "UTC", {}};
+  folio::core::Document document{"title", "body", time};
+  folio::core::Log log{"title", "body", time, {std::chrono::year{2027} / 1 / 1, "UTC", {}}};
+  folio::core::Todo todo{"title", "body", time};
+  const auto todo_table = codec::to_toml(todo.snapshot());
+  const auto document_bytes = std::get<std::string>(codec::serialize_markdown(document.snapshot()));
+  const auto log_bytes = std::get<std::string>(codec::serialize_markdown(log.snapshot()));
+  for (int kind = 0; kind != 3; ++kind) {
+    SCOPED_TRACE(kind);
+    if (kind == 0)
+      codec::internal::before_operation = [](std::string_view) {
+        throw folio::application::internal::InvariantError("synthetic codec invariant");
+      };
+    if (kind == 1)
+      codec::internal::before_operation = [](std::string_view) {
+        throw std::runtime_error("synthetic codec exception");
+      };
+    if (kind == 2)
+      codec::internal::before_operation = [](std::string_view) { throw std::bad_alloc{}; };
+    const auto expect_fatal = [kind](auto operation) {
+      if (kind == 0) EXPECT_THROW(operation(), folio::application::internal::InvariantError);
+      if (kind == 1) EXPECT_THROW(operation(), std::runtime_error);
+      if (kind == 2) EXPECT_THROW(operation(), std::bad_alloc);
+    };
+    expect_fatal([&] { (void)codec::parse_toml("value = 1"); });
+    expect_fatal([&] { (void)codec::serialize_toml(todo_table); });
+    expect_fatal([&] { (void)codec::serialize_markdown(document.snapshot()); });
+    expect_fatal([&] { (void)codec::serialize_markdown(log.snapshot()); });
+    expect_fatal([&] { (void)codec::todo_snapshot_from_toml(todo_table); });
+    static void (*restore_failure)(std::string_view);
+    restore_failure = codec::internal::before_operation;
+    codec::internal::before_operation = [](std::string_view boundary) {
+      if (boundary == "restore") restore_failure(boundary);
+    };
+    expect_fatal([&] { (void)codec::document_snapshot_from_markdown(document_bytes); });
+    expect_fatal([&] { (void)codec::log_snapshot_from_markdown(log_bytes); });
+  }
+}
 } // namespace

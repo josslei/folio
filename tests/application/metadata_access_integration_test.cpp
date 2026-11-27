@@ -2,7 +2,7 @@
 #include "tui/logic/state/state_preservable.hpp"
 #include <ftxui/screen/screen.hpp>
 #include "tui/pages/browser/explorers/logs_explorer.hpp"
-#include "tui/pages/browser/explorers/memos_explorer.hpp"
+#include "tui/pages/browser/explorers/documents_explorer.hpp"
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
 #include "tui/pages/browser/top_bar.hpp"
 #include "tui/pages/browser/browser_page.hpp"
@@ -56,7 +56,7 @@ protected:
                               {base / "config", base / "data", base / "state", base / "cache",
                                base / "logs", base / "runtime"}};
   storage::NormalRepository repository{paths.normal_root};
-  core::Memo memo{"Long memo", std::string(80 * 1024, 'x'), time};
+  core::Document document{"Long document", std::string(80 * 1024, 'x'), time};
   struct Child {
     std::uint64_t pid;
     fs::path result;
@@ -76,7 +76,8 @@ protected:
   }
   void SetUp() override {
     fs::create_directories(paths.normal_root);
-    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(memo.snapshot())));
+    ASSERT_TRUE(
+        std::holds_alternative<std::monostate>(repository.create_document(document.snapshot())));
   }
   void TearDown() override {
     for (const auto& child : children) {
@@ -152,28 +153,29 @@ protected:
 };
 
 TEST_F(MetadataAccessIntegration, OneBrowseOperationHandlesRootsAndUserDirectories) {
-  core::Directory directory{core::DirectoryKind::Memo, "Projects"};
+  core::Directory directory{core::DirectoryKind::Document, "Projects"};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       repository.create_directory(directory.kind(), directory.snapshot())));
-  core::Memo member{"Member", "body", time};
+  core::Document member{"Member", "body", time};
   member.set_directory_id(directory.id(), time);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(member.snapshot())));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(member.snapshot())));
 
   auto connection_session = connect();
   folio::test::BlockingFrontend connection(connection_session);
-  auto root = connection.browse(core::RecordType::Memo);
+  auto root = connection.browse(core::RecordType::Document);
   ASSERT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(root));
   const auto& root_contents = std::get<app::Annotated<app::BrowseResult>>(root).value;
   ASSERT_EQ(root_contents.records.size(), 1u);
   ASSERT_EQ(root_contents.directories.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(root_contents.records[0]).id, memo.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(root_contents.records[0]).id, document.id());
   EXPECT_EQ(root_contents.directories[0].id, directory.id());
 
   auto nested = connection.browse(directory.id(), {app::MetadataSort::Title, true});
   ASSERT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(nested));
   const auto& contents = std::get<app::Annotated<app::BrowseResult>>(nested).value;
   ASSERT_EQ(contents.records.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(contents.records[0]).id, member.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(contents.records[0]).id, member.id());
   EXPECT_TRUE(contents.directories.empty());
 
   auto logs = connection.browse(core::RecordType::Log);
@@ -188,9 +190,9 @@ TEST_F(MetadataAccessIntegration, OneBrowseOperationHandlesRootsAndUserDirectori
 TEST_F(MetadataAccessIntegration, LargeContentAndMetadataMessagesAllowTwoPeersAndSubsequentPing) {
   // A large metadata string exercises partial transfers of one complete message.
   // No arbitrary bulk fixture or whole-repository scan is needed at runtime.
-  auto changed = memo.snapshot();
-  changed.title = std::string(70 * 1024, 'm');
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.update_memo(changed)));
+  auto changed = document.snapshot();
+  changed.common.title = std::string(70 * 1024, 'm');
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.update_document(changed)));
   {
     auto first_session = connect();
     folio::test::BlockingFrontend first(first_session);
@@ -199,20 +201,22 @@ TEST_F(MetadataAccessIntegration, LargeContentAndMetadataMessagesAllowTwoPeersAn
     ASSERT_TRUE(std::holds_alternative<std::unique_ptr<app::ConnectionSession>>(second_result));
     folio::test::BlockingFrontend second(
         std::get<std::unique_ptr<app::ConnectionSession>>(second_result));
-    auto loaded = first.load_memo(memo.id());
+    auto loaded = first.load_document(document.id());
     ASSERT_TRUE(
-        std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(loaded));
-    EXPECT_EQ(std::get<folio::application::Annotated<core::Memo::Snapshot>>(loaded).value.content,
-              memo.content());
-    EXPECT_EQ(std::get<folio::application::Annotated<core::Memo::Snapshot>>(loaded).value.title,
-              changed.title);
+        std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(loaded));
+    EXPECT_EQ(
+        std::get<folio::application::Annotated<core::Document::Snapshot>>(loaded).value.content,
+        document.content());
+    EXPECT_EQ(std::get<folio::application::Annotated<core::Document::Snapshot>>(loaded)
+                  .value.common.title,
+              changed.common.title);
     auto metadata = second.query_records();
     ASSERT_TRUE(
         std::holds_alternative<app::Annotated<std::vector<core::RecordMetadata>>>(metadata));
     const auto& records =
         std::get<app::Annotated<std::vector<core::RecordMetadata>>>(metadata).value;
     ASSERT_EQ(records.size(), 1u);
-    EXPECT_EQ(std::get<core::MemoMetadata>(records[0]).title, changed.title);
+    EXPECT_EQ(std::get<core::DocumentMetadata>(records[0]).title, changed.common.title);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.ping()));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(second.ping()));
     EXPECT_FALSE(fs::exists(paths.application.state / "index/normal.msgpack"));
@@ -234,26 +238,26 @@ TEST_F(MetadataAccessIntegration,
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(rejected));
   EXPECT_EQ(std::get<app::ApplicationError>(rejected).category, app::ErrorCategory::InvalidRequest);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
-  auto wrong = connection.load_todo(memo.id());
+  auto wrong = connection.load_todo(document.id());
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(wrong));
   EXPECT_EQ(std::get<app::ApplicationError>(wrong).reason, app::ErrorReason::WrongRecordType);
-  auto missing = connection.load_memo(core::Id::generate());
+  auto missing = connection.load_document(core::Id::generate());
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(missing));
   EXPECT_EQ(std::get<app::ApplicationError>(missing).reason, app::ErrorReason::NotFound);
-  auto locator = repository.locate_record(core::RecordType::Memo, memo.id());
+  auto locator = repository.locate_record(core::RecordType::Document, document.id());
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   // Malformed external content must not affect the already-cached metadata or a targeted load.
-  std::ofstream(paths.normal_root / "memos/unrelated.md") << "malformed external Record";
-  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(
-      connection.load_memo(memo.id())));
+  std::ofstream(paths.normal_root / "documents/unrelated.md") << "malformed external Record";
+  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(
+      connection.load_document(document.id())));
   fs::remove(paths.normal_root / std::get<fs::path>(locator));
-  auto stale = connection.load_memo(memo.id());
+  auto stale = connection.load_document(document.id());
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(stale));
   EXPECT_EQ(std::get<app::ApplicationError>(stale).reason, app::ErrorReason::StaleLocation);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
   EXPECT_FALSE(fs::exists(paths.application.state / "index/normal.msgpack"));
   // Request-specific failures must not be broadcast or terminate other sessions.
-  auto browsed = other.browse(core::RecordType::Memo);
+  auto browsed = other.browse(core::RecordType::Document);
   ASSERT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(browsed));
   EXPECT_EQ(std::get<app::Annotated<app::BrowseResult>>(browsed).value.records.size(), 1u);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(other.ping()));
@@ -262,18 +266,18 @@ TEST_F(MetadataAccessIntegration, LargeQueryRequestUsesOneMessageAndConnectionRe
   auto connection_session = connect();
   folio::test::BlockingFrontend connection(connection_session);
   app::RecordQuery query;
-  query.type = core::RecordType::Memo;
+  query.type = core::RecordType::Document;
   query.filters.title_contains = std::string(150000, 'z');
   auto result = connection.query_records(query);
   ASSERT_TRUE(std::holds_alternative<app::Annotated<std::vector<core::RecordMetadata>>>(result));
   EXPECT_TRUE(std::get<app::Annotated<std::vector<core::RecordMetadata>>>(result).value.empty());
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
-  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(
-      connection.load_memo(memo.id())));
+  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(
+      connection.load_document(document.id())));
   EXPECT_TRUE(
       std::holds_alternative<app::ApplicationError>(connection.load_log(core::Id::generate())));
   EXPECT_TRUE(std::holds_alternative<app::Annotated<std::vector<core::DirectoryMetadata>>>(
-      connection.list_directories(core::DirectoryKind::Memo)));
+      connection.list_directories(core::DirectoryKind::Document)));
 }
 
 TEST_F(MetadataAccessIntegration, PartialRequestWaitsForCompletionWithoutBlockingOtherConnections) {
@@ -281,7 +285,7 @@ TEST_F(MetadataAccessIntegration, PartialRequestWaitsForCompletionWithoutBlockin
   folio::test::BlockingFrontend keeper(keeper_session);
   auto stream = raw_connection();
   const auto request = std::get<std::string>(
-      ipc::codec::encode<ipc::OperationRequest>(ipc::LoadMemoRequest{memo.id()}));
+      ipc::codec::encode<ipc::OperationRequest>(ipc::LoadDocumentRequest{document.id()}));
   const auto bytes = ipc::encode_message({ipc::MessageKind::Request, ipc::payload_bytes(request)});
   ASSERT_TRUE(send_bytes(stream, std::string_view(bytes).substr(0, bytes.size() - 1)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(keeper.ping()));
@@ -299,7 +303,7 @@ TEST_F(MetadataAccessIntegration, PartialRequestWaitsForCompletionWithoutBlockin
   EXPECT_EQ(response->kind, ipc::MessageKind::Response);
   auto decoded = ipc::codec::decode<ipc::OperationResponse>(ipc::payload_text(response->payload));
   ASSERT_TRUE(std::holds_alternative<ipc::OperationResponse>(decoded));
-  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(
+  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(
       std::get<ipc::OperationResponse>(decoded)));
 }
 
@@ -353,33 +357,31 @@ TEST_F(MetadataAccessIntegration,
     auto second_session = connect();
     folio::test::BlockingFrontend second(second_session);
     auto dir_result =
-        first.create(app::MutationId::generate(), core::DirectoryKind::Memo, "Projects");
+        first.create(app::MutationId::generate(), core::DirectoryKind::Document, "Projects");
     ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DirectoryMetadata>>(dir_result));
     auto dir_response = std::get<app::MutationResponse<core::DirectoryMetadata>>(dir_result);
     ASSERT_TRUE(std::holds_alternative<core::DirectoryMetadata>(dir_response.result));
     auto directory = std::get<core::DirectoryMetadata>(dir_response.result);
     auto create_id = app::MutationId::generate();
-    auto created = first.create(
-        create_id, app::MemoEditableFields{"Created", "original body", {{"tag"}}}, time, time, {});
-    ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::MemoMetadata>>(created));
-    auto response = std::get<app::MutationResponse<core::MemoMetadata>>(created);
+    auto created =
+        first.create(create_id, app::DocumentEditableFields{"Created", "original body", {{"tag"}}},
+                     time, time, {});
+    ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DocumentMetadata>>(created));
+    auto response = std::get<app::MutationResponse<core::DocumentMetadata>>(created);
     EXPECT_EQ(response.mutation_id, create_id);
-    ASSERT_TRUE(std::holds_alternative<core::MemoMetadata>(response.result));
-    const auto record = std::get<core::MemoMetadata>(response.result);
-    EXPECT_NE(record.id, memo.id());
+    ASSERT_TRUE(std::holds_alternative<core::DocumentMetadata>(response.result));
+    const auto record = std::get<core::DocumentMetadata>(response.result);
+    EXPECT_NE(record.id, document.id());
     auto editing = first.acquire_edit(record.id);
     ASSERT_TRUE(std::holds_alternative<std::monostate>(editing));
-    auto editable = first.load_memo(record.id);
+    auto editable = first.load_document(record.id);
     ASSERT_TRUE(
-        std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(editable));
-    EXPECT_EQ(std::get<folio::application::Annotated<core::Memo::Snapshot>>(editable).value.content,
-              "original body");
-    auto denied = second.move(app::MutationId::generate(), record.id, directory.id, time);
-    ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::RecordMetadata>>(denied));
-    auto rejected = std::get<app::MutationFailure>(
-        std::get<app::MutationResponse<core::RecordMetadata>>(denied).result);
-    EXPECT_EQ(rejected.error.reason, app::ErrorReason::LockConflict);
-    EXPECT_EQ(rejected.status, app::AuthoritativeChangeStatus::NotApplied);
+        std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(editable));
+    EXPECT_EQ(
+        std::get<folio::application::Annotated<core::Document::Snapshot>>(editable).value.content,
+        "original body");
+    // Editing ownership does not block non-editor Commands. The captured base
+    // remains stale after a successful relocation and must not be refreshed implicitly.
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.ping()));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(second.ping()));
     const core::TimestampContext changed{time.timestamp + 1h, "Asia/Shanghai", "frontend"};
@@ -395,29 +397,37 @@ TEST_F(MetadataAccessIntegration,
 #endif
     auto updated = first.update(
         app::MutationId::generate(), record.id,
-        app::MemoEditableFields{"Edited", std::string(100 * 1024, 'e'), {{"edited"}}}, changed);
-    ASSERT_TRUE(std::holds_alternative<core::MemoMetadata>(
-        std::get<app::MutationResponse<core::MemoMetadata>>(updated).result));
-    auto loaded = second.load_memo(record.id);
+        app::DocumentEditableFields{"Edited", std::string(100 * 1024, 'e'), {{"edited"}}}, changed,
+        *std::get<app::MutationResponse<core::RecordMetadata>>(moved).revision);
+    ASSERT_TRUE(std::holds_alternative<core::DocumentMetadata>(
+        std::get<app::MutationResponse<core::DocumentMetadata>>(updated).result));
+    auto loaded = second.load_document(record.id);
     ASSERT_TRUE(
-        std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(loaded));
-    auto state = std::get<folio::application::Annotated<core::Memo::Snapshot>>(loaded).value;
+        std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(loaded));
+    auto state = std::get<folio::application::Annotated<core::Document::Snapshot>>(loaded).value;
     EXPECT_EQ(state.directory_id, directory.id);
     EXPECT_EQ(state.content.size(), 100u * 1024u);
-    EXPECT_EQ(state.created.timestamp, time.timestamp);
-    EXPECT_EQ(state.modified.timezone, changed.timezone);
+    EXPECT_EQ(state.common.created.timestamp, time.timestamp);
+    EXPECT_EQ(state.common.modified.timezone, changed.timezone);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.release_edit(record.id)));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(second.acquire_edit(record.id)));
-    // Directory rename uses the same ownership rules, without locking members.
+    // Non-editor rename is permitted while another Session owns editing, but
+    // a later save against the old base is rejected rather than retried.
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.acquire_edit(directory.id)));
-    auto blocked = second.rename_directory(app::MutationId::generate(), directory.id, "Denied");
-    EXPECT_EQ(std::get<app::MutationFailure>(
-                  std::get<app::MutationResponse<core::DirectoryMetadata>>(blocked).result)
-                  .error.reason,
-              app::ErrorReason::LockConflict);
-    auto renamed = first.rename_directory(app::MutationId::generate(), directory.id, "Renamed");
-    EXPECT_TRUE(std::holds_alternative<core::DirectoryMetadata>(
+    auto directory_state = first.load_directory(directory.kind, directory.id);
+    ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Directory::Snapshot>>(directory_state));
+    const auto directory_revision =
+        *std::get<app::Annotated<core::Directory::Snapshot>>(directory_state).revision;
+    auto renamed = second.rename_directory(app::MutationId::generate(), directory.id, "Renamed",
+                                           directory_revision);
+    ASSERT_TRUE(std::holds_alternative<core::DirectoryMetadata>(
         std::get<app::MutationResponse<core::DirectoryMetadata>>(renamed).result));
+    auto stale = first.rename_directory(app::MutationId::generate(), directory.id, "Stale",
+                                        directory_revision);
+    EXPECT_EQ(std::get<app::MutationFailure>(
+                  std::get<app::MutationResponse<core::DirectoryMetadata>>(stale).result)
+                  .error.reason,
+              app::ErrorReason::RevisionConflict);
     auto root = second.browse(directory.id);
     ASSERT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(root));
     EXPECT_EQ(std::get<app::Annotated<app::BrowseResult>>(root).value.records.size(), 1u);
@@ -431,34 +441,35 @@ namespace {
 TEST_F(MetadataAccessIntegration, CheckAndRefreshUseExistingConnectionAndKeepBrowseCatalogOnly) {
   auto connection_session = connect();
   folio::test::BlockingFrontend connection(connection_session);
-  ASSERT_EQ(
-      std::get<app::ConsistencyCheckResult>(connection.check_consistency(core::RecordType::Memo)),
-      app::ConsistencyCheckResult::NoAnomalyDetected);
+  ASSERT_EQ(std::get<app::ConsistencyCheckResult>(
+                connection.check_consistency(core::RecordType::Document)),
+            app::ConsistencyCheckResult::NoAnomalyDetected);
   const auto old_path =
       paths.normal_root /
-      std::get<fs::path>(repository.locate_record(core::RecordType::Memo, memo.id()));
+      std::get<fs::path>(repository.locate_record(core::RecordType::Document, document.id()));
   fs::rename(old_path, old_path.parent_path() / "renamed.md");
-  auto loaded = connection.load_memo(memo.id());
+  auto loaded = connection.load_document(document.id());
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(loaded));
   EXPECT_EQ(std::get<app::ApplicationError>(loaded).reason, app::ErrorReason::StaleLocation);
-  auto browse = connection.browse(core::RecordType::Memo);
+  auto browse = connection.browse(core::RecordType::Document);
   ASSERT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(browse));
   EXPECT_EQ(std::get<app::Annotated<app::BrowseResult>>(browse).value.records.size(), 1u);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.refresh()));
-  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(
-      connection.load_memo(memo.id())));
-  std::ofstream(paths.normal_root / "memos" / "extra.txt") << "extra";
-  EXPECT_EQ(
-      std::get<app::ConsistencyCheckResult>(connection.check_consistency(core::RecordType::Memo)),
-      app::ConsistencyCheckResult::NoAnomalyDetected);
+  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(
+      connection.load_document(document.id())));
+  std::ofstream(paths.normal_root / "documents" / "extra.txt") << "extra";
+  EXPECT_EQ(std::get<app::ConsistencyCheckResult>(
+                connection.check_consistency(core::RecordType::Document)),
+            app::ConsistencyCheckResult::NoAnomalyDetected);
   // A second Frontend shares the session observation, even after Refresh and
   // external changes. Repeated navigation must not trigger another disk check.
   auto second_session = connect();
   folio::test::BlockingFrontend second(second_session);
-  EXPECT_EQ(std::get<app::ConsistencyCheckResult>(second.check_consistency(core::RecordType::Memo)),
-            app::ConsistencyCheckResult::NoAnomalyDetected);
+  EXPECT_EQ(
+      std::get<app::ConsistencyCheckResult>(second.check_consistency(core::RecordType::Document)),
+      app::ConsistencyCheckResult::NoAnomalyDetected);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.refresh(app::DirectoryScanScope{
-      app::DirectoryRef{core::RecordType::Memo}, app::RefreshTraversal::Immediate})));
+      app::DirectoryRef{core::RecordType::Document}, app::RefreshTraversal::Immediate})));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
 }
 } // namespace
@@ -479,25 +490,33 @@ TEST_F(MetadataAccessIntegration, PushReportsMetadataContentMembershipRefreshAnd
   };
   auto lock_event = [&](const app::PushNotification& value) {
     const auto* lock = std::get_if<app::EditLockChangeNotice>(&value);
-    return lock && lock->id == memo.id();
+    return lock && lock->id == document.id();
   };
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(editor->acquire_edit(memo.id())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(editor->acquire_edit(document.id())));
   EXPECT_TRUE(await(lock_event));
-  auto title_only = editor->update(app::MutationId::generate(), memo.id(),
-                                   app::MemoEditableFields{"New title", memo.content(), {}}, time);
-  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::MemoMetadata>>(title_only));
+  auto base_state = editor->load_document(document.id());
+  ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(base_state));
+  const auto initial_revision =
+      *std::get<app::Annotated<core::Document::Snapshot>>(base_state).revision;
+  auto title_only = editor->update(app::MutationId::generate(), document.id(),
+                                   app::DocumentEditableFields{"New title", document.content(), {}},
+                                   time, initial_revision);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DocumentMetadata>>(title_only));
   EXPECT_TRUE(await([&](const app::PushNotification& value) {
     const auto* record = std::get_if<app::RecordChangeNotice>(&value);
-    return record && record->id == memo.id() && record->metadata && !record->content;
+    return record && record->id == document.id() && record->metadata && !record->content;
   }));
-  auto body = editor->update(app::MutationId::generate(), memo.id(),
-                             app::MemoEditableFields{"New title", "Changed body", {}}, time);
-  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::MemoMetadata>>(body));
+  auto body =
+      editor->update(app::MutationId::generate(), document.id(),
+                     app::DocumentEditableFields{"New title", "Changed body", {}}, time,
+                     *std::get<app::MutationResponse<core::DocumentMetadata>>(title_only).revision);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DocumentMetadata>>(body));
   EXPECT_TRUE(await([&](const app::PushNotification& value) {
     const auto* record = std::get_if<app::RecordChangeNotice>(&value);
-    return record && record->id == memo.id() && record->metadata && record->content;
+    return record && record->id == document.id() && record->metadata && record->content;
   }));
-  auto directory = editor->create(app::MutationId::generate(), core::DirectoryKind::Memo, "Folder");
+  auto directory =
+      editor->create(app::MutationId::generate(), core::DirectoryKind::Document, "Folder");
   ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DirectoryMetadata>>(directory));
   auto metadata = std::get<core::DirectoryMetadata>(
       std::get<app::MutationResponse<core::DirectoryMetadata>>(directory).result);
@@ -505,20 +524,20 @@ TEST_F(MetadataAccessIntegration, PushReportsMetadataContentMembershipRefreshAnd
     const auto* catalog = std::get_if<app::CatalogChangeNotice>(&value);
     return catalog && !catalog->content;
   }));
-  auto moved = editor->move(app::MutationId::generate(), memo.id(), metadata.id, time);
+  auto moved = editor->move(app::MutationId::generate(), document.id(), metadata.id, time);
   ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::RecordMetadata>>(moved));
   EXPECT_TRUE(await([&](const app::PushNotification& value) {
     const auto* record = std::get_if<app::RecordChangeNotice>(&value);
-    return record && record->id == memo.id() && !record->content;
+    return record && record->id == document.id() && !record->content;
   }));
-  EXPECT_TRUE(std::holds_alternative<std::monostate>(editor->release_edit(memo.id())));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(editor->release_edit(document.id())));
   EXPECT_TRUE(await(lock_event));
-  EXPECT_TRUE(std::holds_alternative<std::monostate>(editor->acquire_edit(memo.id())));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(editor->acquire_edit(document.id())));
   EXPECT_TRUE(await(lock_event));
   editor.reset();
   editor_session.reset();
   EXPECT_TRUE(await(lock_event)); // Prompt cleanup, no unrelated editing request needed.
-  EXPECT_TRUE(std::holds_alternative<std::monostate>(viewer.acquire_edit(memo.id())));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(viewer.acquire_edit(document.id())));
   EXPECT_TRUE(await(lock_event)); // Initiator also receives its own invalidation.
   EXPECT_TRUE(std::holds_alternative<std::monostate>(
       viewer.refresh(app::DirectoryScanScope{metadata.id, app::RefreshTraversal::Immediate})));
@@ -536,11 +555,11 @@ TEST_F(MetadataAccessIntegration, RequestErrorsAreNotBroadcastAndReconnectDoesNo
   {
     auto editor_session = connect();
     folio::test::BlockingFrontend editor(editor_session);
-    auto missing = editor.load_memo(core::Id::generate());
+    auto missing = editor.load_document(core::Id::generate());
     ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(missing));
     EXPECT_FALSE(
         folio::test::wait_push_notifications(viewer, std::chrono::steady_clock::now() + 20ms));
-    EXPECT_TRUE(std::holds_alternative<std::monostate>(editor.acquire_edit(memo.id())));
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(editor.acquire_edit(document.id())));
     EXPECT_TRUE(
         folio::test::wait_push_notifications(viewer, std::chrono::steady_clock::now() + 3s));
     viewer.connection_session().take();
@@ -552,8 +571,8 @@ TEST_F(MetadataAccessIntegration, RequestErrorsAreNotBroadcastAndReconnectDoesNo
   EXPECT_FALSE(
       folio::test::wait_push_notifications(reconnected, std::chrono::steady_clock::now() + 20ms));
   EXPECT_TRUE(reconnected.connection_session().take().empty());
-  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Memo::Snapshot>>(
-      reconnected.load_memo(memo.id())));
+  EXPECT_TRUE(std::holds_alternative<folio::application::Annotated<core::Document::Snapshot>>(
+      reconnected.load_document(document.id())));
 }
 } // namespace
 
@@ -626,8 +645,8 @@ TEST_F(MetadataAccessIntegration, RetainedBrowserChildrenLoseParentContextSafely
   std::weak_ptr<BrowserPage> lifetime;
   {
     TuiShell shell(
-        {}, [] {}, default_color_scheme(),
-        std::make_shared<UiServices>(*queries, [] {}), BrowserPage::initial_location());
+        {}, [] {}, default_color_scheme(), std::make_shared<UiServices>(*queries, [] {}),
+        BrowserPage::initial_location());
     auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
     lifetime = page;
     auto location = shell.navigation_manager()->current_location();
@@ -657,11 +676,11 @@ TEST_F(MetadataAccessIntegration, HandleQueryNavigationDiscardsObsoleteCompletio
     return [] {};
   }));
   queries.select(core::RecordType::Log);
-  queries.select(core::RecordType::Memo);
+  queries.select(core::RecordType::Document);
   release.set_value();
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
-  queries.resume_pending(); // Submit Memo, then navigate before applying its result.
+  queries.resume_pending(); // Submit Document, then navigate before applying its result.
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   queries.select(core::RecordType::Todo);
   runtime.process_completion();
@@ -682,14 +701,19 @@ TEST_F(MetadataAccessIntegration, HandleRetainsPushUntilQueryCompletionThenReloa
   app::BackendConnectionHandle runtime(std::move(session), [] {});
   auto query_owner = std::make_shared<folio::tui::BrowserQueryController>(runtime);
   auto& queries = *query_owner;
-  queries.select(core::RecordType::Memo);
+  queries.select(core::RecordType::Document);
   // Do not consume completion yet. A separate session changes the Catalog.
   auto writer_session = connect();
   folio::test::BlockingFrontend writer(writer_session);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(writer.acquire_edit(memo.id())));
-  auto changed = writer.update(app::MutationId::generate(), memo.id(),
-                               app::MemoEditableFields{"new title", "body", {}}, time);
-  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::MemoMetadata>>(changed));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(writer.acquire_edit(document.id())));
+  auto base_state = writer.load_document(document.id());
+  ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(base_state));
+  const auto base_revision =
+      *std::get<app::Annotated<core::Document::Snapshot>>(base_state).revision;
+  auto changed =
+      writer.update(app::MutationId::generate(), document.id(),
+                    app::DocumentEditableFields{"new title", "body", {}}, time, base_revision);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::DocumentMetadata>>(changed));
   ASSERT_TRUE(transport->wait());
   auto work = runtime.take_pending_work();
   ASSERT_TRUE(work.completion);
@@ -704,7 +728,7 @@ TEST_F(MetadataAccessIntegration, HandleRetainsPushUntilQueryCompletionThenReloa
   const auto& records =
       std::get<app::Annotated<std::vector<core::RecordMetadata>>>(*queries.result()).value;
   ASSERT_EQ(records.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(records.front()).title, "new title");
+  EXPECT_EQ(std::get<core::DocumentMetadata>(records.front()).title, "new title");
   runtime.finish_requests();
 }
 
@@ -726,13 +750,13 @@ TEST_F(MetadataAccessIntegration, TypedHandleCallsDeliverResultsOnlyOnMainThread
   const auto main_thread = std::this_thread::get_id();
   bool applied = false;
   app::RecordQuery query;
-  query.type = core::RecordType::Memo;
+  query.type = core::RecordType::Document;
   ASSERT_TRUE(runtime.query_records(query, [&](auto result) {
     EXPECT_EQ(std::this_thread::get_id(), main_thread);
     const auto* records = std::get_if<app::Annotated<std::vector<core::RecordMetadata>>>(&result);
     ASSERT_NE(records, nullptr);
     ASSERT_EQ(records->value.size(), 1u);
-    EXPECT_EQ(std::get<core::MemoMetadata>(records->value.front()).id, memo.id());
+    EXPECT_EQ(std::get<core::DocumentMetadata>(records->value.front()).id, document.id());
     applied = true;
   }));
   EXPECT_FALSE(runtime.ping([](auto) { FAIL() << "Rejected request callback ran"; }));
@@ -741,7 +765,7 @@ TEST_F(MetadataAccessIntegration, TypedHandleCallsDeliverResultsOnlyOnMainThread
   runtime.process_completion();
   EXPECT_TRUE(applied);
   bool acquired = false;
-  ASSERT_TRUE(runtime.acquire_edit(memo.id(), [&](auto result) {
+  ASSERT_TRUE(runtime.acquire_edit(document.id(), [&](auto result) {
     EXPECT_EQ(std::this_thread::get_id(), main_thread);
     acquired = std::holds_alternative<std::monostate>(result);
   }));
@@ -755,14 +779,15 @@ TEST_F(MetadataAccessIntegration, BrowserCursorMovesBetweenRegionsWithoutActivat
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto query_owner = std::make_shared<folio::tui::BrowserQueryController>(runtime);
   auto& queries = *query_owner;
-  queries.select(core::RecordType::Memo);
+  queries.select(core::RecordType::Document);
   folio::tui::UiServices services(queries, [] {});
-  auto entries = std::dynamic_pointer_cast<folio::tui::MemosExplorer>(
-      folio::tui::Explorer::browser_anchor(folio::tui::BrowserKind::Memos).construct(&services));
+  auto entries = std::dynamic_pointer_cast<folio::tui::DocumentsExplorer>(
+      folio::tui::Explorer::browser_anchor(folio::tui::BrowserKind::Documents)
+          .construct(&services));
   auto tabs = std::make_shared<folio::tui::TopBar>(
       folio::tui::BrowserPage::top_bar_identity(),
       [](auto) { ADD_FAILURE() << "Cursor movement must not activate a module"; },
-      [] { return folio::tui::BrowserKind::Memos; });
+      [] { return folio::tui::BrowserKind::Documents; });
   auto page = ftxui::Container::Vertical({tabs, entries});
   EXPECT_FALSE(entries->Focusable());
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
@@ -796,32 +821,32 @@ TEST_F(MetadataAccessIntegration, BrowserRendersAndHandlesNavigationWhileRequest
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto query_owner = std::make_shared<folio::tui::BrowserQueryController>(runtime);
   auto& queries = *query_owner;
-  queries.select(core::RecordType::Memo);
+  queries.select(core::RecordType::Document);
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
   folio::tui::UiServices services(queries, [] {});
   int displayed = 1;
   ftxui::Components explorers;
-  for (auto kind : {folio::tui::BrowserKind::Logs, folio::tui::BrowserKind::Memos,
+  for (auto kind : {folio::tui::BrowserKind::Logs, folio::tui::BrowserKind::Documents,
                     folio::tui::BrowserKind::Todos})
     explorers.push_back(std::dynamic_pointer_cast<folio::tui::Explorer>(
         folio::tui::Explorer::browser_anchor(kind).construct(&services)));
   auto entries = ftxui::Container::Tab(std::move(explorers), &displayed);
-  folio::tui::BrowserKind active = folio::tui::BrowserKind::Memos;
+  folio::tui::BrowserKind active = folio::tui::BrowserKind::Documents;
   auto tabs = std::make_shared<folio::tui::TopBar>(
       folio::tui::BrowserPage::top_bar_identity(),
       [&](auto section) {
         active = section;
         displayed = static_cast<int>(section);
-        queries.select(section == folio::tui::BrowserKind::Logs    ? core::RecordType::Log
-                       : section == folio::tui::BrowserKind::Memos ? core::RecordType::Memo
-                                                                   : core::RecordType::Todo);
+        queries.select(section == folio::tui::BrowserKind::Logs        ? core::RecordType::Log
+                       : section == folio::tui::BrowserKind::Documents ? core::RecordType::Document
+                                                                       : core::RecordType::Todo);
       },
       [&] { return active; });
   auto page = ftxui::Container::Vertical({tabs, entries});
   ftxui::Screen initial(100, 24);
   ftxui::Render(initial, page->Render());
-  EXPECT_NE(initial.ToString().find("Long memo"), std::string::npos);
+  EXPECT_NE(initial.ToString().find("Long document"), std::string::npos);
 
   std::promise<void> release;
   auto released = release.get_future();
@@ -839,15 +864,15 @@ TEST_F(MetadataAccessIntegration, BrowserRendersAndHandlesNavigationWhileRequest
       runtime.finish_requests();
     }
   } gate{release, runtime};
-  queries.select(core::RecordType::Memo);
+  queries.select(core::RecordType::Document);
   EXPECT_TRUE(queries.loading());
   ftxui::Screen pending(100, 24);
   ftxui::Render(pending, page->Render());
-  EXPECT_EQ(pending.ToString().find("Long memo"), std::string::npos);
+  EXPECT_EQ(pending.ToString().find("Long document"), std::string::npos);
   EXPECT_NE(pending.ToString().find("NAME / TITLE"), std::string::npos);
   EXPECT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
   EXPECT_TRUE(page->OnEvent(ftxui::Event::Return));
-  EXPECT_EQ(queries.query_type(), core::RecordType::Memo);
+  EXPECT_EQ(queries.query_type(), core::RecordType::Document);
   EXPECT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
   EXPECT_TRUE(page->OnEvent(ftxui::Event::Return));
   EXPECT_EQ(queries.query_type(), core::RecordType::Todo);
@@ -878,30 +903,31 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   EXPECT_EQ(queries.query_type(), core::RecordType::Log);
   const auto browsers = browser->children({anchor, 1});
   ASSERT_EQ(browsers.size(), 3u);
-  EXPECT_EQ(Explorer::browser_kind(browsers[1].destination().back()), BrowserKind::Memos);
+  EXPECT_EQ(Explorer::browser_kind(browsers[1].destination().back()), BrowserKind::Documents);
   // Lookup must not construct or select a lazy Explorer.
   EXPECT_EQ(browser->resolve_child(browsers[1].destination().back(), {anchor, 1}), nullptr);
   EXPECT_EQ(browser->resolve_child(browsers[1].destination().back(), {anchor, 1}), nullptr);
   EXPECT_EQ(browser->active_browser(), BrowserKind::Logs);
   EXPECT_EQ(queries.query_type(), core::RecordType::Log);
   EXPECT_TRUE(browser->cross_targets({anchor, 1}).empty());
-  auto memos_location = browsers[1].destination();
+  auto documents_location = browsers[1].destination();
   EXPECT_THROW(navigation->cross(browsers[1]), std::logic_error);
   EXPECT_EQ(navigation->current_location(), anchor);
-  EXPECT_EQ(browser->resolve_child(navigation::Anchor{core::RecordType::Memo}, {anchor, 1}), nullptr);
+  EXPECT_EQ(browser->resolve_child(navigation::Anchor{core::RecordType::Document}, {anchor, 1}),
+            nullptr);
   EXPECT_EQ(navigation->up(), navigation::Result::Unchanged); // Page root is not visitable.
 
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
   EXPECT_EQ(browser->active_browser(), BrowserKind::Logs);
   EXPECT_EQ(navigation->history().size(), 1u);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
-  EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
-  EXPECT_EQ(navigation->current_location(), memos_location); // Exact Section Root.
-  EXPECT_EQ(queries.query_type(), core::RecordType::Memo);
+  EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
+  EXPECT_EQ(navigation->current_location(), documents_location); // Exact Section Root.
+  EXPECT_EQ(queries.query_type(), core::RecordType::Document);
   EXPECT_EQ(navigation->history_back(), navigation::Result::Unchanged);
   EXPECT_EQ(navigation->history_start(), anchor);
   EXPECT_EQ(navigation->history().front(), navigation->current_location());
-  // Initial Logs request may complete after switching. It must never populate Memos.
+  // Initial Logs request may complete after switching. It must never populate Documents.
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
   EXPECT_FALSE(queries.result());
@@ -909,19 +935,19 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
   queries.resume_pending();
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
-  ftxui::Screen memos(100, 24);
-  ftxui::Render(memos, browser->Render());
-  EXPECT_NE(memos.ToString().find("NAME / TITLE"), std::string::npos);
-  EXPECT_NE(memos.ToString().find("Long memo"), std::string::npos);
+  ftxui::Screen documents(100, 24);
+  ftxui::Render(documents, browser->Render());
+  EXPECT_NE(documents.ToString().find("NAME / TITLE"), std::string::npos);
+  EXPECT_NE(documents.ToString().find("Long document"), std::string::npos);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
   ASSERT_EQ(navigation->current_location().size(), 3u);
-  EXPECT_EQ(navigation->current_location().back().get_if<BrowsePosition>()->id, memo.id());
+  EXPECT_EQ(navigation->current_location().back().get_if<BrowsePosition>()->id, document.id());
   EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // One interaction layer -> TopBar.
   EXPECT_EQ(navigation->current_location().size(), 2u);
   ftxui::Screen returned(100, 24);
   ftxui::Render(returned, browser->Render());
-  EXPECT_NE(returned.ToString().find("[     MEMOS     ]"), std::string::npos);
-  EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
+  EXPECT_NE(returned.ToString().find("[     DOCUMENTS     ]"), std::string::npos);
+  EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
   EXPECT_FALSE(queries.loading()); // Up is presentation navigation, not another Query.
   const auto top_bar_location = navigation->current_location();
   const auto top_bar_history = navigation->history();
@@ -931,7 +957,7 @@ TEST_F(MetadataAccessIntegration, NavigationControlsActualBrowserAndRejectsStale
     EXPECT_EQ(navigation->current_location(), top_bar_location);
     EXPECT_EQ(navigation->history(), top_bar_history);
     EXPECT_EQ(navigation->history_cursor(), top_bar_history_cursor);
-    EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
+    EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
   }
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowDown));
   EXPECT_EQ(navigation->current_location().size(), 3u);
@@ -957,10 +983,11 @@ TEST_F(MetadataAccessIntegration, DenseExplorerListsKeepTopBarSeparatorAndColumn
                   time,
                   {std::chrono::year{2026} / 11 / 23, "UTC", {}},
                   core::Privacy::Normal};
-    core::Memo memo{"Sample Memo " + std::to_string(i), "", time};
+    core::Document document{"Sample Document " + std::to_string(i), "", time};
     core::Todo todo{"Sample Todo " + std::to_string(i), "", time};
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
-    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(memo.snapshot())));
+    ASSERT_TRUE(
+        std::holds_alternative<std::monostate>(repository.create_document(document.snapshot())));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
   }
   app::BackendConnectionHandle runtime(connect(), [] {});
@@ -976,7 +1003,7 @@ TEST_F(MetadataAccessIntegration, DenseExplorerListsKeepTopBarSeparatorAndColumn
     });
   };
   ASSERT_TRUE(complete());
-  for (auto kind : {BrowserKind::Logs, BrowserKind::Memos, BrowserKind::Todos}) {
+  for (auto kind : {BrowserKind::Logs, BrowserKind::Documents, BrowserKind::Todos}) {
     SCOPED_TRACE(static_cast<int>(kind));
     if (kind != BrowserKind::Logs) {
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
@@ -1000,15 +1027,15 @@ TEST_F(MetadataAccessIntegration, DenseExplorerListsKeepTopBarSeparatorAndColumn
 
 TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreservesTabCursor) {
   using namespace folio::tui;
-  core::Memo second{"Second memo", "body", time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(second.snapshot())));
+  core::Document second{"Second document", "body", time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(second.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto query_owner = std::make_shared<folio::tui::BrowserQueryController>(runtime);
   auto& queries = *query_owner;
   auto services = std::make_shared<UiServices>(queries, [] {});
   auto browser = BrowserPage::create(*services);
-  TuiShell shell(
-      browser, [] {}, default_color_scheme(), services);
+  TuiShell shell(browser, [] {}, default_color_scheme(), services);
   auto complete = [&] {
     if (!until([&] { return runtime.take_pending_work().completion; })) return false;
     runtime.process_completion();
@@ -1044,7 +1071,7 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   EXPECT_FALSE(browser->OnEvent(ftxui::Event::ArrowRight));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowUp));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
-  EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
+  EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
   // Top Bar cursor now targets Todos. Mouse activates Logs without moving it.
   ftxui::Screen before_mouse(100, 24);
   ftxui::Render(before_mouse, browser->Render());
@@ -1061,9 +1088,9 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
   ASSERT_TRUE(complete());
-  // Resume entered Memos content; Up exposes its Section Root on TopBar.
+  // Resume entered Documents content; Up exposes its Section Root on TopBar.
   ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape));
-  // Leave the TopBar cursor on Logs while Memos remains active.
+  // Leave the TopBar cursor on Logs while Documents remains active.
   if (queries.loading()) ASSERT_TRUE(complete());
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ftxui::Render(screen, browser->Render());
@@ -1071,23 +1098,27 @@ TEST_F(MetadataAccessIntegration, NavigationRestoresEntryCursorAndMousePreserves
   ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Highlighted entry -> TopBar.
   EXPECT_EQ(manager->current_location().size(), 2u);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
-  EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
+  EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
   // Tab returning from content follows the same rule as Escape.
   ASSERT_TRUE(shell.OnEvent(ftxui::Event::Escape));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowLeft));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Tab));
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::Return));
-  EXPECT_EQ(browser->active_browser(), BrowserKind::Memos);
+  EXPECT_EQ(browser->active_browser(), BrowserKind::Documents);
   runtime.finish_requests();
 }
 TEST_F(MetadataAccessIntegration, BrowserSectionRootsRespectExactResumeAndHistory) {
   using namespace folio::tui;
-  core::Log log{"Startup Log", "body", time, {std::chrono::year{2026} / 11 / 23, "UTC", {}},
+  core::Log log{"Startup Log",
+                "body",
+                time,
+                {std::chrono::year{2026} / 11 / 23, "UTC", {}},
                 core::Privacy::Normal};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
-  core::Memo second{"Second memo", "body", time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(second.snapshot())));
+  core::Document second{"Second document", "body", time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(second.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
   TuiShell shell(*queries, [] {}, [] {});
@@ -1129,7 +1160,7 @@ TEST_F(MetadataAccessIntegration, BrowserSectionRootsRespectExactResumeAndHistor
   ASSERT_EQ(manager->current_location().size(), 3u);
   ASSERT_EQ(manager->up(), navigation::Result::Changed);
   const navigation::Location root{navigation::description<BrowserPage>().anchor,
-                                  Explorer::browser_anchor(BrowserKind::Memos)};
+                                  Explorer::browser_anchor(BrowserKind::Documents)};
   ASSERT_EQ(manager->cross(actions.to(root, manager->current_location())),
             navigation::Result::Changed);
   ASSERT_TRUE(complete());
@@ -1144,7 +1175,7 @@ TEST_F(MetadataAccessIntegration, BrowserSectionRootsRespectExactResumeAndHistor
   EXPECT_FALSE(queries->loading());
   ftxui::Screen screen(100, 24);
   ftxui::Render(screen, page->Render());
-  EXPECT_NE(screen.ToString().find("[     MEMOS     ]"), std::string::npos);
+  EXPECT_NE(screen.ToString().find("[     DOCUMENTS     ]"), std::string::npos);
   EXPECT_EQ(manager->up(), navigation::Result::Unchanged); // No separate TopBar ancestor.
   ASSERT_EQ(manager->cross(
                 actions.to(root, manager->current_location(), navigation::EntryBehavior::Resume)),
@@ -1163,7 +1194,7 @@ TEST_F(MetadataAccessIntegration, BrowserSectionRootsRespectExactResumeAndHistor
   EXPECT_EQ(manager->current_location(),
             root); // Exact History ignores newer remembered descendants.
   ftxui::Render(screen, page->Render());
-  EXPECT_NE(screen.ToString().find("[     MEMOS     ]"), std::string::npos);
+  EXPECT_NE(screen.ToString().find("[     DOCUMENTS     ]"), std::string::npos);
   EXPECT_EQ(page->resolve_child(root.back(), {root, 1}), retained);
   ASSERT_EQ(manager->cross(
                 actions.to(root, manager->current_location(), navigation::EntryBehavior::Resume)),
@@ -1200,8 +1231,7 @@ TEST_F(MetadataAccessIntegration, RegisteredBrowserFactoryNeedsNoAncestorInstanc
 
   // Only now construct the visible composition, adopting the existing target.
   auto page = BrowserPage::create(services, prepared);
-  const navigation::Location location{navigation::Anchor::of<BrowserPage>(),
-                                      destination};
+  const navigation::Location location{navigation::Anchor::of<BrowserPage>(), destination};
   auto mounted = page->resolve_child(destination, {location, 1});
   ASSERT_NE(mounted, nullptr);
   EXPECT_EQ(mounted, prepared);
@@ -1242,9 +1272,9 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
     return result;
   }};
   const navigation::Location anchor{navigation::Anchor::of<BrowserPage>(),
-                                                                        Explorer::browser_anchor(BrowserKind::Logs).with_unit(logs)};
-  auto memos = anchor;
-  memos.back() = Explorer::browser_anchor(BrowserKind::Memos);
+                                    Explorer::browser_anchor(BrowserKind::Logs).with_unit(logs)};
+  auto documents = anchor;
+  documents.back() = Explorer::browser_anchor(BrowserKind::Documents);
 
   // Logic-only host double; destinations and their composition are real UI classes.
   class Host final : public navigation::INavigable {
@@ -1285,7 +1315,7 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
       page = BrowserPage::create(services, prepared);
       if (!page) throw std::logic_error("Empty page");
     }
-  } host(memos, events, services);
+  } host(documents, events, services);
   navigation::Manager manager(host, host.initial(anchor, logs), {}, &services);
   EXPECT_EQ(events, (std::vector<std::string>{"destination", "host"}));
   ASSERT_EQ(manager.cross(host.cross_targets({manager.current_location(), 0}).front()),
@@ -1296,7 +1326,7 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
   events.clear();
   fail = true;
   EXPECT_THROW(manager.history_back(), std::logic_error);
-  EXPECT_EQ(manager.current_location(), memos);
+  EXPECT_EQ(manager.current_location(), documents);
   EXPECT_EQ(manager.history_cursor(), 1u);
   EXPECT_EQ(host.page, nullptr);
   EXPECT_EQ(events, (std::vector<std::string>{"destination"}));
@@ -1304,7 +1334,7 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
   host.fail_host = true;
   events.clear();
   EXPECT_THROW(manager.history_back(), std::runtime_error);
-  EXPECT_EQ(manager.current_location(), memos);
+  EXPECT_EQ(manager.current_location(), documents);
   EXPECT_EQ(manager.history_cursor(), 1u);
   EXPECT_EQ(host.page, nullptr);
   EXPECT_TRUE(created.expired()); // A rejected destination has no retained owner.
@@ -1312,7 +1342,7 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
   host.fail_host = false;
   throw_factory = true;
   EXPECT_THROW(manager.history_back(), std::runtime_error);
-  EXPECT_EQ(manager.current_location(), memos);
+  EXPECT_EQ(manager.current_location(), documents);
   EXPECT_EQ(manager.history_cursor(), 1u);
   EXPECT_EQ(host.page, nullptr);
   throw_factory = false;
@@ -1321,12 +1351,12 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
   EXPECT_EQ(manager.current_location(), anchor);
   EXPECT_EQ(events, (std::vector<std::string>{"destination", "host"}));
   ASSERT_EQ(manager.history_forward(), navigation::Result::Changed);
-  EXPECT_EQ(manager.current_location(), memos);
+  EXPECT_EQ(manager.current_location(), documents);
   const auto before = events.size();
   EXPECT_EQ(manager.up(), navigation::Result::Unchanged); // Root has no visitable parent.
   ASSERT_EQ(manager.cross(host.switch_to(anchor, {manager.current_location(), 0})),
             navigation::Result::Changed);
-  ASSERT_EQ(manager.cross(host.switch_to(memos, {manager.current_location(), 0})),
+  ASSERT_EQ(manager.cross(host.switch_to(documents, {manager.current_location(), 0})),
             navigation::Result::Changed);
   EXPECT_EQ(events.size(), before); // Reuse the hosted child, not its factory.
   EXPECT_FALSE(queries.loading());
@@ -1335,12 +1365,13 @@ TEST_F(MetadataAccessIntegration, HistoryFactoryPrecedesHostingAndFailurePreserv
 
 TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpSelectsItAgain) {
   using namespace folio::tui;
-  core::Directory directory{core::DirectoryKind::Memo, "Research"};
+  core::Directory directory{core::DirectoryKind::Document, "Research"};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       repository.create_directory(directory.kind(), directory.snapshot())));
-  core::Memo member{"Inside Research", "body", time};
+  core::Document member{"Inside Research", "body", time};
   member.set_directory_id(directory.id(), time);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(member.snapshot())));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(member.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
   TuiShell shell(*queries, [] {}, [] {});
@@ -1386,7 +1417,7 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   EXPECT_TRUE(queries->directories().empty());
   auto result = std::get<app::Annotated<app::RecordMetadataList>>(*queries->result());
   ASSERT_EQ(result.value.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(result.value.front()).id, member.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(result.value.front()).id, member.id());
   auto section = std::dynamic_pointer_cast<Explorer>(explorer);
   ASSERT_TRUE(section);
   section->select_cursor();
@@ -1401,18 +1432,19 @@ TEST_F(MetadataAccessIntegration, ExplorerHighlightsDirectoryBeforeOpeningAndUpS
   ASSERT_TRUE(complete());
   ftxui::Render(selected, page->Render());
   EXPECT_EQ(manager->current_location(), highlighted); // Rendering does not redirect it.
-  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape)); // Parent's Directory row -> TopBar.
+  EXPECT_TRUE(shell.OnEvent(ftxui::Event::Escape));    // Parent's Directory row -> TopBar.
   EXPECT_EQ(manager->current_location().size(), 2u);
   ftxui::Render(selected, page->Render());
-  EXPECT_NE(selected.ToString().find("[     MEMOS     ]"), std::string::npos);
+  EXPECT_NE(selected.ToString().find("[     DOCUMENTS     ]"), std::string::npos);
   EXPECT_EQ(manager->history().size(), 1u);
   runtime.finish_requests();
 }
 
 TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRetainingTheSession) {
   using namespace folio::tui;
-  core::Memo second{"Second", "body", time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(second.snapshot())));
+  core::Document second{"Second", "body", time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(second.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
   auto state = std::make_shared<StatePreservation>();
@@ -1430,8 +1462,7 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
       });
     };
     {
-      TuiShell shell(
-          {}, [] {}, default_color_scheme(), services, initial);
+      TuiShell shell({}, [] {}, default_color_scheme(), services, initial);
       auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
       ASSERT_TRUE(complete());
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
@@ -1442,22 +1473,22 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowDown));
       for (const auto& anchor : shell.navigation_manager()->current_location())
         semantic.push_back(anchor.identity());
-      EXPECT_TRUE(state->empty<ExplorerState>(Explorer::browser_anchor(BrowserKind::Memos)
+      EXPECT_TRUE(state->empty<ExplorerState>(Explorer::browser_anchor(BrowserKind::Documents)
                                                   .unit())); // Live owner, not a synchronized copy.
     }
-    EXPECT_FALSE(state->empty<ExplorerState>(Explorer::browser_anchor(BrowserKind::Memos).unit()));
+    EXPECT_FALSE(
+        state->empty<ExplorerState>(Explorer::browser_anchor(BrowserKind::Documents).unit()));
     EXPECT_FALSE(state->empty<TopBarState>(BrowserPage::top_bar_identity()));
     {
       auto reconstructed = BrowserPage::create(*services);
       auto entry = navigation::Location{navigation::Anchor::of<BrowserPage>()};
       auto resumed = reconstructed->resume({entry, 1});
       ASSERT_TRUE(resumed);
-      EXPECT_EQ(resumed->back(), Explorer::browser_anchor(BrowserKind::Memos));
+      EXPECT_EQ(resumed->back(), Explorer::browser_anchor(BrowserKind::Documents));
       EXPECT_NE(dynamic_cast<IStatePreservable*>(reconstructed.get()), nullptr);
     }
     {
-      TuiShell shell(
-          {}, [] {}, default_color_scheme(), services, initial);
+      TuiShell shell({}, [] {}, default_color_scheme(), services, initial);
       auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
       ASSERT_TRUE(complete());
       ASSERT_TRUE(page->OnEvent(ftxui::Event::ArrowRight));
@@ -1468,10 +1499,10 @@ TEST_F(MetadataAccessIntegration, ExplorerSlotRestoresAfterDestructionWithoutRet
       auto resumed = page->resume({page_entry, 1});
       ASSERT_TRUE(resumed);
       ASSERT_EQ(resumed->size(), 2u);
-      EXPECT_EQ((*resumed)[1], Explorer::browser_anchor(BrowserKind::Memos));
+      EXPECT_EQ((*resumed)[1], Explorer::browser_anchor(BrowserKind::Documents));
       EXPECT_EQ(&shell.state_preservation(), state.get());
       EXPECT_TRUE(state->empty<ExplorerState>(
-          Explorer::browser_anchor(BrowserKind::Memos).unit())); // Reconstruction consumed it.
+          Explorer::browser_anchor(BrowserKind::Documents).unit())); // Reconstruction consumed it.
       ASSERT_TRUE(complete());
       EXPECT_EQ(shell.navigation_manager()->current_location(), semantic);
     }
@@ -1488,27 +1519,26 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
   for (const bool missing_directory : {false, true}) {
     auto state = std::make_shared<StatePreservation>();
     ExplorerState remembered;
-    remembered.last = {navigation::Anchor::of<BrowserPage>(),                        Explorer::browser_anchor(BrowserKind::Memos).identity()};
+    remembered.last = {navigation::Anchor::of<BrowserPage>(),
+                       Explorer::browser_anchor(BrowserKind::Documents).identity()};
     const auto missing = core::Id::generate();
     remembered.last.push_back(
-        navigation::Anchor{BrowsePosition{BrowserKind::Memos,
+        navigation::Anchor{BrowsePosition{BrowserKind::Documents,
                                           missing_directory ? BrowsePosition::Kind::DirectoryEntry
                                                             : BrowsePosition::Kind::RecordEntry,
                                           missing}});
     if (missing_directory)
       remembered.last.push_back(navigation::Anchor{
-          BrowsePosition{BrowserKind::Memos, BrowsePosition::Kind::Directory, missing}});
+          BrowsePosition{BrowserKind::Documents, BrowsePosition::Kind::Directory, missing}});
     for (std::size_t i = 2; i < remembered.last.size(); ++i)
       remembered.last[i] =
-          remembered.last[i].with_unit(*Explorer::browser_anchor(BrowserKind::Memos).unit());
+          remembered.last[i].with_unit(*Explorer::browser_anchor(BrowserKind::Documents).unit());
     const auto saved = remembered.last;
-    state->prepare<ExplorerState>(Explorer::browser_anchor(BrowserKind::Memos).unit());
-    state->preserve(Explorer::browser_anchor(BrowserKind::Memos).unit(), std::move(remembered));
+    state->prepare<ExplorerState>(Explorer::browser_anchor(BrowserKind::Documents).unit());
+    state->preserve(Explorer::browser_anchor(BrowserKind::Documents).unit(), std::move(remembered));
     auto services =
         std::make_shared<UiServices>(*queries, [] {}, default_color_scheme(), state, 100ms, 1s);
-    TuiShell shell(
-        {}, [] {}, default_color_scheme(), services,
-        BrowserPage::initial_location());
+    TuiShell shell({}, [] {}, default_color_scheme(), services, BrowserPage::initial_location());
     auto page = std::dynamic_pointer_cast<BrowserPage>(shell.page());
     auto complete = [&] {
       return until([&] {
@@ -1524,7 +1554,7 @@ TEST_F(MetadataAccessIntegration, MissingRememberedDestinationsFallBackWithinThe
     EXPECT_EQ(shell.navigation_manager()->current_location(), saved); // Not rejected while pending.
     ASSERT_TRUE(complete());
     EXPECT_EQ(shell.navigation_manager()->current_location().size(), 2u);
-    EXPECT_EQ(page->active_browser(), BrowserKind::Memos);
+    EXPECT_EQ(page->active_browser(), BrowserKind::Documents);
     EXPECT_FALSE(queries->directory());
   }
   runtime.finish_requests();
@@ -1555,7 +1585,7 @@ TEST_F(MetadataAccessIntegration, RecordViewerLoadsAndRestoresDrawerWithoutDisca
     }
   } host;
   host.page = page;
-  const app::RecordRef ref{core::RecordType::Memo, memo.id()};
+  const app::RecordRef ref{core::RecordType::Document, document.id()};
   const auto location = RecordPadPage::destination(ref);
   navigation::Manager manager(
       host, location, [&](const auto& path) { page->navigation_changed(path); }, &services);
@@ -1567,9 +1597,9 @@ TEST_F(MetadataAccessIntegration, RecordViewerLoadsAndRestoresDrawerWithoutDisca
   EXPECT_FALSE(page->alert_open());
   auto screen = ftxui::Screen(100, 24);
   ftxui::Render(screen, page->Render());
-  EXPECT_NE(screen.ToString().find("Long memo"), std::string::npos);
+  EXPECT_NE(screen.ToString().find("Long document"), std::string::npos);
   EXPECT_NE(screen.ToString().find("xxxxx"), std::string::npos);
-  auto other = RecordPadPage::destination({core::RecordType::Memo, core::Id::generate()});
+  auto other = RecordPadPage::destination({core::RecordType::Document, core::Id::generate()});
   manager.cross(host.push(other, {manager.current_location(), manager.current_location().size()}));
   manager.history_back();
   page->open_metadata();
@@ -1590,8 +1620,9 @@ TEST_F(MetadataAccessIntegration, RecordViewerLoadsAndRestoresDrawerWithoutDisca
 TEST_F(MetadataAccessIntegration, RecordCursorTargetsResolveWithoutTrackingLocalMovement) {
   using namespace folio::tui;
   using namespace ftxui;
-  core::Memo document{"Addressed title", "zero row\nfirst row\nsecond row\nlast row", time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  core::Document document{"Addressed title", "zero row\nfirst row\nsecond row\nlast row", time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(document.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   BrowserQueryController queries(runtime);
   UiServices services(queries, [] {});
@@ -1619,7 +1650,7 @@ TEST_F(MetadataAccessIntegration, RecordCursorTargetsResolveWithoutTrackingLocal
                           {navigation::HistoryEdit::Push, navigation::ForwardPolicy::Discard});
     }
   } host;
-  const app::RecordRef record{core::RecordType::Memo, document.id()};
+  const app::RecordRef record{core::RecordType::Document, document.id()};
   const auto body = RecordPadPage::destination(record, {RecordText::Area::Body, {1, 2}});
   navigation::Manager manager(
       host, body, [&](const auto& location) { host.page->navigation_changed(location); },
@@ -1705,12 +1736,12 @@ TEST_F(MetadataAccessIntegration, RecordLoadCanBeDeferredAndDestroyedPageAbandon
   using namespace folio::tui;
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
-  queries->select(core::RecordType::Memo);
+  queries->select(core::RecordType::Document);
   UiServices services(*queries, [] {});
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  const app::RecordRef ref{core::RecordType::Memo, memo.id()};
+  const app::RecordRef ref{core::RecordType::Document, document.id()};
   const auto root = RecordPadPage::destination(ref);
   const auto addressed = RecordPadPage::destination(ref, {RecordText::Area::Body, {2, 3}});
   page->navigation_changed(addressed);
@@ -1725,7 +1756,7 @@ TEST_F(MetadataAccessIntegration, RecordLoadCanBeDeferredAndDestroyedPageAbandon
   page.reset();
   page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Document, document.id()}));
   ASSERT_TRUE(page->loading());
   EXPECT_FALSE(page->snapshot());
   EXPECT_NO_THROW(runtime.process_completion());
@@ -1735,22 +1766,22 @@ TEST_F(MetadataAccessIntegration, RecordLoadCanBeDeferredAndDestroyedPageAbandon
   page->process_completion();
   EXPECT_FALSE(page->loading());
   ASSERT_TRUE(page->snapshot());
-  EXPECT_EQ(std::get<core::Memo::Snapshot>(*page->snapshot()).id, memo.id());
+  EXPECT_EQ(std::get<core::Document::Snapshot>(*page->snapshot()).common.id, document.id());
   runtime.finish_requests();
 }
 
 TEST_F(MetadataAccessIntegration, RecordPadRejectsObsoleteResultsAndUnrelatedInvalidations) {
   using namespace folio::tui;
-  core::Memo other{"Another Record", "Other source", time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(other.snapshot())));
+  core::Document other{"Another Record", "Other source", time};
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(other.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   BrowserQueryController queries(runtime);
   UiServices services(queries, [] {});
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, other.id()}));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Document, document.id()}));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Document, other.id()}));
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
   EXPECT_FALSE(page->snapshot());
@@ -1760,8 +1791,8 @@ TEST_F(MetadataAccessIntegration, RecordPadRejectsObsoleteResultsAndUnrelatedInv
   runtime.process_completion();
   page->process_completion();
   ASSERT_TRUE(page->snapshot());
-  EXPECT_EQ(std::get<core::Memo::Snapshot>(*page->snapshot()).id, other.id());
-  page->invalidate(memo.id());
+  EXPECT_EQ(std::get<core::Document::Snapshot>(*page->snapshot()).common.id, other.id());
+  page->invalidate(document.id());
   EXPECT_FALSE(page->loading());
   EXPECT_FALSE(page->stale());
   runtime.finish_requests();
@@ -1771,8 +1802,7 @@ TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistory
   using namespace folio::tui;
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
-  TuiShell shell(
-      *queries, [] {}, [] {}, default_color_scheme(), &runtime);
+  TuiShell shell(*queries, [] {}, [] {}, default_color_scheme(), &runtime);
   auto browser = std::dynamic_pointer_cast<BrowserPage>(shell.page());
   ASSERT_NE(browser, nullptr);
   ASSERT_TRUE(browser->OnEvent(ftxui::Event::ArrowRight));
@@ -1790,7 +1820,7 @@ TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistory
   auto record = std::dynamic_pointer_cast<RecordPadPage>(shell.page());
   ASSERT_NE(record, nullptr);
   EXPECT_EQ(shell.navigation_manager()->current_location(),
-            RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+            RecordPadPage::destination({core::RecordType::Document, document.id()}));
   ASSERT_TRUE(until([&] {
     if (runtime.take_pending_work().completion) {
       runtime.process_completion();
@@ -1812,7 +1842,7 @@ TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistory
   };
   EXPECT_EQ(row(viewer, 0), std::string(100, ' '));
   EXPECT_NE(row(viewer, 1).find("VIEW"), std::string::npos);
-  EXPECT_NE(row(viewer, 22).find("MEMO"), std::string::npos);
+  EXPECT_NE(row(viewer, 22).find("DOCUMENT"), std::string::npos);
   EXPECT_NE(row(viewer, 22).find("C-q Quit"), std::string::npos);
   EXPECT_EQ(row(viewer, 23), std::string(100, ' '));
   EXPECT_EQ(row(viewer, 22).find("[Info]"), std::string::npos);
@@ -1829,8 +1859,10 @@ TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistory
   for (const auto [width, height] : {std::pair{80, 24}, std::pair{120, 50}}) {
     ftxui::Screen drawer(width, height);
     ftxui::Render(drawer, shell.Render());
-    EXPECT_EQ(drawer.PixelAt(width - 2, 1).background_color, default_color_scheme().surface_container_high());
-    EXPECT_EQ(drawer.PixelAt(width - 2, height - 3).background_color, default_color_scheme().surface_container_high());
+    EXPECT_EQ(drawer.PixelAt(width - 2, 1).background_color,
+              default_color_scheme().surface_container_high());
+    EXPECT_EQ(drawer.PixelAt(width - 2, height - 3).background_color,
+              default_color_scheme().surface_container_high());
     EXPECT_EQ(row(drawer, 1).find("[Info]"), std::string::npos);
     EXPECT_EQ(row(drawer, 0), std::string(width, ' '));
     EXPECT_EQ(row(drawer, height - 1), std::string(width, ' '));
@@ -1840,7 +1872,7 @@ TEST_F(MetadataAccessIntegration, ExplorerActivationHostsRecordPadPageAndHistory
   EXPECT_EQ(shell.page(), browser);
   ftxui::Screen browser_screen(100, 24);
   ftxui::Render(browser_screen, shell.Render());
-  EXPECT_EQ(row(browser_screen, 22).find("MEMO"), std::string::npos);
+  EXPECT_EQ(row(browser_screen, 22).find("DOCUMENT"), std::string::npos);
   EXPECT_EQ(row(browser_screen, 22).find("[Info]"), std::string::npos);
   EXPECT_NE(row(browser_screen, 22).find("C-q Quit"), std::string::npos);
   EXPECT_EQ(shell.navigation_manager()->current_location(), source);
@@ -1858,7 +1890,7 @@ TEST_F(MetadataAccessIntegration, ViewerFailureAlertDismissalKeepsExactLocationA
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  auto location = RecordPadPage::destination({core::RecordType::Memo, core::Id::generate()});
+  auto location = RecordPadPage::destination({core::RecordType::Document, core::Id::generate()});
   page->navigation_changed(location);
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
@@ -1883,7 +1915,7 @@ TEST_F(MetadataAccessIntegration, LogAndTodoViewerUseDomainLayoutsAndResponsiveM
                 core::DateContext{std::chrono::year{2026} / 11 / 23, "UTC", {}},
                 core::Privacy::Normal};
   core::Todo todo{"Inspect engine", "# Raw notes", time};
-  todo.add_subtask("Inspect valve", time);
+  todo.add_checkbox("Inspect valve", time);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log.snapshot())));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
@@ -1925,8 +1957,9 @@ TEST_F(MetadataAccessIntegration, RecordReadingStateTransfersAcrossPageReconstru
   std::string body;
   for (int i = 0; i < 100; ++i)
     body += "Source line " + std::to_string(i) + "\n";
-  core::Memo document{"Reading position", body, time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  core::Document document{"Reading position", body, time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(document.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
   UiServices services(*queries, [] {});
@@ -1936,7 +1969,7 @@ TEST_F(MetadataAccessIntegration, RecordReadingStateTransfersAcrossPageReconstru
         navigation::description<RecordPadPage>().anchor.construct(&services));
   };
   auto page = create();
-  const auto location = RecordPadPage::destination({core::RecordType::Memo, document.id()});
+  const auto location = RecordPadPage::destination({core::RecordType::Document, document.id()});
   page->navigation_changed(location);
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
   runtime.process_completion();
@@ -1964,8 +1997,9 @@ TEST_F(MetadataAccessIntegration, RecordReadingPositionSurvivesReloadAfterVisiti
   std::string body;
   for (int i = 0; i < 100; ++i)
     body += "Saved line " + std::to_string(i) + "\n";
-  core::Memo document{"Saved position", body, time};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(document.snapshot())));
+  core::Document document{"Saved position", body, time};
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(document.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   BrowserQueryController queries(runtime);
   UiServices services(queries, [] {});
@@ -1985,14 +2019,15 @@ TEST_F(MetadataAccessIntegration, RecordReadingPositionSurvivesReloadAfterVisiti
       return !page->loading();
     });
   };
-  const auto location = RecordPadPage::destination({core::RecordType::Memo, document.id()});
+  const auto location = RecordPadPage::destination({core::RecordType::Document, document.id()});
   page->navigation_changed(location);
   ASSERT_TRUE(complete());
   page->OnEvent(ftxui::Event::End);
   ftxui::Screen before(100, 24);
   ftxui::Render(before, page->Render());
   EXPECT_NE(before.ToString().find("Saved line 99"), std::string::npos);
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  page->navigation_changed(
+      RecordPadPage::destination({core::RecordType::Document, this->document.id()}));
   ASSERT_TRUE(complete());
   // Exercise both retained and reconstructed instances across a fresh async Load.
   for (bool reconstruct : {false, true}) {
@@ -2009,7 +2044,8 @@ TEST_F(MetadataAccessIntegration, RecordReadingPositionSurvivesReloadAfterVisiti
     ftxui::Screen after(100, 24);
     ftxui::Render(after, page->Render());
     EXPECT_NE(after.ToString().find("Saved line 99"), std::string::npos);
-    page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+    page->navigation_changed(
+        RecordPadPage::destination({core::RecordType::Document, this->document.id()}));
     ASSERT_TRUE(complete());
   }
   runtime.finish_requests();
@@ -2023,7 +2059,7 @@ TEST_F(MetadataAccessIntegration, ViewerReloadFailurePreservesContentAndRestores
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+  page->navigation_changed(RecordPadPage::destination({core::RecordType::Document, document.id()}));
   auto complete = [&] {
     if (!until([&] { return runtime.take_pending_work().completion; })) return false;
     runtime.process_completion();
@@ -2033,7 +2069,7 @@ TEST_F(MetadataAccessIntegration, ViewerReloadFailurePreservesContentAndRestores
   ASSERT_TRUE(complete());
   page->OnEvent(ftxui::Event::Tab);
   auto focused = page->ActiveChild()->ActiveChild();
-  const auto locator = repository.locate_record(core::RecordType::Memo, memo.id());
+  const auto locator = repository.locate_record(core::RecordType::Document, document.id());
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   fs::remove(paths.normal_root / std::get<fs::path>(locator));
   page->invalidate();
@@ -2063,16 +2099,16 @@ TEST_F(MetadataAccessIntegration, ViewerExplainsMalformedDataAndStaleRecordIdent
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  const auto locator = repository.locate_record(core::RecordType::Memo, memo.id());
+  const auto locator = repository.locate_record(core::RecordType::Document, document.id());
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto path = paths.normal_root / std::get<fs::path>(locator);
   std::ifstream source(path);
   const std::string original{std::istreambuf_iterator<char>(source), {}};
   source.close();
   auto conflicting = original;
-  const auto id = conflicting.find(memo.id().to_string());
+  const auto id = conflicting.find(document.id().to_string());
   ASSERT_NE(id, std::string::npos);
-  conflicting.replace(id, memo.id().to_string().size(), core::Id::generate().to_string());
+  conflicting.replace(id, document.id().to_string().size(), core::Id::generate().to_string());
   // A mismatched ID at a Catalog locator is reported as StaleLocation by Access.
   for (const auto& [bytes, reason, title] :
        {std::tuple{std::string("malformed Record"), app::ErrorReason::InvalidData,
@@ -2080,7 +2116,8 @@ TEST_F(MetadataAccessIntegration, ViewerExplainsMalformedDataAndStaleRecordIdent
         std::tuple{conflicting, app::ErrorReason::StaleLocation,
                    "Record location is out of date"}}) {
     std::ofstream(path, std::ios::trunc) << bytes;
-    page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, memo.id()}));
+    page->navigation_changed(
+        RecordPadPage::destination({core::RecordType::Document, document.id()}));
     if (!page->loading()) page->invalidate();
     ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
     runtime.process_completion();
@@ -2110,7 +2147,7 @@ TEST_F(MetadataAccessIntegration,
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   for (const auto ref : {app::RecordRef{core::RecordType::Log, log.id()},
-                         app::RecordRef{core::RecordType::Memo, memo.id()},
+                         app::RecordRef{core::RecordType::Document, document.id()},
                          app::RecordRef{core::RecordType::Todo, todo.id()}}) {
     std::optional<app::RecordLoadResult> result;
     ASSERT_TRUE(app::load_record(runtime, ref, [&](auto value) { result = std::move(value); }));
@@ -2121,11 +2158,12 @@ TEST_F(MetadataAccessIntegration,
     ASSERT_TRUE(result);
     ASSERT_TRUE(std::holds_alternative<app::Annotated<app::RecordSnapshot>>(*result));
     const auto& loaded = std::get<app::Annotated<app::RecordSnapshot>>(*result);
-    EXPECT_EQ(std::visit([](const auto& snapshot) { return snapshot.id; }, loaded.value), ref.id);
+    EXPECT_EQ(std::visit([](const auto& snapshot) { return snapshot.common.id; }, loaded.value),
+              ref.id);
     EXPECT_EQ(loaded.value.index(), static_cast<std::size_t>(ref.type));
     EXPECT_FALSE(busy_callback);
   }
-  const app::RecordRef missing{core::RecordType::Memo, core::Id::generate()};
+  const app::RecordRef missing{core::RecordType::Document, core::Id::generate()};
   std::optional<app::RecordLoadResult> error;
   ASSERT_TRUE(app::load_record(runtime, missing, [&](auto result) { error = std::move(result); }));
   ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
@@ -2141,19 +2179,21 @@ TEST_F(MetadataAccessIntegration,
 
 TEST_F(MetadataAccessIntegration, RecordMetadataResolvesDirectoryNameThroughFrontend) {
   using namespace folio::tui;
-  core::Directory directory{core::DirectoryKind::Memo, "Research"};
+  core::Directory directory{core::DirectoryKind::Document, "Research"};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       repository.create_directory(directory.kind(), directory.snapshot())));
-  core::Memo member{"Directory member", "Body", time};
+  core::Document member{"Directory member", "Body", time};
   member.set_directory_id(directory.id(), time);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(member.snapshot())));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(repository.create_document(member.snapshot())));
   app::BackendConnectionHandle runtime(connect(), [] {});
   auto queries = std::make_shared<BrowserQueryController>(runtime);
   UiServices services(*queries, [] {});
   services.backend = &runtime;
   auto page = std::dynamic_pointer_cast<RecordPadPage>(
       navigation::description<RecordPadPage>().anchor.construct(&services));
-  page->navigation_changed(RecordPadPage::destination({core::RecordType::Memo, member.id()}, true));
+  page->navigation_changed(
+      RecordPadPage::destination({core::RecordType::Document, member.id()}, true));
   // Record Load then Directory Listing share the existing serial Frontend request facility.
   for (int request = 0; request < 2; ++request) {
     ASSERT_TRUE(until([&] { return runtime.take_pending_work().completion; }));
@@ -2166,4 +2206,89 @@ TEST_F(MetadataAccessIntegration, RecordMetadataResolvesDirectoryNameThroughFron
   EXPECT_EQ(screen.ToString().find(directory.id().to_string()), std::string::npos);
   EXPECT_EQ(screen.ToString().find(member.id().to_string()), std::string::npos);
   runtime.finish_requests();
+}
+
+TEST_F(MetadataAccessIntegration, PublicMoveAndTodoStatusHonorOptionalExpectedRevision) {
+  auto session = connect();
+  folio::test::BlockingFrontend frontend(session);
+  auto directory_result =
+      frontend.create(app::MutationId::generate(), core::DirectoryKind::Document, "Revision");
+  ASSERT_TRUE(
+      std::holds_alternative<app::MutationResponse<core::DirectoryMetadata>>(directory_result));
+  const auto directory = std::get<core::DirectoryMetadata>(
+      std::get<app::MutationResponse<core::DirectoryMetadata>>(directory_result).result);
+
+  auto document_result =
+      frontend.create(app::MutationId::generate(),
+                      app::DocumentEditableFields{"Strict Move", "body", {}}, time, time, {});
+  ASSERT_TRUE(
+      std::holds_alternative<app::MutationResponse<core::DocumentMetadata>>(document_result));
+  const auto document = std::get<core::DocumentMetadata>(
+      std::get<app::MutationResponse<core::DocumentMetadata>>(document_result).result);
+  auto initial_load = frontend.load_document(document.id);
+  ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(initial_load));
+  const auto base = *std::get<app::Annotated<core::Document::Snapshot>>(initial_load).revision;
+
+  const auto default_move =
+      frontend.move(app::MutationId::generate(), document.id, directory.id, time);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::RecordMetadata>>(default_move));
+  const auto& moved = std::get<app::MutationResponse<core::RecordMetadata>>(default_move);
+#ifdef _WIN32
+  ASSERT_TRUE(std::holds_alternative<app::MutationFailure>(moved.result));
+  EXPECT_EQ(std::get<app::MutationFailure>(moved.result).status,
+            app::AuthoritativeChangeStatus::Unknown);
+#else
+  ASSERT_TRUE(std::holds_alternative<core::RecordMetadata>(moved.result));
+#endif
+  ASSERT_TRUE(moved.revision);
+
+  const auto stale_move =
+      frontend.move(app::MutationId::generate(), document.id, std::nullopt, time, base);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::RecordMetadata>>(stale_move));
+  EXPECT_EQ(std::get<app::MutationFailure>(
+                std::get<app::MutationResponse<core::RecordMetadata>>(stale_move).result)
+                .error.reason,
+            app::ErrorReason::RevisionConflict);
+
+#ifndef _WIN32
+  const auto strict_move =
+      frontend.move(app::MutationId::generate(), document.id, std::nullopt, time, moved.revision);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::RecordMetadata>>(strict_move));
+  EXPECT_TRUE(std::holds_alternative<core::RecordMetadata>(
+      std::get<app::MutationResponse<core::RecordMetadata>>(strict_move).result));
+#endif
+
+  auto todo_result = frontend.create(
+      app::MutationId::generate(),
+      app::TodoEditableFields{
+          "Strict TODO", "notes", core::TodoStatus::Pending, core::TodoPriority::None, {}, {}, {}},
+      time, time, {});
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::TodoMetadata>>(todo_result));
+  const auto todo = std::get<core::TodoMetadata>(
+      std::get<app::MutationResponse<core::TodoMetadata>>(todo_result).result);
+  auto todo_load = frontend.load_todo(todo.id);
+  ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Todo::Snapshot>>(todo_load));
+  const auto todo_base = *std::get<app::Annotated<core::Todo::Snapshot>>(todo_load).revision;
+
+  const auto default_status = frontend.set_todo_status(app::MutationId::generate(), todo.id,
+                                                       core::TodoStatus::Completed, time);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::TodoMetadata>>(default_status));
+  const auto& status_response = std::get<app::MutationResponse<core::TodoMetadata>>(default_status);
+  ASSERT_TRUE(std::holds_alternative<core::TodoMetadata>(status_response.result));
+  ASSERT_TRUE(status_response.revision);
+
+  const auto stale_status = frontend.set_todo_status(app::MutationId::generate(), todo.id,
+                                                     core::TodoStatus::Pending, time, todo_base);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::TodoMetadata>>(stale_status));
+  EXPECT_EQ(std::get<app::MutationFailure>(
+                std::get<app::MutationResponse<core::TodoMetadata>>(stale_status).result)
+                .error.reason,
+            app::ErrorReason::RevisionConflict);
+
+  const auto strict_status =
+      frontend.set_todo_status(app::MutationId::generate(), todo.id, core::TodoStatus::Pending,
+                               time, status_response.revision);
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::TodoMetadata>>(strict_status));
+  EXPECT_TRUE(std::holds_alternative<core::TodoMetadata>(
+      std::get<app::MutationResponse<core::TodoMetadata>>(strict_status).result));
 }

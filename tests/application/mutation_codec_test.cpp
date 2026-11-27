@@ -23,7 +23,7 @@ app::MutationFailure failure(app::AuthoritativeChangeStatus status) {
            {app::ErrorAction::Dismiss}},
           status,
           {core::Id::generate(),
-           app::DirectoryRef{core::RecordType::Memo},
+           app::DirectoryRef{core::RecordType::Document},
            app::DirectoryRef{core::Id::generate()},
            {{app::MutationStep::CreateDestination, app::StepObservation::DurabilityConfirmed},
             {app::MutationStep::RemoveSource, app::StepObservation::NotCompleted}}}};
@@ -43,6 +43,15 @@ TEST(MutationCodec, ApprovedComponentsRoundTripEveryEnumAndStructuredEvidence) {
           app::StepObservation::Unknown})
       check_roundtrip(app::MutationStepEvidence{step, observation});
   check_roundtrip(app::MutationEvidence{core::Id::generate(), {}, {}, {}});
+}
+
+TEST(MutationCodec, DfFailureReasonsRoundTripAcrossTheApplicationBoundary) {
+  for (auto reason :
+       {app::ErrorReason::DependenciesChanged, app::ErrorReason::InvalidReservation,
+        app::ErrorReason::OwnershipInvalid, app::ErrorReason::UnsupportedCreationIntent}) {
+    check_roundtrip(app::ApplicationError{
+        app::ErrorCategory::InvalidRequest, reason, "failure", {app::ErrorAction::Dismiss}});
+  }
 }
 
 TEST(MutationCodec, ConfirmedEnvelopesPreserveSuccessFailureAndValidateIdentity) {
@@ -133,5 +142,27 @@ TEST(MutationCodec, NestedFailureFieldsAreStrictlyValidated) {
     o.via.array.ptr[2].via.array.ptr[3].via.array.ptr[0].via.array.ptr[1] = msgpack::object(99);
   });
   reject([](auto& o) { o.via.array.ptr[0].via.array.ptr[3] = msgpack::object(false); });
+}
+TEST(MutationCodec, RevisionBinaryIsExactlyThirtyTwoBytesAndSurvivesEnvelopes) {
+  const auto revision = app::entry_revision("documents", "synthetic authoritative bytes");
+  const auto bytes = std::get<std::string>(ipc::codec::encode(revision));
+  const auto decoded = ipc::codec::decode<app::Revision>(bytes);
+  ASSERT_TRUE(std::holds_alternative<app::Revision>(decoded));
+  EXPECT_EQ(std::get<app::Revision>(decoded), revision);
+  for (unsigned length : {0u, 31u, 33u}) {
+    msgpack::sbuffer buffer;
+    msgpack::packer<msgpack::sbuffer> packer{buffer};
+    const std::string payload(length, 'x');
+    packer.pack_bin(length);
+    packer.pack_bin_body(payload.data(), length);
+    EXPECT_TRUE(std::holds_alternative<ipc::IpcError>(
+        ipc::codec::decode<app::Revision>({buffer.data(), buffer.size()})));
+  }
+  app::MutationResponse<core::Id> response{app::MutationId::generate(), core::Id::generate(),
+                                           revision};
+  auto envelope = ipc::codec::decode<app::MutationResponse<core::Id>>(
+      std::get<std::string>(ipc::codec::encode(response)));
+  ASSERT_TRUE(std::holds_alternative<app::MutationResponse<core::Id>>(envelope));
+  EXPECT_EQ(std::get<app::MutationResponse<core::Id>>(envelope).revision, revision);
 }
 } // namespace

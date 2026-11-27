@@ -97,10 +97,10 @@ TEST(CoreCodecSamplesTest, GeneratesSerializedExamples) {
   ASSERT_FALSE(error) << error.message();
 
   const auto log_id = Id::parse("11111111-1111-4111-8111-111111111111");
-  const auto memo_id = Id::parse("22222222-2222-4222-8222-222222222222");
+  const auto document_id = Id::parse("22222222-2222-4222-8222-222222222222");
   const auto todo_id = Id::parse("33333333-3333-4333-8333-333333333333");
   const auto directory_id = Id::parse("44444444-4444-4444-8444-444444444444");
-  ASSERT_TRUE(log_id && memo_id && todo_id && directory_id);
+  ASSERT_TRUE(log_id && document_id && todo_id && directory_id);
   const TimestampContext created{
       Timestamp{std::chrono::seconds{1761436800} + std::chrono::milliseconds{123}}, "Asia/Shanghai",
       "上海"};
@@ -115,13 +115,13 @@ TEST(CoreCodecSamplesTest, GeneratesSerializedExamples) {
   const Log::Snapshot log{
       *log_id,           created, modified, "週末の記録", body, date, {{"旅行"}, {"café"}},
       Privacy::Protected};
-  const Memo::Snapshot memo{*memo_id,      created,        modified,
-                            "研究メモ",    body,           {{"ideas"}, {"読書"}},
-                            *directory_id, Privacy::Hidden};
+  const Document::Snapshot document{*document_id,  created,        modified,
+                                    "研究メモ",    body,           {{"ideas"}, {"読書"}},
+                                    *directory_id, Privacy::Hidden};
   ASSERT_NO_FATAL_FAILURE(export_markdown<Log>(
       "log.md", log, [](const auto& value) { return codec::log_snapshot_from_markdown(value); }));
-  ASSERT_NO_FATAL_FAILURE(export_markdown<Memo>("memo.md", memo, [](const auto& value) {
-    return codec::memo_snapshot_from_markdown(value);
+  ASSERT_NO_FATAL_FAILURE(export_markdown<Document>("document.md", document, [](const auto& value) {
+    return codec::document_snapshot_from_markdown(value);
   }));
 
   const Todo::Snapshot todo_date{*todo_id,
@@ -139,7 +139,7 @@ TEST(CoreCodecSamplesTest, GeneratesSerializedExamples) {
   todo_datetime.due_date = due_datetime;
   todo_datetime.status = TodoStatus::Completed;
   todo_datetime.priority = TodoPriority::Medium;
-  todo_datetime.privacy = Privacy::Protected;
+  todo_datetime.common.privacy = Privacy::Protected;
   const TimestampContext minimal_context{created.timestamp, "UTC", std::nullopt};
   const Todo::Snapshot minimal{*todo_id,
                                minimal_context,
@@ -153,7 +153,7 @@ TEST(CoreCodecSamplesTest, GeneratesSerializedExamples) {
                                Privacy::Normal,
                                {}};
   const auto minimal_table = codec::to_toml(minimal);
-  for (const auto* key : {"due", "directory_id", "subtasks"}) {
+  for (const auto* key : {"due", "directory_id", "checkboxes"}) {
     EXPECT_FALSE(minimal_table.contains(key));
   }
   ASSERT_NO_FATAL_FAILURE(export_toml<Todo>("todo-date.toml", todo_date, [](const auto& value) {
@@ -166,7 +166,8 @@ TEST(CoreCodecSamplesTest, GeneratesSerializedExamples) {
     return codec::todo_snapshot_from_toml(value);
   }));
   ASSERT_NO_FATAL_FAILURE(export_toml<Directory>(
-      "directory.toml", Directory::Snapshot{*directory_id, DirectoryKind::Memo, "研究資料 — café"},
+      "directory.toml",
+      Directory::Snapshot{*directory_id, DirectoryKind::Document, "研究資料 — café"},
       [](const toml::table& table) { return codec::directory_snapshot_from_toml(table); }));
 
   // A collection of embedded common values for inspection, not a storage schema.

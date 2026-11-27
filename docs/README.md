@@ -15,6 +15,13 @@ contract owners, code and verification.
 | [Principles](architecture/principles.md) | Concise contract/evidence navigation; not independent rule definitions |
 | [Decision register](architecture/decisions.md) | Accepted rationale, consequences and unresolved extensions |
 
+The accepted [Command System](architecture/command-system.md) owns Application
+execution. The [DF plan](development/plans/domain-foundation.md) and
+[Implementation Design](development/plans/domain-foundation-design.md) own its scope
+and concrete design. The [DF completion record](development/reports/df-completion.md)
+records formal acceptance on 2026-11-27, review closure and final verification;
+[current status](development/status.md#df-accepted) owns current capabilities and limits.
+
 ## Domain design
 
 The integrated domain specification defines conceptual requirements, not current
@@ -84,10 +91,11 @@ for cross-directory tasks; automatic discovery is not assumed verified.
   [Recovery](development/plans/recovery.md), [Vault](development/plans/vault.md),
   [Git Sync](development/plans/git-sync.md). Accepted direction is distinguished
   from open decisions; these are not implemented capabilities.
-- Historical reports: [Push verification](development/reports/push-notifications-verification.md), [failure-containment audit](development/reports/backend-failure-containment-audit.md),
-  [4.3a verification](development/reports/normal-mutations-verification.md),
-  [completed Phase 4 milestones](development/reports/phase-4-implementation.md),
-  [former document locations](development/reports/documentation-migration.md).
+- [DF completion](development/reports/df-completion.md): concise acceptance and
+  verification record for the completed Domain Foundation Work Package.
+- [Report retention policy](engineering/coding.md#development-report-retention):
+  temporary review material is consolidated or removed after durable knowledge and
+  open obligations reach their canonical owners; no report archive is maintained.
 
 ## Authority and status
 

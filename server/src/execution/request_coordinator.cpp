@@ -1,5 +1,6 @@
 #include "execution/request_coordinator.hpp"
 #include <stdexcept>
+#include <algorithm>
 #include <type_traits>
 
 namespace folio::application::internal {
@@ -11,9 +12,12 @@ std::size_t checked_workers(std::size_t workers) {
 std::size_t lane_index(RequestCoordinator::Lane lane) {
   return static_cast<std::size_t>(lane);
 }
+const ResourceSet& scheduling_resources(const RequestCoordinator::Plan& plan) {
+  return plan.resources.empty() ? plan.conflict_intent : plan.resources;
+}
 } // namespace
 RequestCoordinator::Plan RequestCoordinator::plan(const OperationRequest& request) {
-  return std::visit(
+  auto result = std::visit(
       [](const auto& operation) -> Plan {
         using T = std::decay_t<decltype(operation)>;
         if constexpr (std::is_same_v<T, RefreshRequest>) {
@@ -34,34 +38,16 @@ RequestCoordinator::Plan RequestCoordinator::plan(const OperationRequest& reques
               operation.scope);
           return {Lane::Maintenance, {}, false, std::move(key)};
         } else if constexpr (std::is_same_v<T, MutationRequest>) {
-          return std::visit(
-              [](const auto& value) -> Plan {
-                using M = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<M, CreateLogRequest> ||
-                              std::is_same_v<M, CreateMemoRequest> ||
-                              std::is_same_v<M, CreateTodoRequest> ||
-                              std::is_same_v<M, CreateDirectoryRequest>)
-                  return {Lane::Mutation, {}};
-                else if constexpr (std::is_same_v<M, UpdateLogRequest> ||
-                                   std::is_same_v<M, UpdateMemoRequest> ||
-                                   std::is_same_v<M, UpdateTodoRequest> ||
-                                   std::is_same_v<M, MoveMemoRequest> ||
-                                   std::is_same_v<M, MoveTodoRequest> ||
-                                   std::is_same_v<M, RenameDirectoryRequest> ||
-                                   std::is_same_v<M, SetTodoStatusRequest> ||
-                                   std::is_same_v<M, MoveRecordRequest>)
-                  return {Lane::Mutation, value.id.to_string()};
-                else
-                  static_assert(sizeof(M) == 0,
-                                "Define new mutation conflict scope before dispatch");
-              },
-              operation.payload);
+          // Save parsing and Move discovery run before exclusive protection.
+          // The runtime Process requests its checked mutation Reservation.
+          return {Lane::Query, {}};
         } else if constexpr (std::is_same_v<T, AcquireEditRequest> ||
                              std::is_same_v<T, ReleaseEditRequest>) {
           return {Lane::Control, operation.id.to_string()};
         } else if constexpr (std::is_same_v<T, LoadLogRequest> ||
-                             std::is_same_v<T, LoadMemoRequest> ||
-                             std::is_same_v<T, LoadTodoRequest>) {
+                             std::is_same_v<T, LoadDocumentRequest> ||
+                             std::is_same_v<T, LoadTodoRequest> ||
+                             std::is_same_v<T, LoadDirectoryRequest>) {
           return {Lane::Load, operation.id.to_string()};
         } else if constexpr (std::is_same_v<T, BrowseRequest> ||
                              std::is_same_v<T, QueryRecordsRequest> ||
@@ -72,38 +58,63 @@ RequestCoordinator::Plan RequestCoordinator::plan(const OperationRequest& reques
         }
       },
       request);
+  if (result.lane == Lane::Load && result.entry)
+    result.conflict_intent.push_back(entry_resource(*result.entry, ResourceAccess::Read));
+  if (const auto* mutation = std::get_if<MutationRequest>(&request)) {
+    const auto id = std::visit(
+        [](const auto& payload) -> std::optional<std::string> {
+          using T = std::decay_t<decltype(payload)>;
+          if constexpr (requires { payload.id; })
+            return payload.id.to_string();
+          else
+            return std::nullopt;
+        },
+        mutation->payload);
+    if (id) result.conflict_intent.push_back(entry_resource(*id, ResourceAccess::Write));
+  }
+  result.conflict_intent = normalize_resources(std::move(result.conflict_intent));
+  return result;
 }
 RequestCoordinator::RequestCoordinator(std::size_t capacity, std::size_t access_workers,
                                        std::function<void(std::exception_ptr)> fatal_error,
-                                       PrepareOperation prepare_operation,
-                                       ExecuteOperation execute_operation)
-    : prepare_operation_(std::move(prepare_operation)),
-      execute_operation_(std::move(execute_operation)), fatal_error_(std::move(fatal_error)),
-      capacity_(capacity), completed_([&] {
+                                       std::function<bool(RequestPurpose)> can_grant,
+                                       MakeCommand make_command,
+                                       std::shared_ptr<const InstructionContracts> contracts)
+    : make_command_(std::move(make_command)), fatal_error_(std::move(fatal_error)),
+      can_grant_(std::move(can_grant)), contracts_(std::move(contracts)), capacity_(capacity),
+      completed_([&] {
         std::vector<Work> result;
         result.reserve(capacity);
         return result;
       }()),
+      grants_([&] {
+        std::vector<std::shared_ptr<Grant>> grants;
+        grants.reserve(capacity);
+        return grants;
+      }()),
       access_workers_(checked_workers(access_workers)), access_(access_workers_),
-      coordination_([this] { coordinate(); }) {}
+      coordination_([this] { coordinate(); }) {
+  // grants_ is mutated only after admission; initialization precedes all admitted work.
+}
 std::shared_ptr<RequestCoordinator::Ticket>
 RequestCoordinator::admit_operation(OperationRequest request, Session session,
                                     std::shared_ptr<void> reservation,
                                     std::function<Result(OperationResponse, bool)> encode) {
-  const auto scheduling = prepare_operation_ ? plan(request) : Plan{};
+  if (!make_command_ || !contracts_) return {};
+  auto scheduling = plan(request);
   const bool mutation = std::holds_alternative<MutationRequest>(request);
-  return admit(scheduling,
-               [this, request = std::move(request), session = std::move(session),
-                reservation = std::move(reservation), encode = std::move(encode),
-                mutation]() mutable -> Action {
-                 auto action = prepare_operation_
-                                   ? prepare_operation_(std::move(request), session)
-                                   : OperationAction{[this, request = std::move(request), session] {
-                                       return execute_operation_(request, session);
-                                     }};
-                 return [action = std::move(action), reservation, encode = std::move(encode),
-                         mutation]() { return encode(action(), mutation); };
-               });
+  auto submission = command_submission(std::move(request), std::move(session));
+  auto program =
+      make_command_(CommandSubmission{std::move(submission.command), submission.context});
+  auto context = std::move(submission.context);
+  return submit<OperationResponse>(
+      std::move(scheduling), std::move(context), std::move(program),
+      [encode = std::move(encode), mutation,
+       reservation](ProcessCompletion<OperationResponse> completion) {
+        if (auto* error = std::get_if<ApplicationError>(&completion.business))
+          return encode(OperationResponse{std::move(*error)}, mutation);
+        return encode(std::get<OperationResponse>(std::move(completion.business)), mutation);
+      });
 }
 
 RequestCoordinator::~RequestCoordinator() {
@@ -116,6 +127,29 @@ std::shared_ptr<RequestCoordinator::Ticket> RequestCoordinator::admit(Action act
 }
 std::shared_ptr<RequestCoordinator::Ticket> RequestCoordinator::admit(Plan plan,
                                                                       Preparation prepare) {
+  return admit_work(std::move(plan), std::move(prepare));
+}
+std::shared_ptr<RequestCoordinator::Ticket>
+RequestCoordinator::admit_work(Plan plan, Preparation prepare,
+                               std::shared_ptr<ProcessJob> process) {
+  if (!process && plan.resources.empty()) {
+    if (plan.lane == Lane::Load && plan.entry)
+      plan.resources.push_back(entry_resource(*plan.entry, ResourceAccess::Read));
+    if (plan.lane == Lane::Mutation) {
+      plan.purpose = RequestPurpose::Mutation;
+      plan.resources.push_back(writer_permit());
+      if (plan.entry) plan.resources.push_back(entry_resource(*plan.entry, ResourceAccess::Write));
+    }
+    if (plan.lane == Lane::Maintenance) {
+      plan.purpose = plan.refresh ? RequestPurpose::Refresh : RequestPurpose::Check;
+      plan.resources.push_back(writer_permit());
+      plan.resources.push_back({{ResourceKind::Ownership, {}}, ResourceAccess::Write});
+    }
+  }
+  plan.resources = normalize_resources(std::move(plan.resources));
+  auto grant = std::make_shared<Grant>();
+  grant->resources = plan.resources;
+  if (process) process->grant = grant;
   auto ticket = std::make_shared<Ticket>();
   {
     std::lock_guard lock(mutex_);
@@ -142,7 +176,7 @@ std::shared_ptr<RequestCoordinator::Ticket> RequestCoordinator::admit(Plan plan,
     }
     auto execution = std::make_shared<Execution>();
     execution->subscribers.push_back({ticket, {}});
-    queue_.push_back({plan, std::move(prepare), execution});
+    queue_.push_back({plan, std::move(prepare), execution, std::move(grant), std::move(process)});
     if (plan.full_refresh) full_refresh_ = execution;
     if (plan.check_scope) checks_.emplace(*plan.check_scope, execution);
     ++outstanding_;
@@ -164,12 +198,44 @@ void RequestCoordinator::drain() {
   mutations_.drain();
 }
 
+std::shared_ptr<RequestCoordinator::Ticket>
+RequestCoordinator::admit_process(Plan plan, std::shared_ptr<ProcessState> state,
+                                  std::shared_ptr<void> owner, std::function<void()> resume,
+                                  std::function<bool()> done, Action complete) {
+  auto job = std::make_shared<ProcessJob>();
+  job->state = std::move(state);
+  job->state->system_failure = [this] {
+    std::lock_guard lock(mutex_);
+    return fatal_state_;
+  };
+  job->owner = std::move(owner);
+  job->resume = std::move(resume);
+  job->done = std::move(done);
+  job->complete = std::move(complete);
+  if (!plan.conflict_intent.empty()) {
+    job->conflict_grant = std::make_shared<Grant>();
+    job->conflict_grant->resources = plan.conflict_intent;
+  }
+  job->state->release = [this, weak = std::weak_ptr<ProcessJob>(job)] {
+    if (auto process = weak.lock()) {
+      {
+        std::lock_guard lock(mutex_);
+        release_grant(process->grant);
+        process->state->granted.clear();
+        process->state->slot = ProcessState::Slot::None;
+      }
+      changed_.notify_one();
+    }
+  };
+  return admit_work(std::move(plan), {}, std::move(job));
+}
+
 bool RequestCoordinator::eligible(std::size_t index) const {
-  const auto& plan = queue_[index].plan;
+  const auto& work = queue_[index];
+  const auto& plan = work.plan;
   const auto lane = plan.lane;
   if (lane == Lane::Control) return true;
-  const bool maintenance = lane == Lane::Maintenance;
-  const bool access = lane == Lane::Query || lane == Lane::Load || maintenance;
+  const bool access = lane == Lane::Query || lane == Lane::Load || lane == Lane::Maintenance;
   if (access) {
     if (active_[lane_index(Lane::Query)] + active_[lane_index(Lane::Load)] +
             active_[lane_index(Lane::Maintenance)] >=
@@ -177,44 +243,82 @@ bool RequestCoordinator::eligible(std::size_t index) const {
       return false;
   } else if (active_[lane_index(lane)] >= 1)
     return false;
-  if (maintenance) {
-    if (active_[lane_index(Lane::Mutation)] || active_[lane_index(Lane::Maintenance)]) return false;
-  }
-  if (lane == Lane::Mutation) {
-    if (active_[lane_index(Lane::Maintenance)]) return false;
-    for (const auto& pending : queue_)
-      if (pending.plan.refresh) return false;
-    // Preserve Mutation FIFO even when the first writer awaits an active reader.
-    for (std::size_t i = 0; i < index; ++i)
-      if (queue_[i].plan.lane == Lane::Mutation) return false;
-    return !plan.entry || !readers_.contains(*plan.entry);
-  }
-  if (lane == Lane::Load && plan.entry) {
-    if (writer_ == plan.entry) return false;
-    // Later readers cannot repeatedly overtake an earlier conflicting writer.
-    for (std::size_t i = 0; i < index; ++i)
-      if (queue_[i].plan.lane == Lane::Mutation && queue_[i].plan.entry == plan.entry) return false;
+  // Fatal waiters are resumed without a grant to unwind, never left suspended.
+  if (work.process && fatal_state_) return true;
+  for (const auto& grant : grants_)
+    if (grant->active && resource_conflict(scheduling_resources(plan), grant->resources))
+      return false;
+  const bool refresh_pending = std::any_of(
+      queue_.begin(), queue_.end(), [](const Work& pending) { return pending.plan.refresh; });
+  const bool writer = std::any_of(
+      scheduling_resources(plan).begin(), scheduling_resources(plan).end(),
+      [](const auto& resource) { return resource.key.kind == ResourceKind::WriterPermit; });
+  if (writer && refresh_pending && !plan.refresh) return false;
+  for (std::size_t i = 0; i < index; ++i) {
+    const auto& older = queue_[i].plan;
+    // A Refresh barrier precedes all ungranted non-Refresh writers, including older ones.
+    // Otherwise an older writer deferred by this Refresh would block its own releaser.
+    if (plan.refresh && !older.refresh) continue;
+    if (resource_conflict(scheduling_resources(plan), scheduling_resources(older))) return false;
   }
   return true;
 }
 void RequestCoordinator::reserve(const Work& work) {
   ++active_[lane_index(work.plan.lane)];
-  if (work.plan.lane == Lane::Load && work.plan.entry) ++readers_[*work.plan.entry];
-  if (work.plan.lane == Lane::Mutation) writer_ = work.plan.entry;
+  if (work.process && fatal_state_) {
+    work.process->state->fatal = fatal_state_;
+    work.process->state->slot = ProcessState::Slot::None;
+    return;
+  }
+  // Scheduler intent spans the worker segment, not only its current
+  // Reservation. This keeps an earlier writer ahead while it moves between
+  // discovery and final protection.
+  if (work.process && work.process->conflict_grant) {
+    work.process->conflict_grant->active = true;
+    grants_.push_back(work.process->conflict_grant);
+  }
+  work.grant->active = true;
+  grants_.push_back(work.grant);
+  if (work.process && work.process->state->slot == ProcessState::Slot::Pending) {
+    work.process->state->granted = work.grant->resources;
+    work.process->state->slot = ProcessState::Slot::Granted;
+  }
+}
+void RequestCoordinator::release_grant(const std::shared_ptr<Grant>& grant) {
+  if (!grant || !grant->active) return;
+  grant->active = false;
+  auto found = std::find(grants_.begin(), grants_.end(), grant);
+  if (found != grants_.end()) grants_.erase(found);
 }
 void RequestCoordinator::release(const Work& work) {
   --active_[lane_index(work.plan.lane)];
-  if (work.plan.lane == Lane::Load && work.plan.entry) {
-    const auto found = readers_.find(*work.plan.entry);
-    if (--found->second == 0) readers_.erase(found);
-  }
-  if (work.plan.lane == Lane::Mutation) writer_.reset();
+  release_grant(work.grant);
+  if (work.process) release_grant(work.process->conflict_grant);
 }
 void RequestCoordinator::execute(Work work, Action action) {
-  Result result;
+  Result result = Message{MessageKind::Response, {}};
   std::exception_ptr exception;
   try {
-    result = action();
+    if (work.process) {
+      if (work.process->state->slot == ProcessState::Slot::Granted && can_grant_ &&
+          !can_grant_(work.process->state->purpose)) {
+        work.process->state->release();
+        work.process->state->grant_error = ApplicationError{ErrorCategory::ApplicationUnavailable,
+                                                            ErrorReason::MetadataUnavailable,
+                                                            "Command is not currently permitted",
+                                                            {}};
+      }
+      // Check again on every segment, including a Process with no new grant.
+      if (!work.process->state->fatal)
+        work.process->state->fatal = work.process->state->system_failure();
+      work.process->resume();
+      if (work.process->state->fatal) std::rethrow_exception(work.process->state->fatal);
+      if (work.process->done())
+        result = work.process->complete();
+      else if (work.process->state->slot != ProcessState::Slot::Pending)
+        throw std::logic_error("Process suspended without a resource request");
+    } else
+      result = action();
   } catch (...) {
     exception = std::current_exception();
     if (fatal_error_) fatal_error_(exception);
@@ -227,6 +331,7 @@ void RequestCoordinator::execute(Work work, Action action) {
   work.prepare = {};
   {
     std::lock_guard lock(mutex_);
+    if (exception && !fatal_state_) fatal_state_ = exception;
     completed_.push_back(std::move(work));
   }
   changed_.notify_one();
@@ -247,7 +352,28 @@ void RequestCoordinator::coordinate() {
         auto finished = std::move(completed_.back());
         completed_.pop_back();
         release(finished);
+        if (finished.process && !finished.execution->exception && !finished.process->done()) {
+          auto& state = *finished.process->state;
+          finished.plan.resources = std::move(state.requested);
+          finished.plan.purpose = state.purpose;
+          finished.plan.refresh = state.purpose == RequestPurpose::Refresh;
+          finished.plan.lane =
+              state.purpose == RequestPurpose::Mutation ? Lane::Mutation
+              : state.purpose == RequestPurpose::Refresh || state.purpose == RequestPurpose::Check
+                  ? Lane::Maintenance
+                  : Lane::Load;
+          finished.grant->resources = finished.plan.resources;
+          finished.execution->executing = false;
+          // A suspended continuation retains its original queue age. Putting it
+          // behind work admitted after it would let a later Load overtake the
+          // writer that is between discovery and its final Reservation.
+          queue_.push_front(std::move(finished));
+          continue; // retain the same admission/tickets across all suspensions
+        }
         auto execution = std::move(finished.execution);
+        std::shared_ptr<const std::vector<AuthoritativeEffect>> effects;
+        if (finished.process)
+          effects = {finished.process->state, &finished.process->state->effects};
         if (finished.plan.full_refresh) full_refresh_.reset();
         outstanding_ -= execution->subscribers.size();
         if (finished.plan.check_scope) checks_.erase(*finished.plan.check_scope);
@@ -265,6 +391,7 @@ void RequestCoordinator::coordinate() {
             else
               subscriber.ticket->result = *execution->result;
             subscriber.ticket->exception = execution->exception;
+            subscriber.ticket->effects = effects;
             subscriber.ticket->stage = ExecutionStage::Finished;
           }
           subscriber.ticket->completed.request_stop();
@@ -274,10 +401,9 @@ void RequestCoordinator::coordinate() {
       }
       if (!accepting_ && outstanding_ == 0) return;
       // TODO(CONS-03): implement a coherent priority system here; Refresh must
-      // have highest priority, above Check even though both share Maintenance. Maintenance
-      // reservations make this an important follow-up, including future lower-priority Batch work
-      // and starvation. For now select ordinary eligible work, without a Check/Refresh priority
-      // branch. Pending Refresh still defers Mutations as an execution constraint.
+      // retain its progress barrier over ungranted ordinary writers and Checks.
+      // General priority, repeated-Refresh starvation and future Batch work remain open.
+      // Select the first request eligible under that barrier and conflict fairness.
       std::size_t index = 0;
       while (index < queue_.size() && !eligible(index))
         ++index;
@@ -301,7 +427,9 @@ void RequestCoordinator::coordinate() {
       const auto lane = work.plan.lane;
       const bool access = lane == Lane::Query || lane == Lane::Load || lane == Lane::Maintenance;
       Action action;
-      if (access) {
+      if (work.process) {
+        action = [] { return Result{Message{MessageKind::Response, {}}}; };
+      } else if (access) {
         action = [prepare = std::move(work.prepare)]() mutable {
           auto run = prepare();
           prepare = {};

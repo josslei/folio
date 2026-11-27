@@ -16,7 +16,7 @@ void LogContent::show(const core::Log::Snapshot& snapshot) {
     date_.replace(7, 1, " / ");
     date_.replace(4, 1, " / ");
   }
-  RecordText::source(snapshot.title, snapshot.content);
+  RecordText::source(snapshot.common.title, snapshot.content);
 }
 ftxui::Element LogContent::OnRender() {
   using namespace ftxui;

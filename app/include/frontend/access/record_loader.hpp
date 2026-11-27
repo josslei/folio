@@ -2,14 +2,14 @@
 #include "frontend/access/record_ref.hpp"
 #include <folio/application/error.hpp>
 #include <folio/core/log.hpp>
-#include <folio/core/memo.hpp>
+#include <folio/core/document.hpp>
 #include <folio/core/todo.hpp>
 #include <functional>
 #include <variant>
 namespace folio::application {
 class BackendConnectionHandle;
 using RecordSnapshot =
-    std::variant<core::Log::Snapshot, core::Memo::Snapshot, core::Todo::Snapshot>;
+    std::variant<core::Log::Snapshot, core::Document::Snapshot, core::Todo::Snapshot>;
 using RecordLoadResult = AccessResult<Annotated<RecordSnapshot>>;
 using RecordLoadCallback = std::function<void(RecordLoadResult)>;
 /// Submit one typed Record Load through the Frontend connection. Main-thread only.

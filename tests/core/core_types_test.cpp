@@ -15,24 +15,24 @@ using folio::core::DirectoryKind;
 using folio::core::Id;
 
 TEST(DirectoryTest, GeneratesDistinctIdsForNewDirectories) {
-  const Directory first(DirectoryKind::Memo, "Notes");
+  const Directory first(DirectoryKind::Document, "Notes");
   const Directory second(DirectoryKind::Todo, "Tasks");
 
   EXPECT_NE(first.id(), second.id());
   EXPECT_TRUE(Id::parse(first.id().to_string()).has_value());
   EXPECT_TRUE(Id::parse(second.id().to_string()).has_value());
-  EXPECT_EQ(first.kind(), DirectoryKind::Memo);
+  EXPECT_EQ(first.kind(), DirectoryKind::Document);
   EXPECT_EQ(second.kind(), DirectoryKind::Todo);
 }
 
 TEST(DirectoryTest, RenamingPreservesIdentityAndUtf8Name) {
-  Directory directory(DirectoryKind::Memo, "Notes");
+  Directory directory(DirectoryKind::Document, "Notes");
   const Id original_id = directory.id();
 
   directory.set_name("Caf\u00e9");
 
   EXPECT_EQ(directory.id(), original_id);
-  EXPECT_EQ(directory.kind(), DirectoryKind::Memo);
+  EXPECT_EQ(directory.kind(), DirectoryKind::Document);
   EXPECT_EQ(directory.name(), "Caf\u00e9");
 }
 
@@ -57,7 +57,7 @@ TEST(DirectoryTest, SnapshotRestorePreservesIdentityAndName) {
 TEST(DirectoryTest, RejectsInvalidKindAtCreationAndRestore) {
   const auto invalid = static_cast<DirectoryKind>(99);
   EXPECT_THROW((void)Directory(invalid, "Invalid"), std::invalid_argument);
-  auto snapshot = Directory(DirectoryKind::Memo, "Valid").snapshot();
+  auto snapshot = Directory(DirectoryKind::Document, "Valid").snapshot();
   snapshot.kind = invalid;
   EXPECT_THROW((void)Directory::restore(snapshot), std::invalid_argument);
 }

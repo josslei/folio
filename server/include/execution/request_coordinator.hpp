@@ -3,6 +3,7 @@
 #include <folio/ipc/ipc.hpp>
 #include <folio/ipc/application_protocol.hpp>
 #include "execution/execution_pool.hpp"
+#include "execution/process.hpp"
 #include "ipc/connection_session.hpp"
 #include <array>
 #include <map>
@@ -20,12 +21,10 @@ namespace folio::application::internal {
 /// Session-only admission and execution coordination, not Recovery or a receipt.
 /// One short coordination thread dispatches bounded workers; IPC only admits/delivers.
 class RequestCoordinator {
+  struct ProcessJob;
+
 public:
-  using OperationAction = std::function<OperationResponse()>;
-  using PrepareOperation = std::function<OperationAction(OperationRequest, Session)>;
-  /// Serialized execution adapter for callers without separate preparation.
-  using ExecuteOperation =
-      std::function<OperationResponse(const OperationRequest&, const Session&)>;
+  using MakeCommand = std::function<CommandProgram<OperationResponse>(CommandSubmission)>;
   using Result = core::Result<Message, IpcError>;
   using Action = std::function<Result()>;
   using Preparation = std::function<Action()>;
@@ -37,6 +36,11 @@ public:
     std::optional<std::string> check_scope; // pending/running duplicate identity
     // Operation identity is distinct from lane/reservations and future priority.
     bool refresh = false; // pending Refresh defers new Mutations; Check does not
+    ResourceSet resources;
+    RequestPurpose purpose = RequestPurpose::Access;
+    // Scheduling fairness only. This never grants access or satisfies an
+    // instruction; the Process still acquires a real Reservation before work.
+    ResourceSet conflict_intent;
   };
   /// Scheduling requirements only; no Catalog lookup or business validation.
   static Plan plan(const OperationRequest& request);
@@ -53,6 +57,7 @@ public:
     ExecutionStage stage = ExecutionStage::Queued;
     std::optional<Result> result;
     std::exception_ptr exception;
+    std::shared_ptr<const std::vector<AuthoritativeEffect>> effects;
   };
 
   /// Starts coordination, a shared bounded Access pool and one writer.
@@ -62,16 +67,52 @@ public:
   /// The sink is called without queue locks; its target must outlive drained work.
   explicit RequestCoordinator(std::size_t capacity, std::size_t access_workers = 4,
                               std::function<void(std::exception_ptr)> fatal_error = {},
-                              PrepareOperation prepare_operation = {},
-                              ExecuteOperation execute_operation = {});
+                              std::function<bool(RequestPurpose)> can_grant = {},
+                              MakeCommand make_command = {},
+                              std::shared_ptr<const InstructionContracts> contracts = {});
   ~RequestCoordinator();
   RequestCoordinator(const RequestCoordinator&) = delete;
+
+private:
+  friend class TestRequestCoordinator;
+  friend struct HandlerTestAccess;
+  // Generic callback admission is a scheduler-test seam, not a production business API.
   // nullptr means rejected before acceptance. Capacity includes the active job.
   std::shared_ptr<Ticket> admit(Action action);
   /// Access preparation and execution run on the same Access worker after reservation.
   /// Mutation protection is prepared on coordination before dispatch; Control stays there.
   /// Neither callback runs under queue/ticket locks. Accepted captures survive disconnect.
   std::shared_ptr<Ticket> admit(Plan plan, Preparation prepare);
+
+public:
+  template <class T, class Sink>
+  std::shared_ptr<Ticket> submit(Plan plan, ExecutionContext context, CommandProgram<T> program,
+                                 Sink sink) {
+    struct Owner {
+      std::shared_ptr<ProcessState> state = std::make_shared<ProcessState>();
+      ProcessEnvironment environment;
+      Process<T> process;
+      explicit Owner(CommandProgram<T> command, ExecutionContext execution,
+                     std::shared_ptr<const InstructionContracts> contracts)
+          : environment(*state, std::move(execution), std::move(contracts)),
+            process(run_command_program(std::move(command), environment)) {
+        state->effects.reserve(64);
+        state->requested.reserve(32);
+        state->granted.reserve(32);
+        process.frame().promise().state = state.get();
+        state->current = process.frame();
+      }
+    };
+    auto owner = std::make_shared<Owner>(std::move(program), std::move(context), contracts_);
+    return admit_process(
+        std::move(plan), owner->state, owner, [owner] { owner->state->current.resume(); },
+        [owner] { return owner->process.frame().done(); },
+        [owner, sink = std::move(sink)]() mutable -> Result {
+          auto& result = owner->process.frame().promise().result;
+          if (!result) throw std::logic_error("Command interpreter returned no result");
+          return sink(ProcessCompletion<T>{std::move(*result), owner->state->effects});
+        });
+  }
   /// Admit decoded work; operation preparation belongs to scheduling, encoding to IPC.
   /// Retains session and resource reservations even if the originating peer disconnects.
   std::shared_ptr<Ticket> admit_operation(OperationRequest request, Session session,
@@ -89,6 +130,23 @@ public:
   void drain();
 
 private:
+  struct Grant {
+    ResourceSet resources;
+    bool active = false;
+  };
+  struct ProcessJob {
+    std::shared_ptr<ProcessState> state;
+    std::shared_ptr<void> owner;
+    std::function<void()> resume;
+    std::function<bool()> done;
+    Action complete;
+    std::shared_ptr<Grant> grant;
+    std::shared_ptr<Grant> conflict_grant;
+  };
+  std::shared_ptr<Ticket> admit_process(Plan, std::shared_ptr<ProcessState>, std::shared_ptr<void>,
+                                        std::function<void()>, std::function<bool()>, Action);
+  std::shared_ptr<Ticket> admit_work(Plan, Preparation, std::shared_ptr<ProcessJob> = {});
+  void release_grant(const std::shared_ptr<Grant>&);
   struct Subscriber {
     std::shared_ptr<Ticket> ticket;
     // Retains each admitted request's session/resource captures until completion.
@@ -104,6 +162,8 @@ private:
     Plan plan;
     Preparation prepare;
     std::shared_ptr<Execution> execution;
+    std::shared_ptr<Grant> grant;
+    std::shared_ptr<ProcessJob> process;
   };
   /// Coordination thread: consume completions, reserve eligible work and prepare dispatch.
   void coordinate();
@@ -115,9 +175,10 @@ private:
   void reserve(const Work& work);
   /// Coordination thread only, with mutex_ held, after execution and protection cleanup.
   void release(const Work& work);
-  const PrepareOperation prepare_operation_;
-  const ExecuteOperation execute_operation_;
+  const MakeCommand make_command_;
   const std::function<void(std::exception_ptr)> fatal_error_;
+  const std::function<bool(RequestPurpose)> can_grant_;
+  const std::shared_ptr<const InstructionContracts> contracts_;
   const std::size_t capacity_;
   /// Protects queue_, completed_, full_refresh_, checks_, Execution subscriber lists/stages,
   /// outstanding_ and accepting_. IpcServer may enter admission
@@ -132,8 +193,8 @@ private:
   std::map<std::string, std::weak_ptr<Execution>> checks_;
   // The coordination thread alone owns lane counts and Entry reservations.
   std::array<std::size_t, 5> active_{};
-  std::map<std::string, std::size_t> readers_;
-  std::optional<std::string> writer_;
+  std::vector<std::shared_ptr<Grant>> grants_;
+  std::exception_ptr fatal_state_;
   const std::size_t access_workers_;
   ExecutionPool access_;
   ExecutionPool mutations_{1};

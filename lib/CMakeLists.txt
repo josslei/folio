@@ -10,8 +10,10 @@ add_library(folio_shared STATIC
   src/core/directory.cpp
   src/core/id.cpp
   src/core/log.cpp
-  src/core/memo.cpp
+  src/core/document.cpp
   src/core/todo.cpp
+  src/content/semantic_parser.cpp
+  src/core/ownership.cpp
   src/core/types.cpp
   src/core/version.cpp
   src/config/configuration.cpp
@@ -19,6 +21,7 @@ add_library(folio_shared STATIC
   src/io/filesystem.cpp
   src/io/path.cpp
   src/ipc/ipc.cpp
+  src/application/revision.cpp
   src/application/mutation.cpp
   src/ipc/message_transport.cpp
 )
@@ -33,7 +36,7 @@ target_compile_definitions(folio_shared PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_
 # Shared codec headers are implementation-facing module interfaces; consumers
 # compiling their templates need MessagePack's include usage requirements.
 target_link_libraries(folio_shared PUBLIC spdlog::spdlog msgpack-cxx
-  PRIVATE folio_sodium tomlplusplus::tomlplusplus stduuid)
+  PRIVATE folio_sodium tomlplusplus::tomlplusplus stduuid cmark)
 target_link_libraries(folio_shared PRIVATE Threads::Threads)
 if(WIN32)
   target_link_libraries(folio_shared PRIVATE shell32 ole32 advapi32)

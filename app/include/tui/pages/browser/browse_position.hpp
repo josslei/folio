@@ -3,7 +3,7 @@
 
 namespace folio::tui {
 /// Browser presentation/query context; static navigation uses the UI class type.
-enum class BrowserKind { Logs, Memos, Todos };
+enum class BrowserKind { Logs, Documents, Todos };
 /// Explorer-owned virtual positions distinguish an opened Directory scope from
 /// a highlighted entry in its parent list. No object is allocated per position.
 struct BrowsePosition {

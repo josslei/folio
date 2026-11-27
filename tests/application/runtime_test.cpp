@@ -1,3 +1,4 @@
+#include "instruction_test_access.hpp"
 #include "push_fixture.hpp"
 #include "execution/request_coordinator.hpp"
 #include "ipc/ipc_server.hpp"
@@ -19,12 +20,12 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
 TEST(RequestCoordinator, SharedSequenceCapacityAndDrainSurviveLostDelivery) {
-  ipc::RequestCoordinator coordinator(2);
+  ipc::TestRequestCoordinator coordinator(2);
   std::promise<void> started, release;
   auto gate = release.get_future().share();
   std::mutex mutex;
   std::vector<int> executed;
-  auto first = coordinator.admit([&]() -> ipc::RequestCoordinator::Result {
+  auto first = coordinator.admit([&]() -> ipc::TestRequestCoordinator::Result {
     started.set_value();
     gate.wait();
     std::lock_guard lock(mutex);
@@ -33,13 +34,13 @@ TEST(RequestCoordinator, SharedSequenceCapacityAndDrainSurviveLostDelivery) {
   });
   ASSERT_TRUE(first);
   started.get_future().wait();
-  auto second = coordinator.admit([&]() -> ipc::RequestCoordinator::Result {
+  auto second = coordinator.admit([&]() -> ipc::TestRequestCoordinator::Result {
     std::lock_guard lock(mutex);
     executed.push_back(2);
     return ipc::Message{ipc::MessageKind::Response, {}};
   });
   EXPECT_TRUE(second);
-  EXPECT_FALSE(coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  EXPECT_FALSE(coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     return ipc::Message{ipc::MessageKind::Response, {}};
   }));
   first.reset(); // Loss of a delivery owner does not retract accepted work.
@@ -53,11 +54,11 @@ TEST(RequestCoordinator, SharedSequenceCapacityAndDrainSurviveLostDelivery) {
 }
 
 TEST(RequestCoordinator, ExceptionalExecutionDoesNotDropFollowingAcceptedWork) {
-  ipc::RequestCoordinator coordinator(2);
-  auto failed = coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  ipc::TestRequestCoordinator coordinator(2);
+  auto failed = coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     throw std::runtime_error("synthetic operation exception");
   });
-  auto following = coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  auto following = coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     return ipc::Message{ipc::MessageKind::Response, {}};
   });
   coordinator.drain();
@@ -69,22 +70,22 @@ TEST(RequestCoordinator, ExceptionalExecutionDoesNotDropFollowingAcceptedWork) {
 }
 
 TEST(RequestCoordinator, DrainCollectsMultipleFailuresAndStillCompletesFollowingWork) {
-  ipc::RequestCoordinator coordinator(4);
+  ipc::TestRequestCoordinator coordinator(4);
   std::promise<void> started, release;
   auto gate = release.get_future().share();
-  auto first = coordinator.admit([&]() -> ipc::RequestCoordinator::Result {
+  auto first = coordinator.admit([&]() -> ipc::TestRequestCoordinator::Result {
     started.set_value();
     gate.wait();
     throw std::runtime_error("first synthetic failure");
   });
   started.get_future().wait();
-  auto second = coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  auto second = coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     throw std::logic_error("second synthetic failure");
   });
-  auto third = coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  auto third = coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     return ipc::IpcError{ipc::IpcErrorCode::IoError, "synthetic returned error"};
   });
-  auto last = coordinator.admit([]() -> ipc::RequestCoordinator::Result {
+  auto last = coordinator.admit([]() -> ipc::TestRequestCoordinator::Result {
     return ipc::Message{ipc::MessageKind::Response, {}};
   });
   release.set_value();
@@ -93,7 +94,7 @@ TEST(RequestCoordinator, DrainCollectsMultipleFailuresAndStillCompletesFollowing
   for (const auto& ticket : {first, second, third, last}) {
     ASSERT_TRUE(ticket);
     EXPECT_TRUE(ticket->completed.stop_requested());
-    EXPECT_EQ(ticket->stage, ipc::RequestCoordinator::ExecutionStage::Finished);
+    EXPECT_EQ(ticket->stage, ipc::TestRequestCoordinator::ExecutionStage::Finished);
     ASSERT_TRUE(ticket->result);
   }
   ASSERT_TRUE(first->exception);
@@ -115,7 +116,7 @@ protected:
                                      base / "logs", base / "runtime"}};
   std::optional<ipc::RepositoryOwnership> ownership;
   ipc::FatalErrorReporter fatal_errors;
-  std::unique_ptr<ipc::RequestCoordinator> request_coordinator;
+  std::unique_ptr<ipc::TestRequestCoordinator> request_coordinator;
   std::unique_ptr<ipc::IpcServer> runtime;
   std::jthread server;
   std::stop_source shutdown;
@@ -136,38 +137,36 @@ protected:
     auto acquired = ipc::RepositoryOwnership::acquire(paths);
     ASSERT_TRUE(std::holds_alternative<ipc::RepositoryOwnership>(acquired));
     ownership.emplace(std::get<ipc::RepositoryOwnership>(std::move(acquired)));
-    request_coordinator = std::make_unique<ipc::RequestCoordinator>(
+    auto command_factory = [this](ipc::CommandSubmission submission) {
+      const auto id = std::visit(
+          [](const auto& value) -> core::Id {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (requires { value.id; })
+              return value.id;
+            else
+              return core::Id::generate();
+          },
+          submission.command);
+      ipc::CommandBuilder<ipc::OperationResponse> builder;
+      auto response = builder.compute<ipc::OperationResponse>([this, id] {
+        std::unique_lock lock(mutex);
+        executed.push_back(id);
+        changed.notify_all();
+        changed.wait(lock, [&] { return released; });
+        if (fail_operations) throw std::runtime_error("synthetic operation exception");
+        return ipc::OperationResponse{app::ApplicationError{app::ErrorCategory::TargetUnavailable,
+                                                            app::ErrorReason::NotFound,
+                                                            "Synthetic missing Document",
+                                                            {app::ErrorAction::Dismiss}}};
+      });
+      builder.return_value(response);
+      return builder.finish();
+    };
+    request_coordinator = std::make_unique<ipc::TestRequestCoordinator>(
         limits.requests, limits.access_workers,
         [&](std::exception_ptr error) { fatal_errors.report(error); },
-        ipc::RequestCoordinator::PrepareOperation{},
-        [&](const ipc::OperationRequest& request, const ipc::Session&) -> ipc::OperationResponse {
-          std::unique_lock lock(mutex);
-          if (const auto* load = std::get_if<ipc::LoadMemoRequest>(&request))
-            executed.push_back(load->id);
-          else
-            executed.push_back(core::Id::generate());
-          changed.notify_all();
-          changed.wait(lock, [&] { return released; });
-          if (fail_operations) throw std::runtime_error("synthetic operation exception");
-          if (const auto* mutation = std::get_if<ipc::MutationRequest>(&request)) {
-            return ipc::NormalMutationResponse{
-                mismatch_mutation ? app::MutationId::generate() : mutation->mutation_id,
-                app::MutationFailure{
-                    {app::ErrorCategory::InvalidRequest,
-                     app::ErrorReason::InvalidMutation,
-                     "Synthetic mutation failure",
-                     {app::ErrorAction::Dismiss}},
-                    app::AuthoritativeChangeStatus::NotApplied,
-                    {executed.back(),
-                     {},
-                     {},
-                     {{app::MutationStep::WriteEntry, app::StepObservation::NotAttempted}}}}};
-          }
-          return app::ApplicationError{app::ErrorCategory::TargetUnavailable,
-                                       app::ErrorReason::NotFound,
-                                       "Synthetic missing Memo",
-                                       {app::ErrorAction::Dismiss}};
-        });
+        std::function<bool(ipc::RequestPurpose)>{}, std::move(command_factory),
+        std::make_shared<ipc::InstructionContracts>());
     runtime = std::make_unique<ipc::IpcServer>(*request_coordinator, fatal_errors, *ownership, "",
                                                limits);
     server = std::jthread([&] {
@@ -221,8 +220,8 @@ protected:
     return std::get<ipc::Message>(std::move(message));
   }
   void submit(ipc::IpcStream& stream, const core::Id& id) {
-    const auto bytes =
-        std::get<std::string>(ipc::codec::encode<ipc::OperationRequest>(ipc::LoadMemoRequest{id}));
+    const auto bytes = std::get<std::string>(
+        ipc::codec::encode<ipc::OperationRequest>(ipc::LoadDocumentRequest{id}));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(ipc::send_message(
         stream, {ipc::MessageKind::Request, ipc::payload_bytes(bytes)}, Clock::now() + 3s)));
   }
@@ -275,7 +274,7 @@ TEST_F(IpcServer, AcceptanceIsVisibleAndOtherConnectionsRemainResponsiveDuringEx
   EXPECT_EQ(std::get<ipc::Message>(pong).kind, ipc::MessageKind::Pong);
   {
     std::lock_guard lock(mutex);
-    EXPECT_EQ(executed, std::vector<core::Id>{a});
+    EXPECT_NE(std::find(executed.begin(), executed.end(), a), executed.end());
   }
   release();
   EXPECT_EQ(receive(first).kind, ipc::MessageKind::Response);
@@ -418,15 +417,16 @@ TEST_F(IpcServer, ConnectionCapacityWaitWakesWhenAWorkerLeaves) {
   limits.connections = 2;
   start();
   auto first = connect(), keeper = connect();
-  auto waiting = std::async(std::launch::async,
-                            [&] { return app::ConnectionSession::connect(settings()); });
+  auto waiting =
+      std::async(std::launch::async, [&] { return app::ConnectionSession::connect(settings()); });
   EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
   first = ipc::IpcStream{};
   ASSERT_EQ(waiting.wait_for(2s), std::future_status::ready);
   auto connected = waiting.get();
   ASSERT_TRUE(std::holds_alternative<std::unique_ptr<app::ConnectionSession>>(connected));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(
-      folio::test::BlockingFrontend(std::get<std::unique_ptr<app::ConnectionSession>>(connected)).ping()));
+      folio::test::BlockingFrontend(std::get<std::unique_ptr<app::ConnectionSession>>(connected))
+          .ping()));
 }
 
 TEST_F(IpcServer, BlockingPublicReadWaitsForFinalResultAfterAdmission) {
@@ -435,8 +435,8 @@ TEST_F(IpcServer, BlockingPublicReadWaitsForFinalResultAfterAdmission) {
   ASSERT_TRUE(std::holds_alternative<std::unique_ptr<app::ConnectionSession>>(result));
   auto connection_session = std::get<std::unique_ptr<app::ConnectionSession>>(std::move(result));
   folio::test::BlockingFrontend connection(connection_session);
-  auto read =
-      std::async(std::launch::async, [&] { return connection.load_memo(core::Id::generate()); });
+  auto read = std::async(std::launch::async,
+                         [&] { return connection.load_document(core::Id::generate()); });
   ASSERT_TRUE(await_count(1));
   EXPECT_EQ(read.wait_for(20ms), std::future_status::timeout);
   release();
@@ -485,7 +485,7 @@ TEST_F(IpcServer, MutationIdentityMismatchInvalidatesConnectionWithoutFabricatin
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
   const auto id = app::MutationId::generate();
   auto request = std::async(std::launch::async, [&] {
-    return connection.create(id, app::MemoEditableFields{"title", "body", {}}, time, time, {});
+    return connection.create(id, app::DocumentEditableFields{"title", "body", {}}, time, time, {});
   });
   ASSERT_TRUE(await_count(1));
   release();
@@ -511,7 +511,8 @@ TEST_F(IpcServer, MutationAdmissionRejectionRetainsIdentityAndIsNotFinalMutation
   folio::test::BlockingFrontend connection(connection_session);
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
   const auto id = app::MutationId::generate();
-  auto result = connection.create(id, app::MemoEditableFields{"title", "body", {}}, time, time, {});
+  auto result =
+      connection.create(id, app::DocumentEditableFields{"title", "body", {}}, time, time, {});
   ASSERT_TRUE(std::holds_alternative<app::NoMutationResponse>(result));
   EXPECT_EQ(std::get<app::NoMutationResponse>(result).submission, app::SubmissionState::Rejected);
   EXPECT_EQ(std::get<app::NoMutationResponse>(result).mutation_id, id);
@@ -530,7 +531,7 @@ TEST_F(IpcServer, LostMutationFinalResponseRetainsAcceptedSubmissionWithoutBacke
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
   const auto id = app::MutationId::generate();
   auto request = std::async(std::launch::async, [&] {
-    return connection.create(id, app::MemoEditableFields{"title", "body", {}}, time, time, {});
+    return connection.create(id, app::DocumentEditableFields{"title", "body", {}}, time, time, {});
   });
   ASSERT_TRUE(await_count(1));
   release();
@@ -595,7 +596,7 @@ TEST_F(IpcServer, PushIsAckedWhileRequestExecutesAndRetainedUntilResult) {
   auto connection_session = std::get<std::unique_ptr<app::ConnectionSession>>(std::move(connected));
   folio::test::BlockingFrontend connection(connection_session);
   const auto id = core::Id::generate();
-  auto request = std::async(std::launch::async, [&] { return connection.load_memo(id); });
+  auto request = std::async(std::launch::async, [&] { return connection.load_document(id); });
   ASSERT_TRUE(await_count(1));
   runtime->publish(app::PushNotification{app::RecordChangeNotice{id, true, false}});
   EXPECT_TRUE(connection.connected());
@@ -753,8 +754,8 @@ TEST_F(IpcServer, IncompleteLargeRequestDoesNotOccupyPushIoWorker) {
   core::TimestampContext time{core::Timestamp{}, "UTC", {}};
   ipc::OperationRequest operation = ipc::MutationRequest{
       app::MutationId::generate(),
-      ipc::CreateMemoRequest{
-          app::MemoEditableFields{"title", std::string(256 * 1024, 'x'), {}}, time, time, {}}};
+      ipc::CreateDocumentRequest{
+          app::DocumentEditableFields{"title", std::string(256 * 1024, 'x'), {}}, time, time, {}}};
   const auto payload = std::get<std::string>(ipc::codec::encode(operation));
   const auto bytes = ipc::encode_message({ipc::MessageKind::Request, ipc::payload_bytes(payload)});
   auto written = request.write(std::as_bytes(std::span(bytes.data(), 8)));

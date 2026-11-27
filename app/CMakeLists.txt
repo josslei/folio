@@ -14,7 +14,7 @@ add_library(folio_frontend STATIC
   src/tui/pages/record_pad/record_pad_view.cpp
   src/tui/pages/record_pad/record_metadata.cpp
   src/tui/pages/record_pad/content/log_content.cpp
-  src/tui/pages/record_pad/content/memo_content.cpp
+  src/tui/pages/record_pad/content/document_content.cpp
   src/tui/pages/record_pad/content/todo_content.cpp
   src/tui/pages/record_pad/content/record_text.cpp
   src/tui/components/text_view.cpp
@@ -29,7 +29,7 @@ add_library(folio_frontend STATIC
   src/tui/pages/browser/top_bar.cpp
   src/tui/pages/browser/explorers/explorer.cpp
   src/tui/pages/browser/explorers/logs_explorer.cpp
-  src/tui/pages/browser/explorers/memos_explorer.cpp
+  src/tui/pages/browser/explorers/documents_explorer.cpp
   src/tui/pages/browser/explorers/todos_explorer.cpp
   src/tui/pages/browser/browser_page.cpp
   src/tui/theme/color_scheme.cpp

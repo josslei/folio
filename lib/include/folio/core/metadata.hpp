@@ -19,9 +19,10 @@ struct LogMetadata {
   std::string title;
   std::vector<Tag> tags;
   DateContext log_date;
+  bool root_owned = true;
 };
 
-struct MemoMetadata {
+struct DocumentMetadata {
   Id id;
   Privacy privacy;
   TimestampContext created;
@@ -29,6 +30,7 @@ struct MemoMetadata {
   std::string title;
   std::vector<Tag> tags;
   std::optional<Id> directory_id;
+  bool root_owned = true;
 };
 
 struct TodoMetadata {
@@ -41,6 +43,8 @@ struct TodoMetadata {
   TodoPriority priority;
   std::optional<DueDate> due_date;
   std::optional<Id> directory_id;
+  std::vector<Tag> tags;
+  bool root_owned = true;
 };
 
 struct DirectoryMetadata {
@@ -51,6 +55,6 @@ struct DirectoryMetadata {
 
 // Complete, authorized metadata only. TODO(Vault): design locked placeholders
 // and Directory visibility; never represent inaccessible fields with defaults.
-using RecordMetadata = std::variant<LogMetadata, MemoMetadata, TodoMetadata>;
+using RecordMetadata = std::variant<LogMetadata, DocumentMetadata, TodoMetadata>;
 
 } // namespace folio::core

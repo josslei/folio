@@ -2,13 +2,14 @@
 
 #include "folio/core/directory.hpp"
 #include "folio/core/log.hpp"
-#include "folio/core/memo.hpp"
+#include "folio/core/document.hpp"
 #include "folio/core/todo.hpp"
 #include "storage/common.hpp"
 #include "storage/located.hpp"
 #include <folio/core/metadata.hpp>
 
 #include <chrono>
+#include <folio/core/ownership.hpp>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -20,13 +21,13 @@ namespace folio::core::storage {
 
 // Private typed conveniences; shared fields are defined only in Core.
 using LogMetadata = Located<core::LogMetadata>;
-using MemoMetadata = Located<core::MemoMetadata>;
+using DocumentMetadata = Located<core::DocumentMetadata>;
 using TodoMetadata = Located<core::TodoMetadata>;
 using DirectoryMetadata = Located<core::DirectoryMetadata>;
 
-// Records are Log/Memo/Todo Entries. Directory remains a first-class Entry
+// Records are Log/Document/Todo Entries. Directory remains a first-class Entry
 // with different fields; these types do not change existing query semantics.
-using RecordMetadata = std::variant<LogMetadata, MemoMetadata, TodoMetadata>;
+using RecordMetadata = std::variant<LogMetadata, DocumentMetadata, TodoMetadata>;
 [[nodiscard]] RecordType record_type(const RecordMetadata& metadata) noexcept;
 
 template <class T> struct InclusiveRange {
@@ -81,7 +82,7 @@ struct RootListing {
 
 [[nodiscard]] RecordMetadata metadata_from(const Log::Snapshot& snapshot,
                                            std::filesystem::path relative_path);
-[[nodiscard]] RecordMetadata metadata_from(const Memo::Snapshot& snapshot,
+[[nodiscard]] RecordMetadata metadata_from(const Document::Snapshot& snapshot,
                                            std::filesystem::path relative_path);
 [[nodiscard]] RecordMetadata metadata_from(const Todo::Snapshot& snapshot,
                                            std::filesystem::path relative_path);
@@ -128,7 +129,7 @@ public:
   // Validates a complete candidate in isolation, then adopts it atomically.
   // A successful replacement is unpersisted even if all vectors are empty.
   [[nodiscard]] ::folio::core::Result<std::monostate, StorageError>
-  rebuild(std::vector<LogMetadata> logs, std::vector<MemoMetadata> memos,
+  rebuild(std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
           std::vector<TodoMetadata> todos, std::vector<DirectoryMetadata> directories);
 
   // Changes since the last acknowledged Index snapshot; unrelated to readiness
@@ -140,7 +141,10 @@ private:
   friend class MetadataCatalogView;
   struct State;
   /// Build in isolation; publish only a successful, non-identical candidate.
-  template <class Change> core::Result<std::monostate, StorageError> change(Change&& apply);
+  template <class Change>
+  core::Result<std::monostate, StorageError> change(Change&& apply, std::optional<Id> record = {});
+  core::Result<std::monostate, StorageError> reconcile_ownership(State&, const MetadataCatalog&,
+                                                                 std::optional<Id>);
 
   core::Result<std::monostate, StorageError> remove_directory_candidate(State& next, const Id& id);
   core::Result<std::monostate, StorageError> update_directory_candidate(State& next,
@@ -171,6 +175,10 @@ class MetadataCatalogView {
 public:
   // UUID membership across all four Entry types, without copying metadata.
   [[nodiscard]] bool contains_entry(const Id& id) const;
+  [[nodiscard]] std::optional<Id> owner(const Id& id) const;
+  [[nodiscard]] std::vector<Id> children(const Id& id) const;
+  [[nodiscard]] std::vector<Id> ancestors(const Id& id) const;
+  [[nodiscard]] std::vector<Id> descendants(const Id& id) const;
   [[nodiscard]] std::optional<RecordMetadata> find_record(const Id& id) const;
   [[nodiscard]] std::optional<DirectoryMetadata> find_directory(const Id& id) const;
   /// Count immediate membership without copying metadata or evaluating a query.

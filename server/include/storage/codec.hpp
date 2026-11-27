@@ -4,7 +4,7 @@
 
 #include "folio/core/directory.hpp"
 #include "folio/core/log.hpp"
-#include "folio/core/memo.hpp"
+#include "folio/core/document.hpp"
 #include "folio/core/todo.hpp"
 #include "folio/core/types.hpp"
 
@@ -77,10 +77,11 @@ serialize_toml(const toml::table& table);
 [[nodiscard]] ::folio::core::Result<std::string, CodecError>
 serialize_markdown(const Log::Snapshot& snapshot);
 [[nodiscard]] ::folio::core::Result<std::string, CodecError>
-serialize_markdown(const Memo::Snapshot& snapshot);
+serialize_markdown(const Document::Snapshot& snapshot);
 [[nodiscard]] ::folio::core::Result<core::Annotated<Log::Snapshot, EntryCompatibility>, CodecError>
 log_snapshot_from_markdown(std::string_view text);
-[[nodiscard]] ::folio::core::Result<core::Annotated<Memo::Snapshot, EntryCompatibility>, CodecError>
-memo_snapshot_from_markdown(std::string_view text);
+[[nodiscard]] ::folio::core::Result<core::Annotated<Document::Snapshot, EntryCompatibility>,
+                                    CodecError>
+document_snapshot_from_markdown(std::string_view text);
 
 } // namespace folio::core::storage::codec

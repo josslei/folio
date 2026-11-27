@@ -23,7 +23,7 @@ bool is_valid_priority(TodoPriority priority) {
 }
 
 void validate_snapshot(const Todo::Snapshot& snapshot) {
-  if (!detail::is_valid_privacy(snapshot.privacy)) {
+  if (!detail::is_valid_privacy(snapshot.common.privacy)) {
     throw std::invalid_argument("Todo snapshot privacy is invalid");
   }
   if (!is_valid_status(snapshot.status)) {
@@ -41,21 +41,30 @@ void validate_snapshot(const Todo::Snapshot& snapshot) {
 } // namespace
 
 Todo::Todo(std::string title, std::string notes, TimestampContext created, Privacy privacy)
-    : id_(Id::generate()), created_(std::move(created)), modified_(created_),
-      title_(std::move(title)), notes_(std::move(notes)), privacy_(privacy) {}
+    : common_(RecordProperties::create(std::move(title), std::move(created), privacy)),
+      notes_(std::move(notes)) {}
 
 Todo::Todo(const Snapshot& snapshot)
-    : id_(snapshot.id), created_(snapshot.created), modified_(snapshot.modified),
-      title_(snapshot.title), notes_(snapshot.notes), status_(snapshot.status),
+    : common_(snapshot.common), notes_(snapshot.notes), status_(snapshot.status),
       priority_(snapshot.priority), due_date_(snapshot.due_date),
-      directory_id_(snapshot.directory_id), privacy_(snapshot.privacy),
-      subtasks_(snapshot.subtasks) {
+      directory_id_(snapshot.directory_id), checkboxes_(snapshot.checkboxes) {
   validate_snapshot(snapshot);
 }
 
 Todo::Snapshot Todo::snapshot() const {
-  return Snapshot{id_,       created_,  modified_,     title_,   notes_,   status_,
-                  priority_, due_date_, directory_id_, privacy_, subtasks_};
+  return Snapshot{common_.values().id,
+                  common_.values().created,
+                  common_.values().modified,
+                  common_.values().title,
+                  notes_,
+                  status_,
+                  priority_,
+                  due_date_,
+                  directory_id_,
+                  common_.values().privacy,
+                  checkboxes_,
+                  tags(),
+                  root_owned()};
 }
 
 Todo Todo::restore(const Snapshot& snapshot) {
@@ -63,19 +72,19 @@ Todo Todo::restore(const Snapshot& snapshot) {
 }
 
 const Id& Todo::id() const noexcept {
-  return id_;
+  return common_.values().id;
 }
 const std::string& Todo::title() const noexcept {
-  return title_;
+  return common_.values().title;
 }
 const std::string& Todo::notes() const noexcept {
   return notes_;
 }
 const TimestampContext& Todo::created() const noexcept {
-  return created_;
+  return common_.values().created;
 }
 const TimestampContext& Todo::modified() const noexcept {
-  return modified_;
+  return common_.values().modified;
 }
 TodoStatus Todo::status() const noexcept {
   return status_;
@@ -90,30 +99,29 @@ const std::optional<Id>& Todo::directory_id() const noexcept {
   return directory_id_;
 }
 Privacy Todo::privacy() const noexcept {
-  return privacy_;
+  return common_.values().privacy;
 }
-const std::vector<Subtask>& Todo::subtasks() const noexcept {
-  return subtasks_;
+const std::vector<Checkbox>& Todo::checkboxes() const noexcept {
+  return checkboxes_;
 }
 
 void Todo::set_title(std::string title, TimestampContext modified) {
-  title_ = std::move(title);
-  modified_ = std::move(modified);
+  common_.edit_title(std::move(title), modified);
 }
 
 void Todo::set_notes(std::string notes, TimestampContext modified) {
   notes_ = std::move(notes);
-  modified_ = std::move(modified);
+  common_.touch(std::move(modified));
 }
 
 void Todo::set_status(TodoStatus status, TimestampContext modified) {
   status_ = status;
-  modified_ = std::move(modified);
+  common_.touch(std::move(modified));
 }
 
 void Todo::set_priority(TodoPriority priority, TimestampContext modified) {
   priority_ = priority;
-  modified_ = std::move(modified);
+  common_.touch(std::move(modified));
 }
 
 void Todo::set_due_date(std::optional<DueDate> due_date, TimestampContext modified) {
@@ -122,35 +130,45 @@ void Todo::set_due_date(std::optional<DueDate> due_date, TimestampContext modifi
     throw std::invalid_argument("Todo due date must be a valid calendar date");
   }
   due_date_ = std::move(due_date);
-  modified_ = std::move(modified);
+  common_.touch(std::move(modified));
 }
 
 void Todo::set_directory_id(std::optional<Id> directory_id, TimestampContext modified) {
   directory_id_ = std::move(directory_id);
-  modified_ = std::move(modified);
+  common_.touch(std::move(modified));
 }
 
-void Todo::add_subtask(std::string content, TimestampContext modified) {
-  subtasks_.push_back(Subtask{std::move(content)});
-  modified_ = std::move(modified);
+void Todo::add_checkbox(std::string content, TimestampContext modified) {
+  checkboxes_.push_back(Checkbox{std::move(content)});
+  common_.touch(std::move(modified));
 }
 
-void Todo::set_subtask_content(std::size_t index, std::string content, TimestampContext modified) {
-  subtasks_.at(index).content = std::move(content);
-  modified_ = std::move(modified);
+void Todo::set_checkbox_content(std::size_t index, std::string content, TimestampContext modified) {
+  checkboxes_.at(index).content = std::move(content);
+  common_.touch(std::move(modified));
 }
 
-void Todo::set_subtask_completed(std::size_t index, bool completed, TimestampContext modified) {
-  subtasks_.at(index).completed = completed;
-  modified_ = std::move(modified);
+void Todo::set_checkbox_completed(std::size_t index, bool completed, TimestampContext modified) {
+  checkboxes_.at(index).completed = completed;
+  common_.touch(std::move(modified));
 }
 
-void Todo::remove_subtask(std::size_t index, TimestampContext modified) {
-  if (index >= subtasks_.size()) {
-    throw std::out_of_range("Subtask index is out of range");
+void Todo::remove_checkbox(std::size_t index, TimestampContext modified) {
+  if (index >= checkboxes_.size()) {
+    throw std::out_of_range("Checkbox index is out of range");
   }
-  subtasks_.erase(subtasks_.begin() + static_cast<std::ptrdiff_t>(index));
-  modified_ = std::move(modified);
+  checkboxes_.erase(checkboxes_.begin() + static_cast<std::ptrdiff_t>(index));
+  common_.touch(std::move(modified));
+}
+
+bool Todo::root_owned() const noexcept {
+  return common_.values().root_owned;
+}
+const std::vector<Tag>& Todo::tags() const noexcept {
+  return common_.values().tags;
+}
+void Todo::set_tags(std::vector<Tag> tags, TimestampContext modified) {
+  common_.set_tags(std::move(tags), std::move(modified));
 }
 
 } // namespace folio::core

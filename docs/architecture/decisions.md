@@ -5,7 +5,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
 ## D01 — Entry terminology
 
 - **Status:** Implemented conceptual alignment.
-- **Decision:** Entry includes Record (Log/Memo/Todo) and Directory; independent classes, shared UUID identity.
+- **Decision:** Entry includes Record (Log/Document/TODO) and Directory; independent classes, shared UUID identity, with composition-based common Record properties and behavior.
 - **Motivation:** Avoid conceptual hierarchy while retaining genuine field/layout differences.
 - **Alternatives considered:** Common base classes and treating Directory as a Storage helper.
 - **Consequences:** Keep RecordType narrow; no schema change for naming.
@@ -58,12 +58,12 @@ Status distinguishes implemented contracts from agreed future direction. This re
 
 ## D07 — Serialized mutations
 
-- **Status:** Implemented baseline; future extensions remain open.
-- **Decision:** Backend queue serializes shared mutations including creation check through Catalog update.
+- **Status:** Implemented restriction; permanent global serialization superseded by D21.
+- **Decision:** Current Backend queue serializes shared mutations including creation check through Catalog update. Target writes may proceed concurrently only after complete resource/conflict and publication assumptions are addressed.
 - **Motivation:** Preserve Repo/Catalog consistency without global class thread safety.
 - **Alternatives considered:** Independent simultaneous mutation of Storage objects.
 - **Consequences:** CreationCheck is availability only, not reservation.
-- **Implemented:** [Concurrent Access/Catalog views](../development/plans/catalog-concurrency.md) shared query/Load workers from short coordination while preserving one sequential Mutation worker. Parallel Mutations and cancellation remain open.
+- **Implemented:** [Concurrent Access/Catalog views](../development/plans/catalog-concurrency.md) shared query/Load workers from short coordination while preserving one sequential Mutation worker. Parallel writers are permitted by D21 but deferred in DF; cancellation remains open.
 
 ## D08 — Exclusive interactive Entry editing
 
@@ -71,10 +71,10 @@ Status distinguishes implemented contracts from agreed future direction. This re
 - **Decision:** Frontend requests Backend-owned per-Entry edit permission; readers continue.
 - **Motivation:** Prevent competing interactive edits.
 - **Alternatives considered:** Frontend-only lock state or making every mutation require edit locks.
-- **Consequences:** Accepted actions retain connection ownership after disconnect. Full Update requires an owned lock; immediate Move/Rename/status rejects another owner but uses execution protection when unlocked, without acquiring a long-lived Edit Lock. See the [lock contract](../contracts/mutations.md#edit-lock-ownership--implemented).
+- **Consequences:** Accepted actions retain connection ownership after disconnect. Editor Saves require an owned lock; non-editor full replacements require Revision validation, while immediate Move/Rename/status use scoped Reservations and optionally accept a base Revision. See the [lock contract](../contracts/mutations.md#edit-lock-ownership--implemented).
 - **Implemented:** [Ownership-only acquisition and separate Load](../contracts/mutations.md#edit-lock-ownership--implemented) replace combined lock/Snapshot acquisition. RequestCoordinator now separates
-  short coordination, concurrent query/Load execution and one sequential Mutation worker.
-- **Open/Deferred:** Revision protection and future mutation-specific concurrency rules remain under the [Catalog/concurrent Access plan](../development/plans/catalog-concurrency.md#filesystem-execution-and-edit-locks).
+  short coordination, concurrent query/Load execution and one temporary Mutation writer.
+- **Implemented revision:** D21 retains exclusive editing policy while separating it from resource Reservations and exact-content Revision validation. Non-editor Commands are not universally blocked by Edit Locks. DF carries stale-base rejection through existing responses; advanced merge and conflict UX remain open.
 
 ## D09 — Push events
 
@@ -169,7 +169,7 @@ Status distinguishes implemented contracts from agreed future direction. This re
   reader–writer traversal, custom pipeline forwarding and replacing Catalog with
   Tantivy/Xapian. The implemented representation uses Immer persistent containers.
 - **Consequences:** Supersedes proposed per-Entry query locking, not filesystem
-  conflict coordination; current runtime dispatches concurrent Access and sequential Mutations. The
+  conflict coordination; current runtime dispatches concurrent Access and one temporary writer. The
   [Storage](../contracts/storage.md) and [IPC](../contracts/ipc.md) contracts own current guarantees; the
   [design plan](../development/plans/catalog-concurrency.md) retains rationale
   and open decisions. See [current status](../development/status.md) for
@@ -178,3 +178,58 @@ Status distinguishes implemented contracts from agreed future direction. This re
   status/notification ordering, resource bounds and measured/platform verification.
 - **Open/Deferred:** Load forwarding/cache optimizations and future parallel
   Mutations; ordinary conflicting Loads wait under the agreed scheduling rules.
+
+## D19 — Shared domain authority and composition
+
+- **Status:** Implemented foundation; coverage and deferred extensions are maintained in the [integration plan](../development/plans/domain-integration.md).
+- **Decision:** Apply [single authority](system.md#single-authority), [Owner Authority with explicit Root](../domain/ownership.md#ownership-authority), composition-based [common Record behavior](../domain/records.md#properties-metadata-and-tags), shared Core Composition Schema and a reusable [Semantic Parser](../domain/content.md#folio-specific-semantic-parser).
+- **Motivation:** Align creation and ownership semantics without competing authoritative facts or disposable parsing infrastructure.
+- **Alternatives rejected:** Joint Authority, Child-only Authority, implicit Root fallback, a separate authoritative Children List and a polymorphic Record base solely for reuse.
+- **Consequences:** Direct relation projections remain derived; parsing never executes Commands; supported compound failures still need concrete Recovery design. Preserve existing runtime roles and Catalog publication.
+- **Implemented in DF:** Explicit `root_owned = true`, uniform owning declarations,
+  shared protected resolution and a passive cmark adapter; see the
+  [implementation design](../development/plans/domain-foundation-design.md).
+- **Open/Deferred:** Complete ownership operations, compound Recovery, Semantic
+  Editing and open Composition/Privacy cells remain with the domain decision
+  register and their Work Package gates.
+
+## D20 — Pre-release schema policy and DF compatibility boundary
+
+- **Status:** Implemented development policy retained in the accepted DF baseline.
+- **Decision:** [All schema versions remain 1 before v1.0](../contracts/storage.md#pre-v10-refactor-policy). No existing Dataset needs preservation through the current breaking DF refactor; no migration implementation is required for it.
+- **Motivation:** Permit the authorized pre-release terminology and foundation evolution without unnecessary conversion machinery.
+- **Consequences:** Entry/Index/IPC version domains remain distinct; existing unknown-field, write-protection and coverage guards and all ENTRY-COMPAT/ENTRY-MIG follow-ups remain. Future real-data preservation still requires change-specific planning.
+- **Implemented:** DF uses schema version 1 for Log/Document Markdown with TOML front matter and TODO TOML with Notes/Checkboxes. Log/Document retain Markdown/TOML-front-matter direction; TODO retains TOML Notes/Checkboxes.
+
+## D21 — IR-based Command System and scoped Process execution
+
+- **Status:** Accepted target architecture. Its DF foundation is implemented under
+  the revised [Implementation Design](../development/plans/domain-foundation-design.md)
+  and was formally accepted with DF on 2026-11-27.
+- **Decision:** [Command System](command-system.md) owns typed IR, explicit-origin
+  Processes/Composite Commands, hybrid planning and all-or-none scoped Reservations.
+  Access/Mutation describe behavior, not mutually exclusive top-level Commands.
+- **Motivation:** Share semantics across origins and support multi-step/dynamic
+  execution while preserving bounded scheduling, fairness and data safety.
+- **Supersedes:** Permanent serialization in D07 and universal mutation-permission
+  use of Edit Locks in D08. Existing runtime guarantees remain during transition.
+  The previous investigation-only Operation Model direction is now decided at this
+  conceptual level; no final instruction set or class/API layout follows.
+- **Consequences:** Preserve immutable Catalog publication, Maintenance isolation,
+  lifecycle/accepted work and error/evidence meaning. Separate editing policy,
+  revisions and execution protection; allow sessionless explicit business work.
+  No additional Planner/Coordinator, general VM or parallel framework is required.
+- **Implemented in DF:** Typed Command variant, immutable structured Command IR,
+  generic coroutine interpreter, trusted Instruction Contracts, all-or-none
+  multi-resource Reservations, content-fingerprint Revisions, ordered authoritative
+  effects and the temporary WriterPermit/single-writer restriction. The generic
+  coroutine interpreter reuses existing suspension/scheduling machinery; business
+  composition lives only in IR. Trusted capturing C++ computations are permitted
+  with explicit typed values and no authoritative service access supplied by the
+  Builder. Checked persistence validates actual protected state without reusable
+  authorization tokens; no native-code sandbox or general capability framework
+  is required.
+- **Open/Deferred:** Production parallel writers, complete Owned Creation,
+  generalized compound Recovery, advanced conflict resolution and broader future
+  instruction inventory. In-flight Catalog failure boundaries for parallel writers
+  remain a later design gate.

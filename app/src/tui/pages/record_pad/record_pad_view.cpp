@@ -1,7 +1,7 @@
 #include "tui/pages/record_pad/record_pad_view.hpp"
 #include "frontend/time/date_time.hpp"
 #include "tui/pages/record_pad/content/log_content.hpp"
-#include "tui/pages/record_pad/content/memo_content.hpp"
+#include "tui/pages/record_pad/content/document_content.hpp"
 #include "tui/pages/record_pad/content/todo_content.hpp"
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -14,9 +14,10 @@ void RecordPadView::show_body(const application::RecordSnapshot& snapshot) {
   std::visit(
       [this](const auto& value) {
         using T = std::decay_t<decltype(value)>;
-        using Body = std::conditional_t<
-            std::same_as<T, core::Log::Snapshot>, LogContent,
-            std::conditional_t<std::same_as<T, core::Memo::Snapshot>, MemoContent, TodoContent>>;
+        using Body =
+            std::conditional_t<std::same_as<T, core::Log::Snapshot>, LogContent,
+                               std::conditional_t<std::same_as<T, core::Document::Snapshot>,
+                                                  DocumentContent, TodoContent>>;
         auto body = std::dynamic_pointer_cast<Body>(body_);
         if (!body) {
           body = std::make_shared<Body>(state_);
@@ -38,14 +39,14 @@ void RecordPadView::show(const std::optional<application::RecordSnapshot>& snaps
   std::visit(
       [this](const auto& value) {
         using T = std::decay_t<decltype(value)>;
-        presentation_.title = value.title;
+        presentation_.title = value.common.title;
         if constexpr (std::same_as<T, core::Log::Snapshot>) {
           presentation_.kind = "LOG";
           presentation_.log_date = application::time::date_text(value.log_date.date).value_or("—");
           presentation_.context = presentation_.log_date;
         }
-        if constexpr (std::same_as<T, core::Memo::Snapshot>) {
-          presentation_.kind = "MEMO";
+        if constexpr (std::same_as<T, core::Document::Snapshot>) {
+          presentation_.kind = "DOCUMENT";
           presentation_.context = value.directory_id ? "Directory" : "Root";
         }
         if constexpr (std::same_as<T, core::Todo::Snapshot>) {

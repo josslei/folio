@@ -130,8 +130,8 @@ std::string privacy_text(Privacy value) {
 }
 std::string kind_text(DirectoryKind value) {
   switch (value) {
-  case DirectoryKind::Memo:
-    return "Memo";
+  case DirectoryKind::Document:
+    return "Document";
   case DirectoryKind::Todo:
     return "Todo";
   }
@@ -254,14 +254,25 @@ void pack_entry(Packer& p, const RecordMetadata& e) {
       [&](const auto& value) {
         using T = std::decay_t<decltype(value)>;
         constexpr bool log = std::is_same_v<T, LogMetadata>;
-        constexpr bool memo = std::is_same_v<T, MemoMetadata>;
+        constexpr bool document = std::is_same_v<T, DocumentMetadata>;
         if constexpr (log)
-          p.pack_map(10);
-        else if constexpr (memo)
-          p.pack_map(value.metadata.directory_id ? 10 : 9);
+          p.pack_map(12);
+        else if constexpr (document)
+          p.pack_map(value.metadata.directory_id ? 12 : 11);
         else
-          p.pack_map(10 + (value.metadata.directory_id ? 1 : 0) +
+          p.pack_map(13 + (value.metadata.directory_id ? 1 : 0) +
                      (value.metadata.due_date ? 1 : 0));
+        pack_key(p, "ownership");
+        p.pack_array(static_cast<std::uint32_t>(value.ownership.size()));
+        for (const auto& declaration : value.ownership) {
+          p.pack_array(4);
+          pack_string(p, declaration.target.to_string());
+          p.pack_uint8(static_cast<unsigned>(declaration.type));
+          p.pack_uint64(declaration.source.begin);
+          p.pack_uint64(declaration.source.end);
+        }
+        pack_key(p, "root_owned");
+        p.pack(value.metadata.root_owned);
         pack_key(p, "read_only");
         p.pack(value.read_only);
         pack_key(p, "created");
@@ -271,7 +282,7 @@ void pack_entry(Packer& p, const RecordMetadata& e) {
             pack_key(p, "directory_id");
             pack_string(p, value.metadata.directory_id->to_string());
           }
-        if constexpr (!log && !memo) {
+        if constexpr (!log && !document) {
           if (value.metadata.due_date) {
             pack_key(p, "due_date");
             pack_due(p, *value.metadata.due_date);
@@ -285,7 +296,7 @@ void pack_entry(Packer& p, const RecordMetadata& e) {
         }
         pack_key(p, "modified");
         pack_timestamp(p, value.metadata.modified);
-        if constexpr (!log && !memo) {
+        if constexpr (!log && !document) {
           pack_key(p, "priority");
           pack_string(p, priority_text(value.metadata.priority));
         }
@@ -293,17 +304,16 @@ void pack_entry(Packer& p, const RecordMetadata& e) {
         pack_string(p, privacy_text(value.metadata.privacy));
         pack_key(p, "relative_path");
         pack_path(p, value.relative_path);
-        if constexpr (log || memo) {
-          pack_key(p, "tags");
-          pack_tags(p, value.metadata.tags);
-        } else {
+        pack_key(p, "tags");
+        pack_tags(p, value.metadata.tags);
+        if constexpr (!log && !document) {
           pack_key(p, "status");
           pack_string(p, status_text(value.metadata.status));
         }
         pack_key(p, "title");
         pack_string(p, value.metadata.title);
         pack_key(p, "type");
-        pack_string(p, log ? "Log" : (memo ? "Memo" : "Todo"));
+        pack_string(p, log ? "Log" : (document ? "Document" : "Todo"));
       },
       e);
 }
@@ -623,7 +633,7 @@ Privacy privacy_of(const Object& object, std::string_view path) {
 }
 DirectoryKind kind_of(const Object& object, std::string_view path) {
   const auto text = string_of(object, path);
-  if (text == "Memo") return DirectoryKind::Memo;
+  if (text == "Document") return DirectoryKind::Document;
   if (text == "Todo") return DirectoryKind::Todo;
   fail(IndexCodecErrorCode::InvalidMetadata, std::string(path), "Invalid Directory kind");
 }
@@ -659,6 +669,12 @@ void reject_irrelevant(const Object& object, std::initializer_list<std::string_v
 }
 // Missing assessment means an older cache: reject it so startup reconstructs
 // compatibility from authoritative files rather than silently granting writes.
+bool root_owned_of(const Object& object, std::string_view path) {
+  const auto& value = field(object, "root_owned", path);
+  require(value.type == msgpack::type::BOOLEAN, IndexCodecErrorCode::InvalidMetadata,
+          std::string(path) + ".root_owned", "Expected Root ownership projection");
+  return value.via.boolean;
+}
 bool read_only_of(const Object& object, std::string_view path) {
   const auto& value = field(object, "read_only", path);
   require(value.type == msgpack::type::BOOLEAN, IndexCodecErrorCode::InvalidMetadata,
@@ -673,6 +689,30 @@ DirectoryMetadata directory_of(const Object& object, std::string_view path) {
       path_of(field(object, "relative_path", path), std::string(path) + ".relative_path");
   const auto name = string_of(field(object, "name", path), std::string(path) + ".name");
   return {{id, kind, name}, relative_path, read_only_of(object, path)};
+}
+std::vector<content::OwnershipDeclaration> ownership_of(const Object& object,
+                                                        std::string_view path) {
+  const auto& declarations = field(object, "ownership", path);
+  as_array(declarations, path);
+  require(declarations.via.array.size <= 4096, IndexCodecErrorCode::LimitExceeded,
+          std::string(path), "Too many declarations");
+  std::vector<content::OwnershipDeclaration> result;
+  for (unsigned i = 0; i < declarations.via.array.size; ++i) {
+    const auto& row = declarations.via.array.ptr[i];
+    as_array(row, path);
+    require(row.via.array.size == 4, IndexCodecErrorCode::Malformed, std::string(path),
+            "Invalid declaration projection");
+    auto type = unsigned_of(row.via.array.ptr[1], path);
+    auto begin = unsigned_of(row.via.array.ptr[2], path);
+    auto end = unsigned_of(row.via.array.ptr[3], path);
+    require(type < 5 && begin <= end && end <= 64u * 1024u * 1024u,
+            IndexCodecErrorCode::InvalidMetadata, std::string(path),
+            "Invalid declaration Type/source range");
+    result.push_back({id_of(row.via.array.ptr[0], path),
+                      static_cast<CompositionType>(type),
+                      {static_cast<std::size_t>(begin), static_cast<std::size_t>(end)}});
+  }
+  return result;
 }
 RecordMetadata entry_of(const Object& object, std::string_view path) {
   as_map(object, path);
@@ -691,23 +731,26 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
     return LogMetadata{
         {id, privacy, created, modified, title,
          tags_of(field(object, "tags", path), std::string(path) + ".tags"),
-         date_context_of(field(object, "log_date", path), std::string(path) + ".log_date")},
+         date_context_of(field(object, "log_date", path), std::string(path) + ".log_date"),
+         root_owned_of(object, path)},
         relative_path,
-        read_only_of(object, path)};
+        read_only_of(object, path),
+        ownership_of(object, path)};
   }
-  if (type == "Memo") {
+  if (type == "Document") {
     reject_irrelevant(object, {"due_date", "log_date", "priority", "status"}, path);
     std::optional<Id> directory_id;
     if (const auto* value = optional_field(object, "directory_id"))
       directory_id = id_of(*value, std::string(path) + ".directory_id");
-    return MemoMetadata{{id, privacy, created, modified, title,
-                         tags_of(field(object, "tags", path), std::string(path) + ".tags"),
-                         directory_id},
-                        relative_path,
-                        read_only_of(object, path)};
+    return DocumentMetadata{{id, privacy, created, modified, title,
+                             tags_of(field(object, "tags", path), std::string(path) + ".tags"),
+                             directory_id, root_owned_of(object, path)},
+                            relative_path,
+                            read_only_of(object, path),
+                            ownership_of(object, path)};
   }
   if (type == "Todo") {
-    reject_irrelevant(object, {"log_date", "tags"}, path);
+    reject_irrelevant(object, {"log_date"}, path);
     std::optional<Id> directory_id;
     if (const auto* value = optional_field(object, "directory_id"))
       directory_id = id_of(*value, std::string(path) + ".directory_id");
@@ -718,9 +761,10 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
         {id, privacy, created, modified, title,
          status_of(field(object, "status", path), std::string(path) + ".status"),
          priority_of(field(object, "priority", path), std::string(path) + ".priority"), due_date,
-         directory_id},
+         directory_id, tags_of(field(object, "tags", path), path), root_owned_of(object, path)},
         relative_path,
-        read_only_of(object, path)};
+        read_only_of(object, path),
+        ownership_of(object, path)};
   }
   fail(IndexCodecErrorCode::InvalidMetadata, std::string(path) + ".type", "Invalid Entry type");
 }
@@ -729,7 +773,7 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
 ::folio::core::Result<std::string, IndexCodecError> encode_index(const MetadataCatalog& source) {
   try {
     const auto catalog = source.read_view();
-    auto directories = catalog.list_directories(DirectoryKind::Memo);
+    auto directories = catalog.list_directories(DirectoryKind::Document);
     auto todo_directories = catalog.list_directories(DirectoryKind::Todo);
     directories.insert(directories.end(), todo_directories.begin(), todo_directories.end());
     std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
@@ -762,8 +806,6 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
     return failure.error;
   } catch (const std::bad_alloc&) {
     return IndexCodecError{IndexCodecErrorCode::LimitExceeded, "", "Index allocation failed"};
-  } catch (const std::exception& exception) {
-    return IndexCodecError{IndexCodecErrorCode::InvalidMetadata, "", exception.what()};
   }
 }
 
@@ -794,7 +836,7 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
             IndexCodecErrorCode::LimitExceeded, "", "Too many Index records");
     std::vector<DirectoryMetadata> directory_metadata;
     std::vector<LogMetadata> logs;
-    std::vector<MemoMetadata> memos;
+    std::vector<DocumentMetadata> documents;
     std::vector<TodoMetadata> todos;
     directory_metadata.reserve(directories.via.array.size);
     for (std::uint32_t i = 0; i < directories.via.array.size; ++i) {
@@ -808,15 +850,15 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, LogMetadata>)
               logs.push_back(std::move(value));
-            else if constexpr (std::is_same_v<T, MemoMetadata>)
-              memos.push_back(std::move(value));
+            else if constexpr (std::is_same_v<T, DocumentMetadata>)
+              documents.push_back(std::move(value));
             else
               todos.push_back(std::move(value));
           },
           entry_of(entries.via.array.ptr[i], path));
     }
     MetadataCatalog catalog;
-    auto built = catalog.rebuild(std::move(logs), std::move(memos), std::move(todos),
+    auto built = catalog.rebuild(std::move(logs), std::move(documents), std::move(todos),
                                  std::move(directory_metadata));
     if (const auto* problem = std::get_if<StorageError>(&built))
       fail(IndexCodecErrorCode::InvalidMetadata, problem->path.generic_string(), problem->message);
@@ -829,8 +871,6 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
   } catch (const msgpack::unpack_error& exception) {
     return IndexCodecError{IndexCodecErrorCode::Malformed, "", exception.what()};
   } catch (const msgpack::type_error& exception) {
-    return IndexCodecError{IndexCodecErrorCode::Malformed, "", exception.what()};
-  } catch (const std::exception& exception) {
     return IndexCodecError{IndexCodecErrorCode::Malformed, "", exception.what()};
   }
 }

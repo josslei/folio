@@ -1,3 +1,4 @@
+#include "operations/record_processes.hpp"
 #include "runtime/backend_states.hpp"
 #include "operations/catalog_maintenance.hpp"
 #include "operations/access_orchestrator.hpp"
@@ -74,22 +75,19 @@ BackendActionOutcome Serve(BackendContext& context) {
                                                         *context.coordinator);
   context.mutations = std::make_unique<MutationOrchestrator>(context.catalog, *context.repository,
                                                              *context.coordinator);
-  // Lifecycle thread assembles resources. Access preparation/evaluation runs on Access workers;
-  // editing control and mutation protection stay on request coordination.
+  auto instruction_contracts = make_instruction_contracts(
+      *context.access, *context.mutations, *context.repository, *context.coordinator);
+  // Lifecycle thread assembles resources. Every public business request enters
+  // the same checked Process runtime; editing control is bounded coordination work.
   context.request_coordinator = std::make_unique<RequestCoordinator>(
       context.runtime_limits->requests, context.runtime_limits->access_workers,
       [&context](std::exception_ptr error) { context.fatal_errors.report(error); },
-      [&](OperationRequest request, Session session) -> RequestCoordinator::OperationAction {
-        if (auto* check = std::get_if<CheckConsistencyRequest>(&request))
-          return [&context, scope = check->scope] { return context.coordinator->maintenance().check(*context.coordinator, scope); };
-        if (auto* refresh = std::get_if<RefreshRequest>(&request))
-          return [&context, scope = refresh->scope] { return context.coordinator->maintenance().refresh(*context.coordinator, scope); };
-        if (std::holds_alternative<MutationRequest>(request) ||
-            std::holds_alternative<AcquireEditRequest>(request) ||
-            std::holds_alternative<ReleaseEditRequest>(request))
-          return context.mutations->prepare(std::move(request), std::move(session));
-        return context.access->prepare(std::move(request));
-      });
+      [&context](RequestPurpose purpose) {
+        return purpose != RequestPurpose::Mutation ||
+               context.coordinator->status() == core::storage::CatalogStatus::Ready;
+      },
+      [](CommandSubmission submission) { return make_command(std::move(submission)); },
+      std::move(instruction_contracts));
   context.runtime = std::make_unique<IpcServer>(*context.request_coordinator, context.fatal_errors,
                                                 *context.ownership, "", *context.runtime_limits);
   auto broadcast = [&context](const PushNotification& event) {
@@ -102,13 +100,14 @@ BackendActionOutcome Serve(BackendContext& context) {
       context.fatal_errors.report(std::current_exception());
     }
   });
-  context.coordinator->maintenance().set_refresh_observer([broadcast, &context](const RefreshScope& scope) {
-    try {
-      broadcast(PushNotification{CatalogChangeNotice{scope, true}});
-    } catch (...) {
-      context.fatal_errors.report(std::current_exception());
-    }
-  });
+  context.coordinator->maintenance().set_refresh_observer(
+      [broadcast, &context](const RefreshScope& scope) {
+        try {
+          broadcast(PushNotification{CatalogChangeNotice{scope, true}});
+        } catch (...) {
+          context.fatal_errors.report(std::current_exception());
+        }
+      });
   context.coordinator->set_change_observer(
       [broadcast, &context](const storage::CatalogCoordinator::Change& change) {
         try {
@@ -127,8 +126,9 @@ BackendActionOutcome Serve(BackendContext& context) {
                   DirectoryScanScope{*record->previous_location, RefreshTraversal::Immediate}}});
           } else if (const auto* directory =
                          std::get_if<storage::CatalogCoordinator::DirectoryChange>(&change.value)) {
-            const auto type = directory->kind == core::DirectoryKind::Memo ? core::RecordType::Memo
-                                                                           : core::RecordType::Todo;
+            const auto type = directory->kind == core::DirectoryKind::Document
+                                  ? core::RecordType::Document
+                                  : core::RecordType::Todo;
             broadcast(PushNotification{
                 CatalogChangeNotice{DirectoryScanScope{type, RefreshTraversal::Immediate}}});
           } else if (const auto* status = std::get_if<storage::CatalogStatus>(&change.value)) {

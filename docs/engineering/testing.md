@@ -63,7 +63,7 @@ cmake --build build --config Debug --parallel
 ctest --test-dir build -C Debug -R CoreCodecSamplesTest --parallel --output-on-failure
 ```
 
-Inspect `build/serialization-samples/Debug/`: `log.md`, `memo.md`, `todo-date.toml`, `todo-datetime.toml`, `todo-minimal.toml`, `directory.toml`, and `common-values.toml`. The test regenerates and replaces these files using the codecs; they contain synthetic data and are generated output rather than fixtures or manual templates. `Protected` and `Hidden` are metadata values in these plaintext samples; no encryption is performed.
+Inspect `build/serialization-samples/Debug/`: `log.md`, `document.md`, `todo-date.toml`, `todo-datetime.toml`, `todo-minimal.toml`, `directory.toml`, and `common-values.toml`. The test regenerates and replaces these files using the codecs; they contain synthetic data and are generated output rather than fixtures or manual templates. `Protected` and `Hidden` are metadata values in these plaintext samples; no encryption is performed.
 
 For Release, configure and build with tests enabled in Release and use `-C Release`; output goes to `<build-directory>/serialization-samples/Release/`.
 
@@ -83,5 +83,7 @@ Report what actually ran, failures and limitations, including build configuratio
 and OS. Native process/IPC/security/shutdown verification is platform-specific;
 macOS results or cross-compilation do not prove Linux/Windows runtime behavior.
 See [platform policy](../development/status.md#platform-release-verification-policy).
-Historical counts belong to scoped [reports](../development/status.md#verification-evidence),
-not permanently maintained guarantees in contracts.
+Scoped results belong in a Work Package completion record linked from
+[status](../development/status.md#verification-evidence), following the
+[retention policy](coding.md#development-report-retention), not permanently
+maintained guarantees in contracts or a report per test run.

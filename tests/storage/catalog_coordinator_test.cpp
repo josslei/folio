@@ -87,10 +87,10 @@ void expect_error(const ::folio::core::Result<T, storage::CoordinatorError>& res
 
 storage::MetadataCatalog make_catalog() {
   storage::MetadataCatalog catalog;
-  const auto memo_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
+  const auto document_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
   const auto todo_dir = id("97183823-2574-4bfd-b411-99ed177d3e43");
   if (!std::holds_alternative<std::monostate>(catalog.insert_directory(
-          {memo_dir, core::DirectoryKind::Memo, "memos/group", "研究 / Café"})) ||
+          {document_dir, core::DirectoryKind::Document, "documents/group", "研究 / Café"})) ||
       !std::holds_alternative<std::monostate>(
           catalog.insert_directory({todo_dir, core::DirectoryKind::Todo, "todos/group", "任务"})))
     throw std::runtime_error("Invalid Directory fixture");
@@ -110,14 +110,14 @@ storage::MetadataCatalog make_catalog() {
                                   {{"daily"}, {"旅行"}},
                                   {{std::chrono::year{2027} / 1 / 15}, "Asia/Tokyo", "東京"}},
                                  "logs/one.md"};
-  const storage::MemoMetadata memo{{id("27183823-2574-4bfd-b411-99ed177d3e43"),
-                                    core::Privacy::Normal,
-                                    created,
-                                    modified,
-                                    "Memo Café",
-                                    {{"research"}},
-                                    memo_dir},
-                                   "memos/group/one.md"};
+  const storage::DocumentMetadata document{{id("27183823-2574-4bfd-b411-99ed177d3e43"),
+                                            core::Privacy::Normal,
+                                            created,
+                                            modified,
+                                            "Document Café",
+                                            {{"research"}},
+                                            document_dir},
+                                           "documents/group/one.md"};
   const storage::TodoMetadata todo{
       {id("37183823-2574-4bfd-b411-99ed177d3e43"), core::Privacy::Hidden, created, modified,
        "Todo 日付", core::TodoStatus::Completed, core::TodoPriority::High,
@@ -137,8 +137,9 @@ storage::MetadataCatalog make_catalog() {
        std::nullopt},
       "todos/timed.toml"};
   for (const storage::RecordMetadata& entry :
-       {storage::RecordMetadata{log}, storage::RecordMetadata{memo}, storage::RecordMetadata{todo},
-        storage::RecordMetadata{root_todo}, storage::RecordMetadata{timed_todo}}) {
+       {storage::RecordMetadata{log}, storage::RecordMetadata{document},
+        storage::RecordMetadata{todo}, storage::RecordMetadata{root_todo},
+        storage::RecordMetadata{timed_todo}}) {
     if (!std::holds_alternative<std::monostate>(catalog.insert_record(entry)))
       throw std::runtime_error("Invalid Entry fixture");
   }
@@ -158,7 +159,7 @@ core::Log::Snapshot authoritative_log() {
           core::Privacy::Normal};
 }
 
-core::Memo::Snapshot authoritative_memo(const core::Id& directory_id) {
+core::Document::Snapshot authoritative_document(const core::Id& directory_id) {
   const auto created = core::TimestampContext{
       core::Timestamp{std::chrono::duration_cast<core::Timestamp::duration>(
           std::chrono::seconds{1800000000} + std::chrono::nanoseconds{123456000})},
@@ -166,7 +167,7 @@ core::Memo::Snapshot authoritative_memo(const core::Id& directory_id) {
   return {id("b7183823-2574-4bfd-b411-99ed177d3e43"),
           created,
           created,
-          "研究 Memo",
+          "研究 Document",
           "synthetic content",
           {{"research"}},
           directory_id,
@@ -305,7 +306,7 @@ TEST_F(CatalogCoordinatorTest, FormerCacheIndexIsIgnoredAndLeftUntouched) {
   storage::NormalRepository repository{normal};
   const auto snapshot = authoritative_log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(snapshot)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, snapshot.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, snapshot.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto entry_path = normal / std::get<fs::path>(locator);
   const auto entry_bytes = read_bytes(entry_path);
@@ -325,7 +326,7 @@ TEST_F(CatalogCoordinatorTest, FormerCacheIndexIsIgnoredAndLeftUntouched) {
     EXPECT_EQ(outcome.index_error->code, storage::CoordinatorErrorCode::Missing);
     EXPECT_EQ(outcome.index_error->path, file);
     EXPECT_EQ(catalog.read_view().query().size(), 1U);
-    EXPECT_TRUE(catalog.read_view().find_record(snapshot.id));
+    EXPECT_TRUE(catalog.read_view().find_record(snapshot.common.id));
     EXPECT_TRUE(catalog.unpersisted());
     EXPECT_FALSE(fs::exists(file));
     EXPECT_EQ(read_bytes(legacy), bytes);
@@ -358,7 +359,7 @@ TEST_F(CatalogCoordinatorTest, CacheRemovalBetweenSessionsRebuildsWithoutEntryLo
   storage::NormalRepository repository{normal};
   const auto snapshot = authoritative_log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(snapshot)));
-  const auto locator = repository.locate_record(storage::RecordType::Log, snapshot.id);
+  const auto locator = repository.locate_record(storage::RecordType::Log, snapshot.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(locator));
   const auto entry_path = normal / std::get<fs::path>(locator);
   const auto entry_bytes = read_bytes(entry_path);
@@ -375,7 +376,7 @@ TEST_F(CatalogCoordinatorTest, CacheRemovalBetweenSessionsRebuildsWithoutEntryLo
     ASSERT_TRUE(std::get<storage::InitializationOutcome>(loaded).index_error);
     EXPECT_EQ(std::get<storage::InitializationOutcome>(loaded).index_error->code,
               storage::CoordinatorErrorCode::Missing);
-    EXPECT_TRUE(catalog.read_view().find_record(snapshot.id));
+    EXPECT_TRUE(catalog.read_view().find_record(snapshot.common.id));
     EXPECT_TRUE(catalog.unpersisted());
     EXPECT_FALSE(fs::exists(file));
     ASSERT_TRUE(std::holds_alternative<storage::SaveOutcome>(coordinator.finish_session()));
@@ -468,11 +469,12 @@ TEST_F(CatalogCoordinatorTest, PersistedLoadedCatalogSkipsShutdownIoAndQueriesMe
   EXPECT_FALSE(owned_catalog.unpersisted());
   EXPECT_EQ(owned_catalog.read_view().query().size(), 5U);
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Log).records.size(), 1U);
-  EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Memo).directories.size(), 1U);
+  EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Document).directories.size(),
+            1U);
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Todo).directories.size(), 1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
                 owned_catalog.read_view().list_directory(
-                    core::DirectoryKind::Memo, id("87183823-2574-4bfd-b411-99ed177d3e43")))
+                    core::DirectoryKind::Document, id("87183823-2574-4bfd-b411-99ed177d3e43")))
                 .size(),
             1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
@@ -528,7 +530,7 @@ TEST_F(CatalogCoordinatorTest, UnpersistedEmptyCatalogCanReplaceAndMissingTarget
         std::visit([](const auto& value) { return value.metadata.id; }, entry))));
   }
   // Directory records must be removed after their members.
-  for (const auto kind : {core::DirectoryKind::Memo, core::DirectoryKind::Todo}) {
+  for (const auto kind : {core::DirectoryKind::Document, core::DirectoryKind::Todo}) {
     for (const auto& directory : owned_catalog.read_view().list_directories(kind))
       EXPECT_TRUE(std::holds_alternative<std::monostate>(
           owned_catalog.remove_directory(directory.metadata.id)));
@@ -736,11 +738,11 @@ TEST_F(CatalogCoordinatorTest, MissingIndexRebuildsAuthoritativeFilesWithoutInde
   EXPECT_TRUE(std::get<std::vector<storage::ExcludedObject>>(rebuilt).empty());
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
   EXPECT_TRUE(owned_catalog.unpersisted());
-  const auto found = owned_catalog.read_view().find_record(snapshot.id);
+  const auto found = owned_catalog.read_view().find_record(snapshot.common.id);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(std::get<storage::LogMetadata>(*found).metadata.title, snapshot.title);
+  EXPECT_EQ(std::get<storage::LogMetadata>(*found).metadata.title, snapshot.common.title);
   EXPECT_EQ(std::get<storage::LogMetadata>(*found).metadata.created.timestamp,
-            snapshot.created.timestamp);
+            snapshot.common.created.timestamp);
   EXPECT_FALSE(fs::exists(cache / "index"));
   expect_error(coordinator.initialize(), storage::CoordinatorErrorCode::Lifecycle);
   const auto saved = coordinator.shutdown_save();
@@ -776,7 +778,7 @@ TEST_F(CatalogCoordinatorTest, CorruptIndexCanRebuildAndReplacesItOnlyOnSave) {
   EXPECT_NE(read_bytes(file), old_bytes);
 }
 
-TEST_F(CatalogCoordinatorTest, FailedRefreshPreservesReadyCatalogAndUnpersistedFlag) {
+TEST_F(CatalogCoordinatorTest, FailedRefreshRetainsViewAndUnpersistedFlagButBlocksWrites) {
   seed(make_catalog());
   storage::CatalogCoordinator coordinator{paths(), owned_catalog};
   ASSERT_TRUE(std::holds_alternative<storage::InitializationOutcome>(coordinator.initialize()));
@@ -791,7 +793,7 @@ TEST_F(CatalogCoordinatorTest, FailedRefreshPreservesReadyCatalogAndUnpersistedF
   ASSERT_TRUE(std::get<storage::CoordinatorError>(failed).storage_error.has_value());
   EXPECT_EQ(std::get<storage::CoordinatorError>(failed).storage_error->code,
             storage::StorageErrorCode::CodecError);
-  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
   EXPECT_TRUE(owned_catalog.unpersisted());
   const auto after = codec::encode_index(owned_catalog);
   ASSERT_TRUE(std::holds_alternative<std::string>(after));
@@ -840,7 +842,7 @@ TEST_F(CatalogCoordinatorTest, RebuildBeforeStartupPreventsCacheOverwriteByStart
   storage::CatalogCoordinator coordinator{paths(), owned_catalog};
   ASSERT_TRUE(
       std::holds_alternative<std::vector<storage::ExcludedObject>>(coordinator.refresh_all()));
-  EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.id).has_value());
+  EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.common.id).has_value());
   EXPECT_FALSE(owned_catalog.read_view()
                    .find_record(id("17183823-2574-4bfd-b411-99ed177d3e43"))
                    .has_value());
@@ -885,7 +887,7 @@ TEST_F(CatalogCoordinatorTest, StartupFallsBackForMissingCorruptAndUnsupportedIn
     EXPECT_TRUE(outcome.diagnostics.empty());
     EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
     EXPECT_TRUE(owned_catalog.unpersisted());
-    EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.id).has_value());
+    EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.common.id).has_value());
     EXPECT_EQ(fs::exists(file) ? read_bytes(file) : std::string{}, previous);
     expect_error(coordinator.initialize(), storage::CoordinatorErrorCode::Lifecycle);
   };
@@ -909,37 +911,38 @@ TEST_F(CatalogCoordinatorTest, StartupFallsBackForMissingCorruptAndUnsupportedIn
 
 TEST_F(CatalogCoordinatorTest, StartupFallbackRestoresMixedMetadataAndDirectoryMembership) {
   storage::NormalRepository repository{normal};
-  const core::Directory::Snapshot memo_directory{id("d7183823-2574-4bfd-b411-99ed177d3e43"),
-                                                 core::DirectoryKind::Memo, "研究 / Café"};
+  const core::Directory::Snapshot document_directory{id("d7183823-2574-4bfd-b411-99ed177d3e43"),
+                                                     core::DirectoryKind::Document, "研究 / Café"};
   const core::Directory::Snapshot todo_directory{id("e7183823-2574-4bfd-b411-99ed177d3e43"),
                                                  core::DirectoryKind::Todo, "旅行"};
   const auto log = authoritative_log();
-  const auto memo = authoritative_memo(memo_directory.id);
+  const auto document = authoritative_document(document_directory.id);
   const auto todo = authoritative_todo(todo_directory.id);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      repository.create_directory(core::DirectoryKind::Memo, memo_directory)));
+      repository.create_directory(core::DirectoryKind::Document, document_directory)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       repository.create_directory(core::DirectoryKind::Todo, todo_directory)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(log)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(memo)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(document)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(todo)));
-  auto memo_path = repository.locate_record(storage::RecordType::Memo, memo.id);
-  ASSERT_TRUE(std::holds_alternative<fs::path>(memo_path));
-  const auto renamed = fs::path{"memos"} / memo_directory.id.to_string() / "renamed.md";
-  fs::rename(normal / std::get<fs::path>(memo_path), normal / renamed);
-  const auto log_path = repository.locate_record(storage::RecordType::Log, log.id);
-  const auto todo_path = repository.locate_record(storage::RecordType::Todo, todo.id);
+  auto document_path = repository.locate_record(storage::RecordType::Document, document.common.id);
+  ASSERT_TRUE(std::holds_alternative<fs::path>(document_path));
+  const auto renamed = fs::path{"documents"} / document_directory.id.to_string() / "renamed.md";
+  fs::rename(normal / std::get<fs::path>(document_path), normal / renamed);
+  const auto log_path = repository.locate_record(storage::RecordType::Log, log.common.id);
+  const auto todo_path = repository.locate_record(storage::RecordType::Todo, todo.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(log_path));
   ASSERT_TRUE(std::holds_alternative<fs::path>(todo_path));
   storage::MetadataCatalog expected;
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_directory(
-      storage::metadata_from(memo_directory, fs::path{"memos"} / memo_directory.id.to_string()))));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(expected.insert_directory(storage::metadata_from(
+          document_directory, fs::path{"documents"} / document_directory.id.to_string()))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_directory(
       storage::metadata_from(todo_directory, fs::path{"todos"} / todo_directory.id.to_string()))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       expected.insert_record(storage::metadata_from(log, std::get<fs::path>(log_path)))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      expected.insert_record(storage::metadata_from(memo, renamed))));
+      expected.insert_record(storage::metadata_from(document, renamed))));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       expected.insert_record(storage::metadata_from(todo, std::get<fs::path>(todo_path)))));
   const auto expected_bytes = codec::encode_index(expected);
@@ -957,13 +960,13 @@ TEST_F(CatalogCoordinatorTest, StartupFallbackRestoresMixedMetadataAndDirectoryM
   ASSERT_TRUE(std::holds_alternative<std::string>(actual_bytes));
   EXPECT_EQ(std::get<std::string>(actual_bytes), std::get<std::string>(expected_bytes));
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Log).records.size(), 1U);
-  EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Memo).records.size(), 0U);
+  EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Document).records.size(), 0U);
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Todo).records.size(), 0U);
-  EXPECT_EQ(
-      std::get<std::vector<storage::RecordMetadata>>(
-          owned_catalog.read_view().list_directory(core::DirectoryKind::Memo, memo_directory.id))
-          .size(),
-      1U);
+  EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
+                owned_catalog.read_view().list_directory(core::DirectoryKind::Document,
+                                                         document_directory.id))
+                .size(),
+            1U);
   EXPECT_EQ(
       std::get<std::vector<storage::RecordMetadata>>(
           owned_catalog.read_view().list_directory(core::DirectoryKind::Todo, todo_directory.id))
@@ -1044,7 +1047,7 @@ TEST_F(CatalogCoordinatorTest, FailedFallbackScanPreservesCatalogAndUnavailableS
   expect_error(coordinator.shutdown_save(), storage::CoordinatorErrorCode::Unavailable);
 }
 
-TEST_F(CatalogCoordinatorTest, FailedRefreshPreservesPersistedCatalogAndReadyStatus) {
+TEST_F(CatalogCoordinatorTest, FailedRefreshRetainsPersistedViewButMarksDivergenceInconsistent) {
   seed(make_catalog());
   storage::CatalogCoordinator coordinator{paths(), owned_catalog};
   ASSERT_TRUE(std::holds_alternative<storage::InitializationOutcome>(coordinator.initialize()));
@@ -1054,7 +1057,7 @@ TEST_F(CatalogCoordinatorTest, FailedRefreshPreservesPersistedCatalogAndReadySta
   ASSERT_NO_FATAL_FAILURE(write_bytes(normal / "logs" / "malformed.md", "bad front matter"));
   const auto failed = coordinator.refresh_all();
   expect_error(failed, storage::CoordinatorErrorCode::StorageFailure);
-  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
   EXPECT_FALSE(owned_catalog.unpersisted());
   EXPECT_EQ(owned_catalog.read_view().query().size(), 5U);
   EXPECT_EQ(read_bytes(file), original);
@@ -1075,7 +1078,7 @@ TEST_F(CatalogCoordinatorTest, ExplicitRefreshReplacesCatalogWithoutIndexIo) {
   EXPECT_EQ(std::get<std::vector<storage::ExcludedObject>>(refreshed).size(), 1U);
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
   EXPECT_TRUE(owned_catalog.unpersisted());
-  EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.id).has_value());
+  EXPECT_TRUE(owned_catalog.read_view().find_record(snapshot.common.id).has_value());
   EXPECT_FALSE(owned_catalog.read_view()
                    .find_record(id("17183823-2574-4bfd-b411-99ed177d3e43"))
                    .has_value());
@@ -1156,7 +1159,7 @@ TEST_F(CatalogCoordinatorTest, PreviousMarkerOverridesValidStaleIndexAndIsNotRep
   EXPECT_TRUE(outcome.previous_session_incomplete);
   EXPECT_FALSE(outcome.index_error); // Cache was bypassed, not read and rejected.
   EXPECT_EQ(owned_catalog.read_view().query().size(), 1U);
-  EXPECT_TRUE(owned_catalog.read_view().find_record(log.id));
+  EXPECT_TRUE(owned_catalog.read_view().find_record(log.common.id));
   EXPECT_TRUE(owned_catalog.unpersisted());
   EXPECT_EQ(read_bytes(file), cached);
   EXPECT_EQ(fs::last_write_time(state / "session.marker"), time);
@@ -1248,7 +1251,7 @@ TEST_F(CatalogCoordinatorTest, AbandonedSessionForcesRebuildAfterAuthoritativeMu
   const auto loaded = next.initialize();
   ASSERT_TRUE(std::holds_alternative<storage::InitializationOutcome>(loaded));
   EXPECT_TRUE(std::get<storage::InitializationOutcome>(loaded).previous_session_incomplete);
-  EXPECT_TRUE(restored.read_view().find_record(log.id));
+  EXPECT_TRUE(restored.read_view().find_record(log.common.id));
   EXPECT_EQ(restored.read_view().query().size(), 1U);
 }
 
@@ -1386,7 +1389,7 @@ TEST_F(CatalogCoordinatorTest, RuntimeCrudAndRefreshDoNotRewriteMarkerOrIndex) {
     storage::NormalRepository repository{normal};
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(
         authoritative_log(), coordinator.log_creation_callback(), coordinator.creation_check())));
-    EXPECT_TRUE(owned_catalog.read_view().find_record(authoritative_log().id));
+    EXPECT_TRUE(owned_catalog.read_view().find_record(authoritative_log().common.id));
     EXPECT_EQ(owned_catalog.read_view().query().size(), 6U);
     ASSERT_TRUE(
         std::holds_alternative<std::vector<storage::ExcludedObject>>(coordinator.refresh_all()));
@@ -1564,15 +1567,15 @@ TEST_F(CatalogCoordinatorTest, NotificationFailureCannotChangeAuthoritativeOrCat
   const auto old_view = coordinator.read_state().view;
   unsigned failures = 0;
   coordinator.set_change_observer([](const auto&) { throw std::runtime_error("delivery failed"); },
-                              [&] { ++failures; });
+                                  [&] { ++failures; });
   const auto record = authoritative_log();
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(
       record, coordinator.log_creation_callback(), coordinator.creation_check())));
   EXPECT_EQ(failures, 1u);
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
-  EXPECT_TRUE(coordinator.read_state().view.find_record(record.id));
-  EXPECT_FALSE(old_view.find_record(record.id));
-  EXPECT_TRUE(std::holds_alternative<core::Log::Snapshot>(repository.load_log(record.id)));
+  EXPECT_TRUE(coordinator.read_state().view.find_record(record.common.id));
+  EXPECT_FALSE(old_view.find_record(record.common.id));
+  EXPECT_TRUE(std::holds_alternative<core::Log::Snapshot>(repository.load_log(record.common.id)));
   ASSERT_TRUE(
       std::holds_alternative<std::vector<storage::ExcludedObject>>(coordinator.refresh_all()));
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);

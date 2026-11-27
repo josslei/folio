@@ -166,7 +166,7 @@ TEST(TuiTopBarTest, MovingCursorDoesNotActivateUntilEnter) {
   EXPECT_EQ(calls, 0);
   EXPECT_TRUE(bar->OnEvent(ftxui::Event::Return));
   EXPECT_EQ(calls, 1);
-  EXPECT_EQ(selected, tui::BrowserKind::Memos);
+  EXPECT_EQ(selected, tui::BrowserKind::Documents);
 }
 
 TEST(TuiTopBarTest, CursorAndSelectionHaveDistinctStyles) {
@@ -462,14 +462,14 @@ TEST(TuiTopBarTest, OwnerIdentitiesPreserveIndependentStateWithoutNavigation) {
     bar->restore();
     EXPECT_TRUE(state->empty<TopBarState>(identity));
     ASSERT_TRUE(bar->OnEvent(ftxui::Event::Return));
-    EXPECT_EQ(activated, identity == &first_unit ? BrowserKind::Memos : BrowserKind::Todos);
+    EXPECT_EQ(activated, identity == &first_unit ? BrowserKind::Documents : BrowserKind::Todos);
   }
 }
 
 TEST(TuiNavigationTest, StaticTargetsRequireDeclaredChildAtCompileTime) {
   using namespace folio::tui;
   static_assert(navigation::declares_child<BrowserPage, LogsExplorer>());
-  static_assert(navigation::declares_child<BrowserPage, MemosExplorer>());
+  static_assert(navigation::declares_child<BrowserPage, DocumentsExplorer>());
   static_assert(navigation::declares_child<BrowserPage, TodosExplorer>());
   static_assert(!std::is_base_of_v<navigation::INavigable, TopBar>);
   static_assert(!std::is_constructible_v<navigation::Target, navigation::Anchor>);

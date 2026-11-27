@@ -47,7 +47,7 @@ void TopBar::activate(int index) {
 }
 ftxui::Element TopBar::OnRender() {
   using namespace ftxui;
-  const std::array<const char*, 3> labels{"LOGS", "MEMOS", "TODOS"};
+  const std::array<const char*, 3> labels{"LOGS", "DOCUMENTS", "TODOS"};
   Elements items;
   for (int i = 0; i < 3; ++i) {
     const bool focused = i == saved_.cursor && Focused();

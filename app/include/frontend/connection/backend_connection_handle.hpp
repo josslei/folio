@@ -6,7 +6,7 @@
 #include <folio/application/maintenance.hpp>
 #include <folio/application/mutation.hpp>
 #include <folio/core/log.hpp>
-#include <folio/core/memo.hpp>
+#include <folio/core/document.hpp>
 #include <functional>
 #include <folio/application/push_notification.hpp>
 #include <memory>
@@ -52,36 +52,47 @@ public:
   bool check_consistency(DirectoryRef scope, AccessCallback<ConsistencyCheckResult> completed);
   bool refresh(RefreshScope scope, AccessCallback<std::monostate> completed);
   bool load_log(const core::Id& id, AnnotatedAccessCallback<core::Log::Snapshot> completed);
-  bool load_memo(const core::Id& id, AnnotatedAccessCallback<core::Memo::Snapshot> completed);
+  bool load_document(const core::Id& id,
+                     AnnotatedAccessCallback<core::Document::Snapshot> completed);
   bool load_todo(const core::Id& id, AnnotatedAccessCallback<core::Todo::Snapshot> completed);
+  bool load_directory(core::DirectoryKind kind, const core::Id& id,
+                      AnnotatedAccessCallback<core::Directory::Snapshot> completed);
   bool acquire_edit(const core::Id& id, AccessCallback<std::monostate> completed);
   bool release_edit(const core::Id& id, AccessCallback<std::monostate> completed);
   bool create(const MutationId& mutation_id, const LogEditableFields& fields,
               const core::TimestampContext& created, const core::TimestampContext& modified,
               MutationCallback<core::LogMetadata> completed);
-  bool create(const MutationId& mutation_id, const MemoEditableFields& fields,
+  bool create(const MutationId& mutation_id, const DocumentEditableFields& fields,
               const core::TimestampContext& created, const core::TimestampContext& modified,
-              std::optional<core::Id> directory_id, MutationCallback<core::MemoMetadata> completed);
+              std::optional<core::Id> directory_id,
+              MutationCallback<core::DocumentMetadata> completed);
   bool create(const MutationId& mutation_id, const TodoEditableFields& fields,
               const core::TimestampContext& created, const core::TimestampContext& modified,
               std::optional<core::Id> directory_id, MutationCallback<core::TodoMetadata> completed);
   bool update(const MutationId& mutation_id, const core::Id& entry_id,
               const LogEditableFields& fields, const core::TimestampContext& modified,
-              MutationCallback<core::LogMetadata> completed);
+              const Revision& expected, MutationCallback<core::LogMetadata> completed);
   bool update(const MutationId& mutation_id, const core::Id& entry_id,
-              const MemoEditableFields& fields, const core::TimestampContext& modified,
-              MutationCallback<core::MemoMetadata> completed);
+              const DocumentEditableFields& fields, const core::TimestampContext& modified,
+              const Revision& expected, MutationCallback<core::DocumentMetadata> completed);
   bool update(const MutationId& mutation_id, const core::Id& entry_id,
               const TodoEditableFields& fields, const core::TimestampContext& modified,
-              MutationCallback<core::TodoMetadata> completed);
+              const Revision& expected, MutationCallback<core::TodoMetadata> completed);
   bool move(const MutationId& mutation_id, const core::Id& entry_id,
             std::optional<core::Id> destination, const core::TimestampContext& modified,
             MutationCallback<core::RecordMetadata> completed);
+  bool move(const MutationId& mutation_id, const core::Id& entry_id,
+            std::optional<core::Id> destination, const core::TimestampContext& modified,
+            std::optional<Revision> expected, MutationCallback<core::RecordMetadata> completed);
   bool create(const MutationId& mutation_id, core::DirectoryKind kind, const std::string& name,
               MutationCallback<core::DirectoryMetadata> completed);
   bool rename_directory(const MutationId& mutation_id, const core::Id& entry_id,
-                        const std::string& new_name,
+                        const std::string& new_name, const Revision& expected,
                         MutationCallback<core::DirectoryMetadata> completed);
+  bool set_todo_status(const MutationId& mutation_id, const core::Id& entry_id,
+                       core::TodoStatus status, const core::TimestampContext& modified,
+                       std::optional<Revision> expected,
+                       MutationCallback<core::TodoMetadata> completed);
   bool set_todo_status(const MutationId& mutation_id, const core::Id& entry_id,
                        core::TodoStatus status, const core::TimestampContext& modified,
                        MutationCallback<core::TodoMetadata> completed);

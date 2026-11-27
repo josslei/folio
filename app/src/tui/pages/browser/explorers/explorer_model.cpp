@@ -31,9 +31,9 @@ std::vector<navigation::Target> ExplorerModel::children(const navigation::Contex
   if (position && position->kind == BrowsePosition::Kind::RecordEntry) return {};
   std::optional<core::Id> directory;
   if (position) directory = position->id;
-  const auto type = kind_ == BrowserKind::Logs    ? core::RecordType::Log
-                    : kind_ == BrowserKind::Memos ? core::RecordType::Memo
-                                                  : core::RecordType::Todo;
+  const auto type = kind_ == BrowserKind::Logs        ? core::RecordType::Log
+                    : kind_ == BrowserKind::Documents ? core::RecordType::Document
+                                                      : core::RecordType::Todo;
   if (queries_.loading() || queries_.query_type() != type || queries_.directory() != directory)
     return {};
   std::vector<navigation::Target> result;
@@ -54,9 +54,9 @@ ExplorerModel::resume(const navigation::Context& context) const {
   }
   // With no remembered descendant, an already loaded Root can enter its cursor
   // row. Empty/pending contents remain at the Root; rendering never navigates.
-  const auto type = kind_ == BrowserKind::Logs    ? core::RecordType::Log
-                    : kind_ == BrowserKind::Memos ? core::RecordType::Memo
-                                                  : core::RecordType::Todo;
+  const auto type = kind_ == BrowserKind::Logs        ? core::RecordType::Log
+                    : kind_ == BrowserKind::Documents ? core::RecordType::Document
+                                                      : core::RecordType::Todo;
   if (!context.path.empty() && !context.path.back().get_if<BrowsePosition>() &&
       !queries_.loading() && queries_.query_type() == type && !queries_.directory() && count()) {
     auto result = context.path;

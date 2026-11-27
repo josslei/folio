@@ -79,7 +79,7 @@ void RecordMetadata::show(const std::optional<application::RecordSnapshot>& snap
   std::visit(
       [&](const auto& value) {
         using T = std::decay_t<decltype(value)>;
-        Section properties{"PROPERTIES", {{"Title", value.title}}, {}};
+        Section properties{"PROPERTIES", {{"Title", value.common.title}}, {}};
         auto field = [&](std::string label, std::string text) {
           properties.fields.emplace_back(std::move(label), std::move(text));
         };
@@ -124,13 +124,13 @@ void RecordMetadata::show(const std::optional<application::RecordSnapshot>& snap
                 },
                 *value.due_date);
         }
-        field("Privacy", value.privacy == core::Privacy::Normal      ? "Normal"
-                         : value.privacy == core::Privacy::Protected ? "Protected"
-                                                                     : "Hidden");
+        field("Privacy", value.common.privacy == core::Privacy::Normal      ? "Normal"
+                         : value.common.privacy == core::Privacy::Protected ? "Protected"
+                                                                            : "Hidden");
         sections_.push_back(std::move(properties));
-        if constexpr (requires { value.tags; }) {
+        if constexpr (requires { value.common.tags; }) {
           Section tags{"TAGS", {}, {}};
-          for (const auto& tag : value.tags)
+          for (const auto& tag : value.common.tags)
             tags.tags.push_back("#" + tag.value);
           sections_.push_back(std::move(tags));
         }
@@ -143,8 +143,8 @@ void RecordMetadata::show(const std::optional<application::RecordSnapshot>& snap
                                 {"Location", time.location.value_or("—")}},
                                {}});
         };
-        context("CREATED", value.created);
-        context("MODIFIED", value.modified);
+        context("CREATED", value.common.created);
+        context("MODIFIED", value.common.modified);
       },
       *snapshot);
 }

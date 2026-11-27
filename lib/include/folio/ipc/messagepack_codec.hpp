@@ -7,6 +7,7 @@
 #include <msgpack.hpp>
 
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
@@ -33,22 +34,25 @@ FIELDS(RecordChangeNotice, v.id, v.metadata, v.content)
 FIELDS(CatalogChangeNotice, v.scope, v.content)
 FIELDS(EditLockChangeNotice, v.id)
 FIELDS(AvailabilityChangeNotice, v.state, v.error)
-FIELDS(core::LogMetadata, v.id, v.privacy, v.created, v.modified, v.title, v.tags, v.log_date)
-FIELDS(core::MemoMetadata, v.id, v.privacy, v.created, v.modified, v.title, v.tags, v.directory_id)
+FIELDS(core::LogMetadata, v.id, v.privacy, v.created, v.modified, v.title, v.tags, v.log_date,
+       v.root_owned)
+FIELDS(core::DocumentMetadata, v.id, v.privacy, v.created, v.modified, v.title, v.tags,
+       v.directory_id, v.root_owned)
 FIELDS(core::TodoMetadata, v.id, v.privacy, v.created, v.modified, v.title, v.status, v.priority,
-       v.due_date, v.directory_id)
+       v.due_date, v.directory_id, v.tags, v.root_owned)
 FIELDS(core::DirectoryMetadata, v.id, v.kind, v.name)
 FIELDS(BrowseResult, v.records, v.directories)
 FIELDS(core::TimestampContext, v.timestamp, v.timezone, v.location)
 FIELDS(core::DateContext, v.date, v.timezone, v.location)
 FIELDS(core::Tag, v.value)
-FIELDS(core::Subtask, v.content, v.completed)
-FIELDS(core::Log::Snapshot, v.id, v.created, v.modified, v.title, v.content, v.log_date, v.tags,
-       v.privacy)
-FIELDS(core::Memo::Snapshot, v.id, v.created, v.modified, v.title, v.content, v.tags,
-       v.directory_id, v.privacy)
-FIELDS(core::Todo::Snapshot, v.id, v.created, v.modified, v.title, v.notes, v.status, v.priority,
-       v.due_date, v.directory_id, v.privacy, v.subtasks)
+FIELDS(core::Checkbox, v.content, v.completed)
+FIELDS(core::Log::Snapshot, v.common.id, v.common.created, v.common.modified, v.common.title,
+       v.content, v.log_date, v.common.tags, v.common.privacy, v.common.root_owned)
+FIELDS(core::Document::Snapshot, v.common.id, v.common.created, v.common.modified, v.common.title,
+       v.content, v.common.tags, v.directory_id, v.common.privacy, v.common.root_owned)
+FIELDS(core::Todo::Snapshot, v.common.id, v.common.created, v.common.modified, v.common.title,
+       v.notes, v.status, v.priority, v.due_date, v.directory_id, v.common.privacy, v.checkboxes,
+       v.common.tags, v.common.root_owned)
 FIELDS(RootScope)
 FIELDS(AllScope)
 FIELDS(DirectoryScope, v.id)
@@ -56,8 +60,13 @@ FIELDS(RecordOrder, v.sort, v.descending)
 FIELDS(RecordFilters, v.privacy, v.title_contains, v.tag, v.created, v.modified, v.log_date,
        v.todo_status, v.todo_priority, v.has_due_date, v.due_kind, v.due_from, v.due_through)
 FIELDS(RecordQuery, v.type, v.scope, v.filters, v.order)
-FIELDS(ApplicationError, v.category, v.reason, v.message, v.available_actions)
-FIELDS(ApplicationWarning, v.reason, v.message, v.available_actions)
+FIELDS(content::SourceRange, v.begin, v.end)
+FIELDS(ContentDiagnostic, v.record_id, v.field, v.code, v.source, v.target)
+FIELDS(OwnershipDiagnostic, v.issue, v.record_id, v.target, v.field, v.source)
+FIELDS(ApplicationError, v.category, v.reason, v.message, v.available_actions, v.content_diagnostic,
+       v.ownership_diagnostics)
+FIELDS(ApplicationWarning, v.reason, v.message, v.available_actions, v.content_diagnostic,
+       v.ownership_diagnostics)
 FIELDS(RepositoryScope)
 FIELDS(DirectoryScanScope, v.directory, v.traversal)
 FIELDS(CheckConsistencyRequest, v.scope)
@@ -66,25 +75,26 @@ FIELDS(BrowseRequest, v.dir, v.order)
 FIELDS(QueryRecordsRequest, v.query)
 FIELDS(ListDirectoriesRequest, v.kind)
 FIELDS(LoadLogRequest, v.id)
-FIELDS(LoadMemoRequest, v.id)
+FIELDS(LoadDocumentRequest, v.id)
 FIELDS(LoadTodoRequest, v.id)
+FIELDS(LoadDirectoryRequest, v.kind, v.id)
 FIELDS(core::Directory::Snapshot, v.id, v.kind, v.name)
 FIELDS(std::monostate)
 FIELDS(LogEditableFields, v.title, v.content, v.log_date, v.tags)
-FIELDS(MemoEditableFields, v.title, v.content, v.tags)
-FIELDS(TodoEditableFields, v.title, v.notes, v.status, v.priority, v.due_date, v.subtasks)
+FIELDS(DocumentEditableFields, v.title, v.content, v.tags)
+FIELDS(TodoEditableFields, v.title, v.notes, v.status, v.priority, v.due_date, v.checkboxes, v.tags)
 FIELDS(CreateLogRequest, v.fields, v.created, v.modified)
-FIELDS(CreateMemoRequest, v.fields, v.created, v.modified, v.directory_id)
+FIELDS(CreateDocumentRequest, v.fields, v.created, v.modified, v.directory_id)
 FIELDS(CreateTodoRequest, v.fields, v.created, v.modified, v.directory_id)
-FIELDS(UpdateLogRequest, v.id, v.fields, v.modified)
-FIELDS(UpdateMemoRequest, v.id, v.fields, v.modified)
-FIELDS(UpdateTodoRequest, v.id, v.fields, v.modified)
-FIELDS(MoveRecordRequest, v.id, v.directory_id, v.modified)
-FIELDS(MoveMemoRequest, v.id, v.directory_id, v.modified)
-FIELDS(MoveTodoRequest, v.id, v.directory_id, v.modified)
+FIELDS(UpdateLogRequest, v.id, v.fields, v.modified, v.expected, v.editor)
+FIELDS(UpdateDocumentRequest, v.id, v.fields, v.modified, v.expected, v.editor)
+FIELDS(UpdateTodoRequest, v.id, v.fields, v.modified, v.expected, v.editor)
+FIELDS(MoveRecordRequest, v.id, v.directory_id, v.modified, v.expected)
+FIELDS(MoveDocumentRequest, v.id, v.directory_id, v.modified, v.expected)
+FIELDS(MoveTodoRequest, v.id, v.directory_id, v.modified, v.expected)
 FIELDS(CreateDirectoryRequest, v.kind, v.name)
-FIELDS(RenameDirectoryRequest, v.id, v.name)
-FIELDS(SetTodoStatusRequest, v.id, v.status, v.modified)
+FIELDS(RenameDirectoryRequest, v.id, v.name, v.expected)
+FIELDS(SetTodoStatusRequest, v.id, v.status, v.modified, v.expected)
 FIELDS(MutationRequest, v.mutation_id, v.payload)
 FIELDS(AcquireEditRequest, v.id)
 FIELDS(ReleaseEditRequest, v.id)
@@ -97,11 +107,11 @@ template <class T> auto fields(const InclusiveRange<T>& v) {
   return std::tie(v.from, v.through);
 }
 template <class T> auto fields(const Annotated<T>& v) {
-  return std::tie(v.value, v.annotation);
+  return std::tie(v.value, v.annotation, v.revision);
 }
 
 template <class T> auto fields(const MutationResponse<T>& v) {
-  return std::tie(v.mutation_id, v.result);
+  return std::tie(v.mutation_id, v.result, v.revision);
 }
 
 template <class T> struct IsOptional : std::false_type {};
@@ -174,7 +184,7 @@ constexpr auto last(ConsistencyCheckResult) {
   return ConsistencyCheckResult::AnomalyDetected;
 }
 constexpr auto last(ErrorReason) {
-  return ErrorReason::EntryWriteProtected;
+  return ErrorReason::UnsupportedCreationIntent;
 }
 constexpr auto last(ErrorAction) {
   return ErrorAction::Refresh;
@@ -189,7 +199,16 @@ constexpr auto last(StepObservation) {
   return StepObservation::Unknown;
 }
 constexpr auto last(WarningReason) {
-  return WarningReason::EntryReadOnly;
+  return WarningReason::OwnershipInvalid;
+}
+constexpr auto last(ContentField) {
+  return ContentField::Notes;
+}
+constexpr auto last(core::OwnershipIssue) {
+  return core::OwnershipIssue::Cycle;
+}
+constexpr auto last(content::DiagnosticCode) {
+  return content::DiagnosticCode::InvalidSourcePosition;
 }
 
 inline void array_size(const Object& o, std::size_t size) {
@@ -200,12 +219,17 @@ template <class T> void pack(Packer& p, const T& value);
 template <class T> T read(const Object& o);
 
 template <class T> void pack(Packer& p, const T& value) {
-  if constexpr (std::is_same_v<T, std::string>) {
+  if constexpr (std::is_same_v<T, Revision>) {
+    p.pack_bin(32);
+    p.pack_bin_body(reinterpret_cast<const char*>(value.fingerprint.data()), 32);
+  } else if constexpr (std::is_same_v<T, std::string>) {
     if (value.size() > max_application_bytes) throw Failure{true};
     p.pack_str(static_cast<std::uint32_t>(value.size()));
     p.pack_str_body(value.data(), static_cast<std::uint32_t>(value.size()));
   } else if constexpr (std::is_same_v<T, std::uint64_t>) {
     p.pack_uint64(value);
+  } else if constexpr (std::is_same_v<T, std::size_t>) {
+    p.pack_uint64(static_cast<std::uint64_t>(value));
   } else if constexpr (std::is_same_v<T, bool>) {
     p.pack(value);
   } else if constexpr (std::is_enum_v<T>) {
@@ -227,6 +251,8 @@ template <class T> void pack(Packer& p, const T& value) {
     if (value) pack(p, *value);
   } else if constexpr (IsVector<T>::value) {
     if (value.size() > max_items) throw Failure{true};
+    if constexpr (std::is_same_v<typename IsVector<T>::Value, OwnershipDiagnostic>)
+      if (value.size() > 128) throw Failure{true};
     p.pack_array(static_cast<std::uint32_t>(value.size()));
     for (const auto& element : value)
       pack(p, element);
@@ -258,12 +284,21 @@ template <class T, std::size_t... I> T read_fields(const Object& o, std::index_s
 }
 
 template <class T> T read(const Object& o) {
-  if constexpr (std::is_same_v<T, std::string>) {
+  if constexpr (std::is_same_v<T, Revision>) {
+    require(o.type == msgpack::type::BIN && o.via.bin.size == 32);
+    Revision result{};
+    std::memcpy(result.fingerprint.data(), o.via.bin.ptr, 32);
+    return result;
+  } else if constexpr (std::is_same_v<T, std::string>) {
     require(o.type == msgpack::type::STR);
     return {o.via.str.ptr, o.via.str.size};
   } else if constexpr (std::is_same_v<T, std::uint64_t>) {
     require(o.type == msgpack::type::POSITIVE_INTEGER);
     return o.via.u64;
+  } else if constexpr (std::is_same_v<T, std::size_t>) {
+    require(o.type == msgpack::type::POSITIVE_INTEGER);
+    require(o.via.u64 <= std::numeric_limits<std::size_t>::max());
+    return static_cast<std::size_t>(o.via.u64);
   } else if constexpr (std::is_same_v<T, bool>) {
     require(o.type == msgpack::type::BOOLEAN);
     return o.via.boolean;
@@ -298,6 +333,8 @@ template <class T> T read(const Object& o) {
     return read<typename IsOptional<T>::Value>(o.via.array.ptr[0]);
   } else if constexpr (IsVector<T>::value) {
     require(o.type == msgpack::type::ARRAY && o.via.array.size <= max_items);
+    if constexpr (std::is_same_v<typename IsVector<T>::Value, OwnershipDiagnostic>)
+      require(o.via.array.size <= 128);
     T result;
     result.reserve(o.via.array.size);
     for (std::uint32_t i = 0; i < o.via.array.size; ++i)
@@ -346,7 +383,7 @@ template <class T> core::Result<T, IpcError> decode(std::string_view bytes) {
   try {
     if (bytes.empty() || bytes.size() > max_application_bytes) throw Failure{};
     std::size_t offset = 0;
-    const msgpack::unpack_limit limits{max_items, 0, max_application_bytes, 0, 0, 32};
+    const msgpack::unpack_limit limits{max_items, 0, max_application_bytes, 32, 0, 32};
     auto unpacked = msgpack::unpack(bytes.data(), bytes.size(), offset, nullptr, nullptr, limits);
     require(offset == bytes.size());
     return read<T>(unpacked.get());

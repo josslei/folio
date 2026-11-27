@@ -2,11 +2,26 @@
 
 **Status:** combined Steps 5–6 baseline implemented: structurally shared Catalog
 views, ownership-only Edit Lock acquisition, short request coordination, concurrent
-query/Load execution and one sequential Mutation worker. Current guarantees live in
+query/Load execution and one temporary write worker. Current guarantees live in
 [IPC](../../contracts/ipc.md), [Access](../../contracts/access.md),
 [Mutations](../../contracts/mutations.md) and [Storage](../../contracts/storage.md).
 Browser Push consumption and read-only Viewer reloads are implemented; Editor reactions, caching and other later directions remain deferred; recording
 them does not authorize implementation.
+
+## DF execution revision
+
+The [Command System](../../architecture/command-system.md) supersedes permanent
+single-writer and universal Edit-Lock mutation permission assumptions. The sequence
+and implemented flows below retain their historical scope. [DF](domain-foundation.md)
+implements Process/resource coordination with globally serialized writes temporarily
+retained. Metadata views, publication, Load protection, conflict fairness and
+Maintenance isolation survive. Edit Locks remain Editing Policy; Revision validation
+protects affected existing writes, and non-editor Commands are not universally
+blocked by locks. Multi-resource coordination extends the original single-Entry plan.
+Production parallel writers require review of creation/path claims, Repository
+thread safety, synchronized current-state publication, multi-change visibility and
+already-running work when Catalog synchronization fails. CAT-FACTORY-01 remains
+after DF and CatalogMaintenance retains construction responsibilities.
 
 ## Work sequence and scope
 
@@ -92,8 +107,10 @@ locator-free in public Core/Application results. Internal Catalog records retain
 
 ## Rules applying to every mechanism
 
-- Edit Lock ownership dominates scheduling priority. Read-only viewing remains
-  possible while another connection owns editing rights.
+- Editing-policy requirements cannot be bypassed by scheduling priority. Read-only
+  viewing remains possible during editing. Editor Saves use the editing policy;
+  non-editor changes use revisions and Reservations rather than universal Edit
+  Lock rejection.
 - Long-lived editing ownership differs from short-lived execution conflicts.
   Scheduling may track active readers/writers without introducing another public
   lock API or a named short-lived lock subsystem.
@@ -106,11 +123,11 @@ locator-free in public Core/Application results. Internal Catalog records retain
   claim arbitrary operation-completion or shutdown bounds.
 - Preserve Accepted versus final confirmation, authoritative outcome/evidence,
   request-specific error routing and no automatic Mutation replay. Scheduling is
-  session-local and is not Recovery.
+  runtime-only and is not durable Recovery.
 - Preserve Bootstrap → Serve → Stopping → Report → Finish. Drain accepted work
   and end execution before eligible Catalog finalization and ownership release.
 - Frontend state stays current through Backend events, not periodic freshness
-  polling. Actual Push delivery is not implemented by recording this plan.
+  polling. Push transport is implemented; remaining Editor reactions are deferred.
 
 ## Responsibility overview
 
@@ -169,9 +186,9 @@ Do not add a generic operation hierarchy or a class for each worker category.
 
 The combined stage evolves RequestCoordinator into one short in-memory
 coordination thread with shared bounded execution capacity for Catalog queries
-and authoritative Loads, plus one sequential Mutation stream. These are initial
+and authoritative Loads, plus one temporary Mutation stream. These are initial
 execution policies, not permanent business modules. The request coordination thread must not do
-filesystem work or long query evaluation. ExecutionPool provides private worker support: one shared Access pool (default 4 workers, positive worker count) and one sequential Mutation worker.
+filesystem work or long query evaluation. ExecutionPool provides private worker support: one shared Access pool (default 4 workers, positive worker count) and one temporary Mutation writer.
 
 Coordination reserves access before dispatch. AccessOrchestrator on the Access
 worker then captures a consistent view for a query or resolves the current locator
@@ -191,8 +208,8 @@ Step 6 verification is part of each Step 5 increment, not a postponed final pass
 test concurrent views/publications, query responsiveness during slow filesystem
 work, Load/Move ordering, editing ownership and disconnect lifetime, resource
 limits, failures and shutdown. Measure retained memory and responsiveness before
-returning to the roadmap. See the current contracts for implemented boundaries and the verification report
-for actual platform coverage; later roadmap work still requires authorization.
+returning to the roadmap. See the current contracts for implemented boundaries and
+[status](../status.md#verification-evidence) for actual platform coverage; later roadmap work still requires authorization.
 
 ## Implemented thread and request flows
 
@@ -230,9 +247,8 @@ Busy response, cancellation or second ownership registry was introduced.
 ### Ownership and view lifetime
 
 Keep MetadataCatalog as the owner of current metadata, invariants and publication.
-Introduce a small Backend-private read view retaining one immutable state.
-Names such as `CatalogState`, `CatalogView` and `acquire_view()` are explanatory;
-exact declarations await implementation review.
+The Backend-private immutable view retains one shared state through
+`MetadataCatalogView` and `MetadataCatalog::read_view()`.
 
 ```text
 MetadataCatalog ── current ──► S2
@@ -295,6 +311,15 @@ obsolete structures when no longer needed. Long readers can still retain old
 changed data; measure this and bound concurrent work. No arbitrary expiration or
 forced destruction of an active reader is introduced.
 
+Historical synthetic native Debug measurements exercised 10,000 Entries, 10,000
+view handles, 512 updates and 32 retained changed versions with an old-view reader.
+Two scoped runs captured the handles in 765 and 1,255 microseconds, with about
+0.44 MiB additional RSS for the handles. Update/query/version RSS also includes
+allocator and result-copy costs; releasing handles need not immediately reduce RSS.
+These observations support structural sharing, not latency thresholds, a hard RSS
+cap or a current Command-runtime benchmark. The reproducible workload remains in
+[Catalog resource tests](../../../tests/resource_limits/catalog_concurrency_resource_test.cpp).
+
 ### Coordinator, status and persistence
 
 Preserve Repository persistence followed by the matching stored Coordinator
@@ -316,8 +341,8 @@ status. Index encoding uses one retained view. Keep Index schema/ordering,
 authoritative Entry formats, session marker eligibility and shutdown save rules.
 `unpersisted` means Index projection changes, not unsaved Entry content; writer-owned
 bookkeeping may remain serialized with shutdown saving. Concurrent background
-Index saving is not introduced. Copy/move/adoption semantics of MetadataCatalog
-must be reviewed because Coordinator currently adopts decoded Catalog objects.
+Index saving is not introduced. Coordinator preserves the borrowed Catalog object
+while adopting synchronized state, including decoded candidates.
 
 ### Why this supersedes earlier traversal proposals
 
@@ -345,12 +370,9 @@ The revised ownership-only contract is:
 - Another owner's lock produces Lock Conflict, not temporary Busy or a queued
   ownership request.
 - Release preserves existing ownership checks and harmless unlocked release.
-- Acquisition/release consult synchronized in-memory ownership state. An executing
-  Mutation must already have its required exclusive protection; acquisition
-  observes that state rather than separately checking or queuing behind a
-  filesystem operation. Required immediate-operation protection brackets execution
-  without adding leases or persistent locks. Read-only Loads do not own editing
-  rights and do not prevent acquisition.
+- Acquisition/release consult synchronized in-memory ownership state. Authoritative
+  work uses a scoped execution Reservation rather than the long-lived Edit Lock.
+  Read-only Loads do not own editing rights and do not prevent acquisition.
 
 `BackendConnectionHandle::acquire_edit(id)` returns
 `AccessResult<std::monostate>` through the shared IPC protocol. This split is
@@ -388,10 +410,11 @@ content/locator identity and lifetime before forwarding; prepared content must n
 be silently presented as confirmed authoritative data. This TODO does not
 authorize a general content cache or speculative read protocol.
 
-Keep long-lived Edit Locks connection-owned. Accepted actions retain the necessary
-ownership after disconnection, preventing cleanup from racing ahead of queued
-work. Owning a lock does not monopolize a worker while the user edits. Another
-connection cannot bypass ownership by choosing a higher priority operation.
+Long-lived Edit Locks remain connection-owned and accepted actions retain ownership
+after disconnection, preventing cleanup from racing ahead of queued work. Editing
+does not monopolize a Worker and priority does not bypass its policy. Editing
+ownership is separate from execution Reservations; Revision validation rejects stale
+non-editor full replacements and Editor Saves retain explicit editing-policy checks.
 
 Keep sequential authoritative Mutations initially. Future independent parallel
 Mutations may still serialize brief Catalog publications, but the Backend must
@@ -436,6 +459,26 @@ decision, not a required part of this refactor.
 
 ## Implementation review gates and deferred work
 
+### CAT-FACTORY-01 — Catalog candidate construction
+
+**Status:** immediate follow-up after DF acceptance on 2026-11-27; unstarted and
+subject to separate authorization. Complete this focused review before proceeding
+to the next implementation Work Package.
+Review making populated Catalog construction an explicit factory-style operation
+of `CatalogMaintenance`. Current `reconstruct_full()` already returns an isolated
+`CatalogCandidate`; consider clarifying its name and its relationship to startup
+Index loading and fallback preparation. Exact method names and interfaces remain
+for that review, not a finalized API change.
+
+Preserve the responsibility split: Repository scans authoritative files;
+MetadataCatalog validates and builds in-memory structures; Maintenance prepares
+candidates; Coordinator establishes sessions, publishes candidates and manages
+readiness; the Backend context owns the active Catalog. Preserve empty in-memory
+construction where useful, failed-candidate isolation and synchronized publication.
+This follow-up does not authorize implementation during DF.
+
+### Existing review gates
+
 The architectural choices above are settled for this refactor. The following
 table distinguishes implementation checks from work deliberately left for later;
 neither this table nor recording the design authorizes implementation. Raise a
@@ -444,21 +487,21 @@ or an actual change to these agreed rules.
 
 | Area | Status / next decision |
 | --- | --- |
-| Persistent container and metadata representation | Implementation evaluation: library, immutable values, deterministic ordering and allocation/performance costs |
-| View/update interfaces | Implementation review: exact declarations, common-view callers, Catalog copy/move/adoption and failed-candidate tests |
-| Publication/status boundary | Refactor implementation review: coordinate view acquisition and readiness changes; preserve a future notification integration boundary |
-| Push notification handoff | Later Push integration (4.4a/4.4b): registration and ordered delivery without gaps; not a pre-4.3b prerequisite |
+| Persistent container and metadata representation | Implemented with Immer immutable values, validated candidate publication and bounded retention tests |
+| View/update interfaces | Implemented as `MetadataCatalogView`, `read_view()`, synchronized state adoption and failed-candidate isolation |
+| Publication/status boundary | Implemented with synchronized view/readiness capture and ordered invalidation |
+| Push notification handoff | Implemented transport and Browser/Viewer consumption; remaining Editor reactions are deferred |
 | Runtime execution | Implemented baseline under IPC-06: independent query/Load execution, short in-memory coordination, a configurable bounded Access pool, shared scheduling and memory budgets |
-| Filesystem conflicts | Apply agreed scheduling/ownership rules and queued Loads; verify handling after persistence failure without replacing it with generic Busy |
-| Directory interactions | Inspect existing operations for concrete conflicts; apply the same scheduling rules, raising only previously uncovered semantic cases |
-| View retention | Refactor implementation evaluation: concurrent query limits and retained-memory measurements |
+| Filesystem conflicts | Implemented through Process Reservations, queued Loads and persistence/Catalog protection without generic Busy |
+| Directory interactions | Implemented with Directory Entry/Placement resources; Rename does not lock every member |
+| View retention | Implemented bounded shared-view retention and resource-limit measurements |
 | Push notification retention | Later Push integration: coalescing, bounded state and slow-consumer handling; not a pre-4.3b prerequisite |
-| Lifecycle integration | Implementation review: drain all accepted lanes, retain ownership and end workers before safe finalization |
+| Lifecycle integration | Implemented drain/report/finalize sequencing with accepted-work retention |
 | Query extraction | APP-QUERY-SEPARATION remains deferred/open; no separate query engine now |
 | Load forwarding | CAT-LOAD-FORWARDING above; scheduled waiting is the complete baseline |
 | Content cache / availability subscriptions | Deferred optimization/open details: measure duplicate Loads; queued waiting does not require a ready-notification subscription |
 | Batch execution | Deferred design: safe step boundaries, admission/resource scope and Recovery prerequisites; not implemented here |
-| Parallel Mutations / asynchronous public submission | Open future decisions; retain one Mutation executor and blocking calls initially |
+| Parallel Mutations / asynchronous public submission | Deferred/open; one write worker and the current blocking public API remain |
 
 Validation must include old-view stability while new state is published,
 metadata/membership atomic visibility, unchanged query ordering and Index round

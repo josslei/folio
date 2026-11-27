@@ -1,6 +1,7 @@
 #pragma once
 
 #include "folio/core/types.hpp"
+#include "folio/core/record_properties.hpp"
 
 #include <optional>
 #include <string>
@@ -8,26 +9,28 @@
 
 namespace folio::core {
 
-class Memo {
+class Document {
 public:
   /// Complete owning domain value for persistence and transfer, not an editing
   /// permission or concurrency token. Restoring does not generate a new identity.
   struct Snapshot {
-    Id id;
-    TimestampContext created;
-    TimestampContext modified;
-    std::string title;
+    RecordProperties::Values common;
     std::string content;
-    std::vector<Tag> tags;
     std::optional<Id> directory_id;
-    Privacy privacy;
+    Snapshot(Id id, TimestampContext created, TimestampContext modified, std::string title,
+             std::string content, std::vector<Tag> tags, std::optional<Id> directory,
+             Privacy privacy, bool root_owned = true)
+        : common{std::move(id),    std::move(created), std::move(modified),
+                 std::move(title), std::move(tags),    privacy,
+                 root_owned},
+          content(std::move(content)), directory_id(std::move(directory)) {}
   };
 
-  Memo(std::string title, std::string content, TimestampContext created,
-       Privacy privacy = Privacy::Normal);
+  Document(std::string title, std::string content, TimestampContext created,
+           Privacy privacy = Privacy::Normal);
 
   [[nodiscard]] Snapshot snapshot() const;
-  [[nodiscard]] static Memo restore(const Snapshot& snapshot);
+  [[nodiscard]] static Document restore(const Snapshot& snapshot);
 
   [[nodiscard]] const Id& id() const noexcept;
   [[nodiscard]] const std::string& title() const noexcept;
@@ -37,22 +40,19 @@ public:
   [[nodiscard]] const std::vector<Tag>& tags() const noexcept;
   [[nodiscard]] const std::optional<Id>& directory_id() const noexcept;
   [[nodiscard]] Privacy privacy() const noexcept;
+  [[nodiscard]] bool root_owned() const noexcept;
 
   void edit(std::string title, std::string content, TimestampContext modified);
   void set_tags(std::vector<Tag> tags, TimestampContext modified);
   void set_directory_id(std::optional<Id> directory_id, TimestampContext modified);
 
 private:
-  explicit Memo(const Snapshot& snapshot);
+  explicit Document(const Snapshot& snapshot);
 
-  const Id id_;
-  const TimestampContext created_;
-  TimestampContext modified_;
-  std::string title_;
+  RecordProperties common_;
+
   std::string content_;
-  std::vector<Tag> tags_;
   std::optional<Id> directory_id_;
-  const Privacy privacy_;
 };
 
 } // namespace folio::core

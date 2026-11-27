@@ -11,7 +11,8 @@ template <class Snapshot> auto adapt(RecordLoadCallback completed) {
       return;
     }
     auto value = std::get<Annotated<Snapshot>>(std::move(result));
-    completed(Annotated<RecordSnapshot>{std::move(value.value), std::move(value.annotation)});
+    completed(Annotated<RecordSnapshot>{std::move(value.value), std::move(value.annotation),
+                                        value.revision});
   };
 }
 } // namespace
@@ -19,8 +20,8 @@ bool load_record(BackendConnectionHandle& backend, RecordRef record, RecordLoadC
   switch (record.type) {
   case core::RecordType::Log:
     return backend.load_log(record.id, adapt<core::Log::Snapshot>(std::move(completed)));
-  case core::RecordType::Memo:
-    return backend.load_memo(record.id, adapt<core::Memo::Snapshot>(std::move(completed)));
+  case core::RecordType::Document:
+    return backend.load_document(record.id, adapt<core::Document::Snapshot>(std::move(completed)));
   case core::RecordType::Todo:
     return backend.load_todo(record.id, adapt<core::Todo::Snapshot>(std::move(completed)));
   }

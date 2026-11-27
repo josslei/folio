@@ -165,12 +165,12 @@ WireValue& directory(WireValue& wire, std::size_t index = 0) {
 
 storage::MetadataCatalog make_catalog() {
   storage::MetadataCatalog catalog;
-  const auto memo_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
+  const auto document_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
   const auto todo_dir = id("97183823-2574-4bfd-b411-99ed177d3e43");
-  const auto memo_path = fs::path{"vault/memo"} / memo_dir.to_string();
+  const auto document_path = fs::path{"vault/document"} / document_dir.to_string();
   const auto todo_path = fs::path{"vault/todo"} / todo_dir.to_string();
   if (!std::holds_alternative<std::monostate>(catalog.insert_directory(
-          {{memo_dir, core::DirectoryKind::Memo, "研究 / Café"}, memo_path})) ||
+          {{document_dir, core::DirectoryKind::Document, "研究 / Café"}, document_path})) ||
       !std::holds_alternative<std::monostate>(
           catalog.insert_directory({{todo_dir, core::DirectoryKind::Todo, "任务"}, todo_path})))
     throw std::runtime_error("Invalid Directory fixture");
@@ -190,14 +190,14 @@ storage::MetadataCatalog make_catalog() {
                                   {{"travel"}, {"旅行"}},
                                   {{std::chrono::year{2027} / 1 / 15}, "Asia/Tokyo", "東京"}},
                                  "vault/log.enc"};
-  const storage::MemoMetadata memo{{id("27183823-2574-4bfd-b411-99ed177d3e43"),
-                                    core::Privacy::Normal,
-                                    created,
-                                    modified,
-                                    "Memo Café",
-                                    {{"notes"}},
-                                    memo_dir},
-                                   memo_path / "memo.enc"};
+  const storage::DocumentMetadata document{{id("27183823-2574-4bfd-b411-99ed177d3e43"),
+                                            core::Privacy::Normal,
+                                            created,
+                                            modified,
+                                            "Document Café",
+                                            {{"notes"}},
+                                            document_dir},
+                                           document_path / "document.enc"};
   const storage::TodoMetadata todo_date{
       {id("37183823-2574-4bfd-b411-99ed177d3e43"), core::Privacy::Hidden, created, modified,
        "Todo 日付", core::TodoStatus::Completed, core::TodoPriority::High,
@@ -213,7 +213,7 @@ storage::MetadataCatalog make_catalog() {
        std::nullopt},
       "vault/todo-root.enc"};
   for (const storage::RecordMetadata& metadata :
-       {storage::RecordMetadata{log}, storage::RecordMetadata{memo},
+       {storage::RecordMetadata{log}, storage::RecordMetadata{document},
         storage::RecordMetadata{todo_date}, storage::RecordMetadata{todo_time}}) {
     if (!std::holds_alternative<std::monostate>(catalog.insert_record(metadata)))
       throw std::runtime_error("Invalid Entry fixture");
@@ -232,23 +232,26 @@ TEST(IndexCodecTest, LocatedMetadataPersistsCompatibilityAlongsideLocator) {
   const auto record_id = id("27183823-2574-4bfd-b411-99ed177d3e43");
   const auto created = context(timestamp_at(std::chrono::seconds{1}), "UTC", std::nullopt);
   storage::MetadataCatalog catalog;
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(storage::MemoMetadata{
-      {record_id, core::Privacy::Normal, created, created, "Memo", {}, std::nullopt},
-      "memos/actual.md"})));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(catalog.insert_record(storage::DocumentMetadata{
+          {record_id, core::Privacy::Normal, created, created, "Document", {}, std::nullopt},
+          "documents/actual.md"})));
   // Compatibility belongs to the rebuildable cache, not authoritative Core metadata.
   const WireValue timestamp{WireValue::Map{{"nanoseconds", WireValue{std::uint64_t{0}}},
                                            {"seconds", WireValue{std::int64_t{1}}},
                                            {"timezone", WireValue{std::string{"UTC"}}}}};
   const WireValue record{
-      WireValue::Map{{"read_only", WireValue{false}},
+      WireValue::Map{{"ownership", WireValue{WireValue::Array{}}},
+                     {"root_owned", WireValue{true}},
+                     {"read_only", WireValue{false}},
                      {"created", timestamp},
                      {"id", WireValue{record_id.to_string()}},
                      {"modified", timestamp},
                      {"privacy", WireValue{std::string{"Normal"}}},
-                     {"relative_path", WireValue{std::string{"memos/actual.md"}}},
+                     {"relative_path", WireValue{std::string{"documents/actual.md"}}},
                      {"tags", WireValue{WireValue::Array{}}},
-                     {"title", WireValue{std::string{"Memo"}}},
-                     {"type", WireValue{std::string{"Memo"}}}}};
+                     {"title", WireValue{std::string{"Document"}}},
+                     {"type", WireValue{std::string{"Document"}}}}};
   const auto expected =
       pack_wire(WireValue{WireValue::Map{{"directories", WireValue{WireValue::Array{}}},
                                          {"entries", WireValue{WireValue::Array{record}}},
@@ -260,9 +263,9 @@ TEST(IndexCodecTest, LocatedMetadataPersistsCompatibilityAlongsideLocator) {
   ASSERT_TRUE(std::holds_alternative<storage::MetadataCatalog>(decoded));
   const auto restored = value_of(decoded).read_view().find_record(record_id);
   ASSERT_TRUE(restored);
-  const auto& located = std::get<storage::MemoMetadata>(*restored);
-  EXPECT_EQ(located.metadata.title, "Memo");
-  EXPECT_EQ(located.relative_path, fs::path{"memos/actual.md"});
+  const auto& located = std::get<storage::DocumentMetadata>(*restored);
+  EXPECT_EQ(located.metadata.title, "Document");
+  EXPECT_EQ(located.relative_path, fs::path{"documents/actual.md"});
 }
 
 TEST(IndexCodecTest, ReadOnlySurvivesRestartAndOlderCachesRequireRebuild) {
@@ -296,37 +299,39 @@ TEST(IndexCodecTest, RoundTripsAllMetadataFieldsAndRestoresPersistedMembership) 
   EXPECT_FALSE(restored.unpersisted());
   EXPECT_EQ(restored.read_view().query().size(), 4U);
   EXPECT_EQ(restored.read_view().list_root(storage::RecordType::Log).records.size(), 1U);
-  EXPECT_EQ(restored.read_view().list_root(storage::RecordType::Memo).directories.size(), 1U);
+  EXPECT_EQ(restored.read_view().list_root(storage::RecordType::Document).directories.size(), 1U);
   EXPECT_EQ(restored.read_view().list_root(storage::RecordType::Todo).records.size(), 1U);
   EXPECT_EQ(restored.read_view().list_root(storage::RecordType::Todo).directories.size(), 1U);
 
-  const auto memo_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
+  const auto document_dir = id("87183823-2574-4bfd-b411-99ed177d3e43");
   const auto todo_dir = id("97183823-2574-4bfd-b411-99ed177d3e43");
-  const auto memo_directory = restored.read_view().find_directory(memo_dir);
+  const auto document_directory = restored.read_view().find_directory(document_dir);
   const auto todo_directory = restored.read_view().find_directory(todo_dir);
-  ASSERT_TRUE(memo_directory.has_value());
+  ASSERT_TRUE(document_directory.has_value());
   ASSERT_TRUE(todo_directory.has_value());
-  EXPECT_EQ(memo_directory->metadata.kind, core::DirectoryKind::Memo);
-  EXPECT_EQ(memo_directory->metadata.name, "研究 / Café");
-  EXPECT_EQ(memo_directory->relative_path, fs::path{"vault/memo"} / memo_dir.to_string());
+  EXPECT_EQ(document_directory->metadata.kind, core::DirectoryKind::Document);
+  EXPECT_EQ(document_directory->metadata.name, "研究 / Café");
+  EXPECT_EQ(document_directory->relative_path,
+            fs::path{"vault/document"} / document_dir.to_string());
   EXPECT_EQ(todo_directory->metadata.kind, core::DirectoryKind::Todo);
   EXPECT_EQ(todo_directory->metadata.name, "任务");
-  const auto memo_children =
-      restored.read_view().list_directory(core::DirectoryKind::Memo, memo_dir);
+  const auto document_children =
+      restored.read_view().list_directory(core::DirectoryKind::Document, document_dir);
   const auto todo_children =
       restored.read_view().list_directory(core::DirectoryKind::Todo, todo_dir);
-  ASSERT_TRUE(std::holds_alternative<std::vector<storage::RecordMetadata>>(memo_children));
+  ASSERT_TRUE(std::holds_alternative<std::vector<storage::RecordMetadata>>(document_children));
   ASSERT_TRUE(std::holds_alternative<std::vector<storage::RecordMetadata>>(todo_children));
-  EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(memo_children).size(), 1U);
+  EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(document_children).size(), 1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(todo_children).size(), 1U);
 
   const auto log = restored.read_view().find_record(id("17183823-2574-4bfd-b411-99ed177d3e43"));
-  const auto memo = restored.read_view().find_record(id("27183823-2574-4bfd-b411-99ed177d3e43"));
+  const auto document =
+      restored.read_view().find_record(id("27183823-2574-4bfd-b411-99ed177d3e43"));
   const auto dated = restored.read_view().find_record(id("37183823-2574-4bfd-b411-99ed177d3e43"));
   const auto timed = restored.read_view().find_record(id("47183823-2574-4bfd-b411-99ed177d3e43"));
-  ASSERT_TRUE(log && memo && dated && timed);
+  ASSERT_TRUE(log && document && dated && timed);
   ASSERT_TRUE(std::holds_alternative<storage::LogMetadata>(*log));
-  ASSERT_TRUE(std::holds_alternative<storage::MemoMetadata>(*memo));
+  ASSERT_TRUE(std::holds_alternative<storage::DocumentMetadata>(*document));
   ASSERT_TRUE(std::holds_alternative<storage::TodoMetadata>(*dated));
   ASSERT_TRUE(std::holds_alternative<storage::TodoMetadata>(*timed));
   const auto& log_data = std::get<storage::LogMetadata>(*log);
@@ -346,13 +351,13 @@ TEST(IndexCodecTest, RoundTripsAllMetadataFieldsAndRestoresPersistedMembership) 
   EXPECT_EQ(log_data.metadata.log_date.timezone, "Asia/Tokyo");
   EXPECT_EQ(log_data.metadata.log_date.location, std::optional<std::string>{"東京"});
 
-  const auto& memo_data = std::get<storage::MemoMetadata>(*memo);
-  EXPECT_EQ(memo_data.metadata.title, "Memo Café");
-  EXPECT_EQ(memo_data.metadata.tags, (std::vector<core::Tag>{{"notes"}}));
-  EXPECT_EQ(memo_data.metadata.directory_id, memo_dir);
-  EXPECT_EQ(memo_data.metadata.privacy, core::Privacy::Normal);
-  EXPECT_EQ(memo_data.metadata.created.timestamp, log_data.metadata.created.timestamp);
-  EXPECT_EQ(memo_data.metadata.modified.location, std::nullopt);
+  const auto& document_data = std::get<storage::DocumentMetadata>(*document);
+  EXPECT_EQ(document_data.metadata.title, "Document Café");
+  EXPECT_EQ(document_data.metadata.tags, (std::vector<core::Tag>{{"notes"}}));
+  EXPECT_EQ(document_data.metadata.directory_id, document_dir);
+  EXPECT_EQ(document_data.metadata.privacy, core::Privacy::Normal);
+  EXPECT_EQ(document_data.metadata.created.timestamp, log_data.metadata.created.timestamp);
+  EXPECT_EQ(document_data.metadata.modified.location, std::nullopt);
 
   const auto& date_data = std::get<storage::TodoMetadata>(*dated);
   EXPECT_EQ(date_data.metadata.title, "Todo 日付");
@@ -403,10 +408,10 @@ TEST(IndexCodecTest, RoundTripsEmptyAndEachEntryTypeAlone) {
   for (const auto& item : fixture.read_view().query()) {
     SCOPED_TRACE(static_cast<int>(storage::record_type(item)));
     storage::MetadataCatalog one;
-    if (const auto* memo = std::get_if<storage::MemoMetadata>(&item)) {
-      ASSERT_TRUE(memo->metadata.directory_id.has_value());
-      ASSERT_TRUE(std::holds_alternative<std::monostate>(
-          one.insert_directory(*fixture.read_view().find_directory(*memo->metadata.directory_id))));
+    if (const auto* document = std::get_if<storage::DocumentMetadata>(&item)) {
+      ASSERT_TRUE(document->metadata.directory_id.has_value());
+      ASSERT_TRUE(std::holds_alternative<std::monostate>(one.insert_directory(
+          *fixture.read_view().find_directory(*document->metadata.directory_id))));
     }
     if (const auto* todo = std::get_if<storage::TodoMetadata>(&item)) {
       if (todo->metadata.directory_id) {
@@ -462,11 +467,11 @@ TEST(IndexCodecTest, EncodingIsIndependentOfCatalogInsertionOrder) {
   storage::MetadataCatalog reversed;
   const auto todo_dir =
       first.read_view().find_directory(id("97183823-2574-4bfd-b411-99ed177d3e43"));
-  const auto memo_dir =
+  const auto document_dir =
       first.read_view().find_directory(id("87183823-2574-4bfd-b411-99ed177d3e43"));
-  ASSERT_TRUE(todo_dir && memo_dir);
+  ASSERT_TRUE(todo_dir && document_dir);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(reversed.insert_directory(*todo_dir)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(reversed.insert_directory(*memo_dir)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(reversed.insert_directory(*document_dir)));
   const auto entries = first.read_view().query();
   for (auto it = entries.rbegin(); it != entries.rend(); ++it)
     ASSERT_TRUE(std::holds_alternative<std::monostate>(reversed.insert_record(*it)));
@@ -571,7 +576,8 @@ TEST(IndexCodecTest, RejectsBrokenEnvelopeAndDuplicateKeys) {
 
 TEST(IndexCodecTest, RejectsMissingWrongAndIrrelevantKnownFields) {
   const auto bytes = encoded_catalog();
-  for (const auto* key : {"id", "type", "title", "created", "relative_path"}) {
+  for (const auto* key :
+       {"id", "type", "title", "created", "relative_path", "root_owned", "ownership"}) {
     SCOPED_TRACE(key);
     auto wire = unpack_wire(bytes);
     erase_field(entry(wire), key);
@@ -585,7 +591,7 @@ TEST(IndexCodecTest, RejectsMissingWrongAndIrrelevantKnownFields) {
   expect_error(codec::decode_index(pack_wire(wire)), codec::IndexCodecErrorCode::Malformed);
   wire = unpack_wire(bytes);
   std::get<WireValue::Map>(entry(wire, 2).value)
-      .emplace_back("tags", WireValue{WireValue::Array{}});
+      .emplace_back("log_date", WireValue{WireValue::Array{}});
   expect_error(codec::decode_index(pack_wire(wire)), codec::IndexCodecErrorCode::InvalidMetadata);
   wire = unpack_wire(bytes);
   std::get<WireValue::Map>(entry(wire, 3).value).emplace_back("directory_id", WireValue{nullptr});

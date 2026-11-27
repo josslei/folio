@@ -159,6 +159,29 @@ If a commit message or PR description is requested, use concise imperative subje
 and explain concrete behavior plus actual verification. Include terminal output
 or screenshots where useful for TUI changes. Root authorization restrictions apply.
 
+## Development report retention
+
+Persist a report only for a concrete review, evidence or completion purpose;
+prefer updating the authoritative document. Requirements belong in canonical
+architecture/domain/contracts, decisions in the decision register, unfinished work
+in the existing owning plan's Backlog/TODO mechanism, and current progress in status
+and active plans. At meaningful checkpoints, record unresolved work and resumption
+context there so an interrupted Agent session can be recovered without its chat.
+
+Temporary implementation, consultation, audit, corrective, verification and handover
+reports last only while their work/review is active. At Work Package closure,
+migrate unique approved decisions and open obligations, preserve their identifiers,
+update references, then consolidate/delete superseded reports. Normally retain at
+most one concise completion/acceptance record per significant completed Work Package;
+do not create reports for every increment, minor task or Agent response.
+
+Retain an exceptional report only for substantial unique evidence that cannot
+reasonably live in existing documentation, with a stated reason. Historical links
+or prior existence alone are not reasons; do not create an archive directory.
+Before deletion, inspect contents and references and check Git history. Untracked
+or uncommitted material may have no recoverable copy: migrate durable information
+first. Do not rewrite history or delete canonical documents/plans/Backlog entries.
+
 ## Enforcement
 
 Formatting and selected static-analysis checks are configured in the

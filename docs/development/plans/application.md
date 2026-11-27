@@ -20,13 +20,29 @@ No unsupported ownership mutation is exposed. Detailed Editor model, contexts,
 close/reconnect behavior and supported workflows remain NA design gates; this
 planning update does not resume implementation.
 
+## Command and Editor integration
+
+The [Command System](../../architecture/command-system.md) is the accepted
+execution contract. [DF](domain-foundation.md) has implemented the shared execution
+and revision foundation; NA/NR-Draft still own basic Editor workflow and draft safety.
+Exclusive editing policy, revision/dependency validation and execution Reservations
+are distinct. Non-editor changes are not universally forbidden by an Edit Lock;
+the implemented exact-content Revision check rejects stale saves before authority work.
+
+[Draft and Save semantics](../../domain/content.md#drafts-save-and-declaration-resolution)
+keep Owned creation intent in the unsaved Owner Draft. Preview never creates an
+authoritative Child. Save may explicitly invoke a Composite Process once DO/SC
+capabilities and Recovery are ready; persistence itself does not execute content.
+Basic source editing and Root-only workflows need not wait for full Semantic Editing.
+
 ## Semantic Editing design boundary
 
 [Semantic Editing](../../domain/content.md#semantic-editing) introduces future
 ownership-aware diagnostics, completion and interactive validation before Apply.
 The existing edit workflow does not yet specify continuous/intermediate semantic
-analysis. Investigate extensions to existing Access/Mutation separation,
-asynchronous communication and typed IPC before proposing replacement architecture.
+analysis. Extend the shared Command System and reuse asynchronous communication
+and typed IPC where appropriate; Access/Mutation are execution behavior, not
+exclusive top-level Commands.
 No concrete protocol, additional worker framework or analysis service is selected.
 Analysis responsibility, communication timing, local/Backend validation,
 intermediate state, representation-removal semantics and warning/confirmation
@@ -81,6 +97,28 @@ The Frontend provides event-driven wait/drain APIs without implementing view ref
 | PUSH-04 | Not Guaranteed | Report delivery has one bounded best-effort window. No persistent delivery, cross-restart replay, UI processing acknowledgment or exactly-once guarantee; revisit only with a separately justified persistence design. |
 | PUSH-05 | Open Design Decision | Edit Lock invalidations expose an Entry ID without owner identity. Decide any additional read-only lock-status presentation/API when NA requires it; acquiring still requires an explicit operation. |
 
+### PUSH-VERIFY-01 — Shutdown timing investigation
+
+**Category:** Future improvement / verification. **Status:** Deferred investigation;
+no runtime defect confirmed. Revisit if orderly-exit failures recur and before
+claiming shutdown timing reliability; this is not authorization for a new timeout.
+
+A native macOS Debug parallel run intermittently missed child orderly-exit deadlines
+in `LargeContentAndMetadataMessagesAllowTwoPeersAndSubsequentPing`,
+`MissingWrongTypeAndStaleErrorsLeaveConnectionUsableWithoutDiscovery` and
+`PrematureDisconnectAndInvalidMessagesDoNotAffectOtherConnections`. The subsequent
+458-test run, 30 repetitions per affected test (90 executions), and ten repetitions
+of the full suite (4,580 executions) passed. This did not establish a root cause.
+
+The fixture's `until()` budget was 8 seconds while an unused Backend candidate could
+wait 10 seconds for its first client; multiple candidates could be launched and
+awaited. This mismatch is only a possible contributor for unused candidates and
+cannot explain a stall after a Backend has served clients. Do not relax deadlines
+from this observation. On recurrence, capture candidate identity and lifecycle
+progress before fixture termination, distinguish startup wait from active shutdown,
+and change timing only if the actual lifecycle contract justifies it. Passing DF
+regressions do not close this conditional investigation.
+
 ## Navigation and verification
 
 Catalog queries remain memory-only. The implemented Backend
@@ -107,9 +145,11 @@ need the same evaluation engine.
 ## Design gates
 
 Before implementing the corresponding feature, settle its open contracts: event
-recipient filtering, reconnection, revision checking and Recovery
-reconciliation and the remaining [maintenance follow-up decisions](catalog-refresh.md#traceable-follow-ups). Existing
-ownership, protocol-v1 and lock contracts are not reopened merely by moving this
+recipient filtering, reconnection, advanced conflict/dependency handling and Recovery
+reconciliation, plus the remaining [maintenance follow-up decisions](catalog-refresh.md#traceable-follow-ups).
+DF's exact-content Revision foundation is implemented; it does not settle Editor
+conflict UX or draft reconciliation. Existing ownership, protocol-v1 and lock
+contracts are not reopened merely by moving this
 plan. Native platform behavior still needs platform-specific verification.
 
 See [roadmap](../roadmap.md), [IPC follow-ups](../../contracts/ipc.md#deferred-decisions)
@@ -117,7 +157,7 @@ and [Mutation follow-ups](../../contracts/mutations.md#traceable-follow-up-work)
 
 ## Minimum TUI — first vertical slice
 
-The initial usable slice queries Records by selected Logs/Memos/Todos section
+The initial usable slice queries Records by selected Logs/Documents/TODOs section
 and displays titles, empty results, warnings and failures. The current browsing
 contract extends this historical first slice with Directory-aware Browse. One off-UI request
 worker executes synchronous calls; navigation generations discard obsolete
@@ -152,12 +192,12 @@ The first query slice has no manual requery shortcut. The Top Bar remains stable
 ## Frontend UI terminology — approved
 
 These names describe presentation regions, not Backend modules or new Core types.
-A **section** is a product area such as Logs, Memos, Todos or Settings.
+A **section** is a product area such as Logs, Documents, TODOs or Settings.
 
 | Term | Meaning |
 | --- | --- |
 | Top Bar | Switches between product sections; absent on focused RecordPad Pages |
-| Browser Page | Browsing Page Type with Logs/Memos/Todos contexts, initially using Full View |
+| Browser Page | Browsing Page Type with Logs/Documents/TODOs contexts, initially using Full View |
 | Location Bar | Back, Forward and the current logical path; Back does not necessarily mean Parent |
 | Query Controls | Filtering and sorting of the Entries Display without navigating to an unrelated page |
 | Entries Display | The resulting Entries; not restricted to a list or one shared layout across sections |
@@ -257,7 +297,7 @@ Backend result latency distinct from main-thread responsiveness in reports.
 
 The Entries Display renders the metadata returned by Query without loading Record
 bodies. Logs show their logical `log_date`, creation time, and
-title; adjacent equal dates omit the repeated date label. Memos show title, tags,
+title; adjacent equal dates omit the repeated date label. Documents show title, tags,
 and modified date/time. Todos show completion, title, priority, and optional
 due date/time. Date-only values retain their logical calendar date; timestamp
 values use the system’s current local timezone by default, with the offset and
@@ -265,11 +305,11 @@ daylight-saving rules applicable to each timestamp, rather than the stored origi
 timezone.
 
 **Deferred Implementation — BROWSER-FIELDS-01:** Todo Query metadata does not expose
-subtask progress; the column displays `—` rather than fabricating zero or loading
+Checkbox progress; the column displays `—` rather than fabricating zero or loading
 all Todo bodies. Directory navigation/display is implemented by Explorers. Configurable timezone
 rendering remains deferred. Column headers and rows share their widths and one-cell scroll-indicator gutter.
 Text, dates, and times are left-aligned; Todo checkboxes are centered in their
-fixed-width column, and numeric subtask progress is right-aligned. Headers follow
+fixed-width column, and numeric Checkbox progress is right-aligned. Headers follow
 their column alignment, with two-cell inter-column gaps.
 
 ### Logical Cursor — approved design
@@ -319,7 +359,7 @@ app/{include,src}/tui/
       explorer.*
       explorer_model.*
       logs_explorer.*
-      memos_explorer.*
+      documents_explorer.*
       todos_explorer.*
   pages/record_pad/
     record_pad_page.*
@@ -327,7 +367,7 @@ app/{include,src}/tui/
     record_pad_content.*
     content/
       log_content.*
-      memo_content.*
+      document_content.*
       todo_content.*
   components/
     loading_status.*

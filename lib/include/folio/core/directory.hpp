@@ -6,7 +6,7 @@
 
 namespace folio::core {
 
-enum class DirectoryKind { Memo, Todo };
+enum class DirectoryKind { Document, Todo };
 
 class Directory {
 public:

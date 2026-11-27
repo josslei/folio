@@ -47,7 +47,7 @@ without replacing the process logger. Missing diagnostics inherit the template.
 (default 4, positive integer worker count). Catalog queries and authoritative Loads share it;
 There is no application-imposed upper cap; the integer must fit the platform worker-count type.
 Resource availability determines whether threads can be created at startup.
-Mutations remain sequential. Omission uses the template default without write-back.
+One temporary Mutation writer remains during DF. Omission uses the template default without write-back.
 The earlier draft `performance.load_workers` key is replaced, not aliased; rename
 it in any existing draft configuration that explicitly specified it.
 Unknown settings, wrong

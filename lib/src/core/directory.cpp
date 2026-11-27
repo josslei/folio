@@ -7,7 +7,7 @@ namespace folio::core {
 
 namespace {
 void validate_kind(DirectoryKind kind) {
-  if (kind != DirectoryKind::Memo && kind != DirectoryKind::Todo)
+  if (kind != DirectoryKind::Document && kind != DirectoryKind::Todo)
     throw std::invalid_argument("Directory kind is invalid");
 }
 } // namespace

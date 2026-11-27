@@ -13,7 +13,7 @@
 #include <functional>
 namespace folio::tui {
 class LogsExplorer;
-class MemosExplorer;
+class DocumentsExplorer;
 class TodosExplorer;
 /// Browser-specific header, content and feedback. Borrows query state;
 /// caller keeps it alive beyond the page and its child components.
@@ -22,7 +22,7 @@ class BrowserPage : public navigation::NavigableComponent, public Page, public I
   struct ConstructionKey {};
 
 public:
-  using NavigationChildren = navigation::Children<LogsExplorer, MemosExplorer, TodosExplorer>;
+  using NavigationChildren = navigation::Children<LogsExplorer, DocumentsExplorer, TodosExplorer>;
   static std::shared_ptr<navigation::INavigable>
   construct(const navigation::ConstructionContext& context);
   static std::shared_ptr<BrowserPage> create(UiServices& services,

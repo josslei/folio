@@ -10,22 +10,22 @@
 
 namespace {
 
+using folio::core::Checkbox;
 using folio::core::DateContext;
 using folio::core::DueDate;
 using folio::core::Id;
 using folio::core::Privacy;
-using folio::core::Subtask;
 using folio::core::Timestamp;
 using folio::core::TimestampContext;
 using folio::core::Todo;
 using folio::core::TodoPriority;
 using folio::core::TodoStatus;
 
-TEST(SubtaskTest, StartsIncompleteWithOnlyContent) {
-  const Subtask subtask{"Draft outline"};
+TEST(CheckboxTest, StartsIncompleteWithOnlyContent) {
+  const Checkbox checkbox{"Draft outline"};
 
-  EXPECT_EQ(subtask.content, "Draft outline");
-  EXPECT_FALSE(subtask.completed);
+  EXPECT_EQ(checkbox.content, "Draft outline");
+  EXPECT_FALSE(checkbox.completed);
 }
 
 TEST(TodoTest, StartsWithDefaultsAndDistinctIdentity) {
@@ -48,7 +48,7 @@ TEST(TodoTest, StartsWithDefaultsAndDistinctIdentity) {
   EXPECT_FALSE(todo.due_date().has_value());
   EXPECT_FALSE(todo.directory_id().has_value());
   EXPECT_EQ(todo.privacy(), Privacy::Normal);
-  EXPECT_TRUE(todo.subtasks().empty());
+  EXPECT_TRUE(todo.checkboxes().empty());
 }
 
 TEST(TodoTest, DueDateRetainsDateOnlyOrExactTimeAndCanBeCleared) {
@@ -164,54 +164,54 @@ TEST(TodoTest, AllowsEmptyTitleAndNotesAndUpdatesEachModificationContext) {
   EXPECT_TRUE(todo.notes().empty());
 }
 
-TEST(TodoTest, SubtasksStayOrderedAndParentCompletionDoesNotCompleteThem) {
+TEST(TodoTest, CheckboxesStayOrderedAndParentCompletionDoesNotCompleteThem) {
   const TimestampContext created{Timestamp{std::chrono::seconds{100}}, "UTC", std::nullopt};
   Todo todo("Task", "", created);
   const TimestampContext first_change{Timestamp{std::chrono::seconds{200}}, "UTC", std::nullopt};
   const TimestampContext second_change{Timestamp{std::chrono::seconds{300}}, "UTC", std::nullopt};
 
-  todo.add_subtask("First", first_change);
+  todo.add_checkbox("First", first_change);
   EXPECT_EQ(todo.modified().timestamp, first_change.timestamp);
-  todo.add_subtask("Second", second_change);
-  ASSERT_EQ(todo.subtasks().size(), 2u);
-  EXPECT_EQ(todo.subtasks()[0].content, "First");
-  EXPECT_EQ(todo.subtasks()[1].content, "Second");
-  EXPECT_FALSE(todo.subtasks()[0].completed);
-  EXPECT_FALSE(todo.subtasks()[1].completed);
+  todo.add_checkbox("Second", second_change);
+  ASSERT_EQ(todo.checkboxes().size(), 2u);
+  EXPECT_EQ(todo.checkboxes()[0].content, "First");
+  EXPECT_EQ(todo.checkboxes()[1].content, "Second");
+  EXPECT_FALSE(todo.checkboxes()[0].completed);
+  EXPECT_FALSE(todo.checkboxes()[1].completed);
   EXPECT_EQ(todo.modified().timestamp, second_change.timestamp);
 
   todo.set_status(TodoStatus::Completed, second_change);
-  EXPECT_FALSE(todo.subtasks()[0].completed);
-  EXPECT_FALSE(todo.subtasks()[1].completed);
+  EXPECT_FALSE(todo.checkboxes()[0].completed);
+  EXPECT_FALSE(todo.checkboxes()[1].completed);
 }
 
-TEST(TodoTest, SubtaskEditsAndRemovalUpdateParentModificationContext) {
+TEST(TodoTest, CheckboxEditsAndRemovalUpdateParentModificationContext) {
   const TimestampContext created{Timestamp{std::chrono::seconds{100}}, "UTC", std::nullopt};
   Todo todo("Task", "", created);
-  todo.add_subtask("First", created);
-  todo.add_subtask("Second", created);
+  todo.add_checkbox("First", created);
+  todo.add_checkbox("Second", created);
   const TimestampContext edited{Timestamp{std::chrono::seconds{200}}, "Asia/Shanghai",
                                 std::string("Shanghai")};
 
-  todo.set_subtask_content(0, "Revised", edited);
-  EXPECT_EQ(todo.subtasks()[0].content, "Revised");
+  todo.set_checkbox_content(0, "Revised", edited);
+  EXPECT_EQ(todo.checkboxes()[0].content, "Revised");
   EXPECT_EQ(todo.modified().timestamp, edited.timestamp);
-  todo.set_subtask_completed(0, true, edited);
-  EXPECT_TRUE(todo.subtasks()[0].completed);
-  EXPECT_FALSE(todo.subtasks()[1].completed);
+  todo.set_checkbox_completed(0, true, edited);
+  EXPECT_TRUE(todo.checkboxes()[0].completed);
+  EXPECT_FALSE(todo.checkboxes()[1].completed);
   EXPECT_EQ(todo.modified().timezone, edited.timezone);
   EXPECT_EQ(todo.modified().location, edited.location);
 
-  todo.remove_subtask(0, edited);
-  ASSERT_EQ(todo.subtasks().size(), 1u);
-  EXPECT_EQ(todo.subtasks()[0].content, "Second");
+  todo.remove_checkbox(0, edited);
+  ASSERT_EQ(todo.checkboxes().size(), 1u);
+  EXPECT_EQ(todo.checkboxes()[0].content, "Second");
   EXPECT_EQ(todo.modified().timestamp, edited.timestamp);
 
   const TimestampContext later{Timestamp{std::chrono::seconds{300}}, "UTC", std::nullopt};
-  EXPECT_THROW(todo.set_subtask_completed(1, true, later), std::out_of_range);
-  EXPECT_THROW(todo.remove_subtask(1, later), std::out_of_range);
+  EXPECT_THROW(todo.set_checkbox_completed(1, true, later), std::out_of_range);
+  EXPECT_THROW(todo.remove_checkbox(1, later), std::out_of_range);
   EXPECT_EQ(todo.modified().timestamp, edited.timestamp);
-  EXPECT_EQ(todo.subtasks().size(), 1u);
+  EXPECT_EQ(todo.checkboxes().size(), 1u);
 }
 
 TEST(TodoTest, SnapshotRestorePreservesAllFieldsAndExactContexts) {
@@ -229,22 +229,22 @@ TEST(TodoTest, SnapshotRestorePreservesAllFieldsAndExactContexts) {
   todo.set_due_date(DueDate{due_date}, modified);
   const Id directory = Id::generate();
   todo.set_directory_id(directory, modified);
-  todo.add_subtask("First", modified);
-  todo.add_subtask("Second", modified);
-  todo.set_subtask_completed(1, true, modified);
+  todo.add_checkbox("First", modified);
+  todo.add_checkbox("Second", modified);
+  todo.set_checkbox_completed(1, true, modified);
   const auto snapshot = todo.snapshot();
 
   const auto restored = Todo::restore(snapshot);
   const auto restored_snapshot = restored.snapshot();
 
-  EXPECT_EQ(restored_snapshot.id, snapshot.id);
-  EXPECT_EQ(restored_snapshot.created.timestamp, snapshot.created.timestamp);
-  EXPECT_EQ(restored_snapshot.created.timezone, snapshot.created.timezone);
-  EXPECT_EQ(restored_snapshot.created.location, snapshot.created.location);
-  EXPECT_EQ(restored_snapshot.modified.timestamp, snapshot.modified.timestamp);
-  EXPECT_EQ(restored_snapshot.modified.timezone, snapshot.modified.timezone);
-  EXPECT_EQ(restored_snapshot.modified.location, snapshot.modified.location);
-  EXPECT_EQ(restored_snapshot.title, snapshot.title);
+  EXPECT_EQ(restored_snapshot.common.id, snapshot.common.id);
+  EXPECT_EQ(restored_snapshot.common.created.timestamp, snapshot.common.created.timestamp);
+  EXPECT_EQ(restored_snapshot.common.created.timezone, snapshot.common.created.timezone);
+  EXPECT_EQ(restored_snapshot.common.created.location, snapshot.common.created.location);
+  EXPECT_EQ(restored_snapshot.common.modified.timestamp, snapshot.common.modified.timestamp);
+  EXPECT_EQ(restored_snapshot.common.modified.timezone, snapshot.common.modified.timezone);
+  EXPECT_EQ(restored_snapshot.common.modified.location, snapshot.common.modified.location);
+  EXPECT_EQ(restored_snapshot.common.title, snapshot.common.title);
   EXPECT_EQ(restored_snapshot.notes, snapshot.notes);
   EXPECT_EQ(restored_snapshot.status, snapshot.status);
   EXPECT_EQ(restored_snapshot.priority, snapshot.priority);
@@ -255,17 +255,17 @@ TEST(TodoTest, SnapshotRestorePreservesAllFieldsAndExactContexts) {
   EXPECT_EQ(restored_due.timezone, due_date.timezone);
   EXPECT_EQ(restored_due.location, due_date.location);
   EXPECT_EQ(restored_snapshot.directory_id, snapshot.directory_id);
-  EXPECT_EQ(restored_snapshot.privacy, snapshot.privacy);
-  ASSERT_EQ(restored_snapshot.subtasks.size(), snapshot.subtasks.size());
-  for (std::size_t index = 0; index < snapshot.subtasks.size(); ++index) {
-    EXPECT_EQ(restored_snapshot.subtasks[index].content, snapshot.subtasks[index].content);
-    EXPECT_EQ(restored_snapshot.subtasks[index].completed, snapshot.subtasks[index].completed);
+  EXPECT_EQ(restored_snapshot.common.privacy, snapshot.common.privacy);
+  ASSERT_EQ(restored_snapshot.checkboxes.size(), snapshot.checkboxes.size());
+  for (std::size_t index = 0; index < snapshot.checkboxes.size(); ++index) {
+    EXPECT_EQ(restored_snapshot.checkboxes[index].content, snapshot.checkboxes[index].content);
+    EXPECT_EQ(restored_snapshot.checkboxes[index].completed, snapshot.checkboxes[index].completed);
   }
-  EXPECT_EQ(todo.snapshot().modified.timestamp, modified.timestamp);
-  ASSERT_EQ(todo.snapshot().subtasks.size(), snapshot.subtasks.size());
-  for (std::size_t index = 0; index < snapshot.subtasks.size(); ++index) {
-    EXPECT_EQ(todo.snapshot().subtasks[index].content, snapshot.subtasks[index].content);
-    EXPECT_EQ(todo.snapshot().subtasks[index].completed, snapshot.subtasks[index].completed);
+  EXPECT_EQ(todo.snapshot().common.modified.timestamp, modified.timestamp);
+  ASSERT_EQ(todo.snapshot().checkboxes.size(), snapshot.checkboxes.size());
+  for (std::size_t index = 0; index < snapshot.checkboxes.size(); ++index) {
+    EXPECT_EQ(todo.snapshot().checkboxes[index].content, snapshot.checkboxes[index].content);
+    EXPECT_EQ(todo.snapshot().checkboxes[index].completed, snapshot.checkboxes[index].completed);
   }
 }
 
@@ -307,7 +307,7 @@ TEST(TodoTest, RestoreRejectsInvalidStatusAndPriority) {
   EXPECT_THROW((void)Todo::restore(snapshot), std::invalid_argument);
 
   snapshot = todo.snapshot();
-  snapshot.privacy = static_cast<Privacy>(99);
+  snapshot.common.privacy = static_cast<Privacy>(99);
   EXPECT_THROW((void)Todo::restore(snapshot), std::invalid_argument);
 }
 

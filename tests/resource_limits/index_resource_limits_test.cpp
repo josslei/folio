@@ -48,7 +48,7 @@ protected:
   fs::path root;
   fs::path normal() const { return root / "normal"; }
   fs::path state() const { return root / "state"; }
-  fs::path file() const { return root / "cache" / "index" / "normal.msgpack"; }
+  fs::path file() const { return state() / "index" / "normal.msgpack"; }
   storage::StoragePaths paths() const {
     return {normal(),
             root / "vault",

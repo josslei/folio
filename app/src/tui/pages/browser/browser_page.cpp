@@ -1,6 +1,6 @@
 #include "tui/pages/browser/browser_page.hpp"
 #include "tui/pages/browser/explorers/logs_explorer.hpp"
-#include "tui/pages/browser/explorers/memos_explorer.hpp"
+#include "tui/pages/browser/explorers/documents_explorer.hpp"
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
@@ -69,7 +69,7 @@ std::optional<navigation::Location> BrowserPage::resume(const navigation::Contex
 }
 BrowserPage::~BrowserPage() {
   preserve();
-  for (auto kind : {BrowserKind::Logs, BrowserKind::Memos, BrowserKind::Todos})
+  for (auto kind : {BrowserKind::Logs, BrowserKind::Documents, BrowserKind::Todos})
     if (auto explorer = top_bar_->browser(kind)) explorer->bind(nullptr, {});
   top_bar_->set_browser_context([](BrowserKind) {}, [] { return std::nullopt; });
 }
@@ -115,8 +115,8 @@ core::RecordType query_type(BrowserKind section) {
   switch (section) {
   case BrowserKind::Logs:
     return core::RecordType::Log;
-  case BrowserKind::Memos:
-    return core::RecordType::Memo;
+  case BrowserKind::Documents:
+    return core::RecordType::Document;
   case BrowserKind::Todos:
     return core::RecordType::Todo;
   }
@@ -132,7 +132,7 @@ BrowserPage::resolve_child(const navigation::Anchor& child, const navigation::Co
 void BrowserPage::set_navigation_manager(navigation::Manager* manager) {
   if (manager_ == manager) return;
   manager_ = manager;
-  for (auto kind : {BrowserKind::Logs, BrowserKind::Memos, BrowserKind::Todos}) {
+  for (auto kind : {BrowserKind::Logs, BrowserKind::Documents, BrowserKind::Todos}) {
     if (auto explorer = top_bar_->browser(kind)) {
       if (!manager) {
         explorer->bind(nullptr, {});
@@ -179,8 +179,8 @@ navigation::Target BrowserPage::target(BrowserKind browser, const navigation::Co
   switch (browser) {
   case BrowserKind::Logs:
     return NavigableComponent::target<BrowserPage, LogsExplorer>(context, entry);
-  case BrowserKind::Memos:
-    return NavigableComponent::target<BrowserPage, MemosExplorer>(context, entry);
+  case BrowserKind::Documents:
+    return NavigableComponent::target<BrowserPage, DocumentsExplorer>(context, entry);
   case BrowserKind::Todos:
     return NavigableComponent::target<BrowserPage, TodosExplorer>(context, entry);
   }

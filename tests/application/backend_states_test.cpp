@@ -1,3 +1,4 @@
+#include "instruction_test_access.hpp"
 #include "runtime/backend_states.hpp"
 #include <folio/ipc/application_codec.hpp>
 
@@ -82,8 +83,8 @@ TEST_F(BackendStates, FailureBeforeOwnershipDoesNotStartSession) {
 TEST_F(BackendStates, PartialStartupPreservesMarkerAndReleasesOwnership) {
   fs::create_directories(paths.application.state);
   std::ofstream(marker()) << "";
-  fs::create_directories(paths.normal_root / "memos");
-  std::ofstream(paths.normal_root / "memos/broken.md") << "invalid";
+  fs::create_directories(paths.normal_root / "documents");
+  std::ofstream(paths.normal_root / "documents/broken.md") << "invalid";
   EXPECT_EQ(bootstrap(), BackendActionOutcome::Failure);
   ASSERT_TRUE(context.ownership);
   EXPECT_FALSE(context.initialized);
@@ -116,7 +117,7 @@ TEST_F(BackendStates, AcceptedWorkDrainsBeforeCatalogFinalizationAndOwnershipRel
   std::jthread lifecycle, frontend;
   bool released = false;
   std::optional<folio::test::BlockingFrontend> handle;
-  std::optional<AccessResult<Annotated<core::Memo::Snapshot>>> response;
+  std::optional<AccessResult<Annotated<core::Document::Snapshot>>> response;
   BackendActionOutcome stopped{}, finished{};
   struct Cleanup {
     std::function<void()> action;
@@ -127,18 +128,24 @@ TEST_F(BackendStates, AcceptedWorkDrainsBeforeCatalogFinalizationAndOwnershipRel
     if (lifecycle.joinable()) lifecycle.join();
     if (frontend.joinable()) frontend.join();
   }};
+  auto command_factory = [&](CommandSubmission) {
+    CommandBuilder<OperationResponse> builder;
+    auto response = builder.compute<OperationResponse>([&] {
+      entered.set_value();
+      gate.wait();
+      return OperationResponse{ApplicationError{ErrorCategory::TargetUnavailable,
+                                                ErrorReason::NotFound,
+                                                "Synthetic missing Document",
+                                                {ErrorAction::Dismiss}}};
+    });
+    builder.return_value(response);
+    return builder.finish();
+  };
   context.request_coordinator = std::make_unique<RequestCoordinator>(
       context.runtime_limits->requests, context.runtime_limits->access_workers,
       [&](std::exception_ptr error) { context.fatal_errors.report(error); },
-      RequestCoordinator::PrepareOperation{},
-      [&](const OperationRequest&, const Session&) -> OperationResponse {
-        entered.set_value();
-        gate.wait();
-        return ApplicationError{ErrorCategory::TargetUnavailable,
-                                ErrorReason::NotFound,
-                                "Synthetic missing Memo",
-                                {ErrorAction::Dismiss}};
-      });
+      std::function<bool(RequestPurpose)>{}, std::move(command_factory),
+      std::make_shared<InstructionContracts>());
   context.runtime = std::make_unique<IpcServer>(*context.request_coordinator, context.fatal_errors,
                                                 *context.ownership, "", *context.runtime_limits);
   lifecycle = std::jthread([&] {
@@ -149,9 +156,10 @@ TEST_F(BackendStates, AcceptedWorkDrainsBeforeCatalogFinalizationAndOwnershipRel
   });
   auto settings = std::get<ConnectionSettings>(connection_settings(paths));
   auto connected = folio::application::ConnectionSession::connect(settings);
-  ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(connected));
+  ASSERT_TRUE(
+      std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(connected));
   handle.emplace(std::get<std::unique_ptr<folio::application::ConnectionSession>>(connected));
-  frontend = std::jthread([&] { response = handle->load_memo(core::Id::generate()); });
+  frontend = std::jthread([&] { response = handle->load_document(core::Id::generate()); });
   ASSERT_EQ(entered.get_future().wait_for(3s), std::future_status::ready);
   shutdown.request_stop();
   ASSERT_EQ(in_stopping.wait_for(3s), std::future_status::ready);
@@ -228,7 +236,7 @@ TEST_F(BackendStates, InconsistentCatalogCannotBeFinalizedAsClean) {
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
       folio::io::FileError{
           folio::io::FileErrorCode::IoError, paths.normal_root, "partial mutation", {}, true}};
-  context.coordinator->memo_update_callback()(std::cref(uncertain));
+  context.coordinator->document_update_callback()(std::cref(uncertain));
   ASSERT_EQ(context.coordinator->status(), storage::CatalogStatus::Inconsistent);
   EXPECT_EQ(Finish(context), BackendActionOutcome::Failure);
   EXPECT_TRUE(fs::exists(marker()));
@@ -297,10 +305,11 @@ TEST_F(BackendStates, FinishDrainsCoordinatorWhenIpcWasNotConstructed) {
       context.runtime_limits->requests, context.runtime_limits->access_workers,
       [&](std::exception_ptr error) { context.fatal_errors.report(error); });
   bool executed = false;
-  auto ticket = context.request_coordinator->admit([&]() -> RequestCoordinator::Result {
-    executed = true;
-    return Message{MessageKind::Response, {}};
-  });
+  auto ticket =
+      HandlerTestAccess::admit(*context.request_coordinator, [&]() -> RequestCoordinator::Result {
+        executed = true;
+        return Message{MessageKind::Response, {}};
+      });
   ASSERT_TRUE(ticket);
   ASSERT_FALSE(context.runtime);
   EXPECT_EQ(Finish(context), BackendActionOutcome::Success);
@@ -320,8 +329,10 @@ TEST_F(BackendStates, ReportDeliversFatalAvailabilityBeforeFinishClosesSessions)
   std::jthread serving([&] { context.runtime->run(shutdown.get_token()); });
   auto settings = std::get<ConnectionSettings>(connection_settings(paths));
   auto connected = folio::application::ConnectionSession::connect(settings);
-  ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(connected));
-  auto handle_session = std::get<std::unique_ptr<folio::application::ConnectionSession>>(std::move(connected));
+  ASSERT_TRUE(
+      std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(connected));
+  auto handle_session =
+      std::get<std::unique_ptr<folio::application::ConnectionSession>>(std::move(connected));
   folio::test::BlockingFrontend handle(handle_session);
   shutdown.request_stop();
   serving.join();

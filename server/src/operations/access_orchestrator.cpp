@@ -1,5 +1,7 @@
+#include "runtime/invariant_error.hpp"
 #include "operations/access_orchestrator.hpp"
 #include "storage/catalog_coordinator.hpp"
+#include <folio/content/semantic_parser.hpp>
 #include <folio/logging/logging.hpp>
 
 #include <algorithm>
@@ -8,6 +10,26 @@
 namespace folio::application::internal {
 namespace storage = core::storage;
 namespace {
+
+template <class Snapshot>
+std::optional<ContentDiagnostic> ownership_diagnostic(const Snapshot& snapshot) {
+  constexpr bool notes = std::is_same_v<Snapshot, core::Todo::Snapshot>;
+  if constexpr (std::is_same_v<Snapshot, core::Log::Snapshot> ||
+                std::is_same_v<Snapshot, core::Document::Snapshot> || notes) {
+    std::string_view source;
+    if constexpr (notes)
+      source = snapshot.notes;
+    else
+      source = snapshot.content;
+    auto parsed = content::parse(source);
+    if (parsed.diagnostics.empty()) return std::nullopt;
+    const auto& diagnostic = parsed.diagnostics.front();
+    return ContentDiagnostic{snapshot.common.id, notes ? ContentField::Notes : ContentField::Body,
+                             diagnostic.code, diagnostic.source, diagnostic.target};
+  } else {
+    return std::nullopt;
+  }
+}
 
 ApplicationError invalid_query(const char* message = "Invalid or incompatible Record query") {
   return {
@@ -147,8 +169,8 @@ OperationResponse query_records(RecordQuery query, const storage::MetadataCatalo
   } else if (auto* scope = std::get_if<DirectoryScope>(&query.scope)) {
     const auto directory = catalog.find_directory(scope->id);
     if (!directory) return missing_target("Directory not found");
-    const auto type = directory->metadata.kind == core::DirectoryKind::Memo
-                          ? core::RecordType::Memo
+    const auto type = directory->metadata.kind == core::DirectoryKind::Document
+                          ? core::RecordType::Document
                           : core::RecordType::Todo;
     if (query.type && *query.type != type) return invalid_query("Directory type mismatch");
     query.type = type;
@@ -176,12 +198,15 @@ ApplicationError map_load_error(const storage::StorageError& failure) {
     reason = ErrorReason::IdentityConflict;
     message = "Entry identity conflict";
   }
-  return {
+  ApplicationError result{
       ErrorCategory::AuthoritativeDataProblem,
       reason,
       message,
       {reason == ErrorReason::StaleLocation ? ErrorAction::Refresh : ErrorAction::ResolveExternally,
        ErrorAction::Dismiss}};
+  result.content_diagnostic = failure.content_diagnostic;
+  result.ownership_diagnostics = failure.ownership_diagnostics;
+  return result;
 }
 
 ApplicationError map_load_error(const io::FileError& failure) {
@@ -213,9 +238,9 @@ template <class Request>
 std::function<OperationResponse()> prepare_load(const Request& request,
                                                 const storage::MetadataCatalogView& catalog,
                                                 storage::NormalRepository& repository) {
-  constexpr auto type = std::is_same_v<Request, LoadLogRequest>    ? core::RecordType::Log
-                        : std::is_same_v<Request, LoadMemoRequest> ? core::RecordType::Memo
-                                                                   : core::RecordType::Todo;
+  constexpr auto type = std::is_same_v<Request, LoadLogRequest>        ? core::RecordType::Log
+                        : std::is_same_v<Request, LoadDocumentRequest> ? core::RecordType::Document
+                                                                       : core::RecordType::Todo;
   const auto metadata = catalog.find_record(request.id);
   if (!metadata) {
     if (catalog.contains_entry(request.id)) return [] { return OperationResponse{wrong_type()}; };
@@ -226,16 +251,17 @@ std::function<OperationResponse()> prepare_load(const Request& request,
   const auto locator = std::visit([](const auto& value) { return value.relative_path; }, *metadata);
   const bool read_only = std::visit([](const auto& value) { return value.read_only; }, *metadata);
   return [id = request.id, locator, read_only, &repository]() -> OperationResponse {
+    Revision revision{};
     auto loaded = [&] {
       if constexpr (std::is_same_v<Request, LoadLogRequest>)
-        return repository.load_log(id, locator);
-      else if constexpr (std::is_same_v<Request, LoadMemoRequest>)
-        return repository.load_memo(id, locator);
+        return repository.load_log(id, locator, &revision);
+      else if constexpr (std::is_same_v<Request, LoadDocumentRequest>)
+        return repository.load_document(id, locator, &revision);
       else
-        return repository.load_todo(id, locator);
+        return repository.load_todo(id, locator, &revision);
     }();
     return std::visit(
-        [read_only](auto&& value) -> OperationResponse {
+        [read_only, revision](auto&& value) -> OperationResponse {
           using T = std::decay_t<decltype(value)>;
           if constexpr (std::is_same_v<T, storage::StorageError> ||
                         std::is_same_v<T, io::FileError>) {
@@ -246,7 +272,16 @@ std::function<OperationResponse()> prepare_load(const Request& request,
               warnings.push_back({WarningReason::EntryReadOnly,
                                   "Entry contains unsupported properties and cannot be edited",
                                   {ErrorAction::Dismiss}});
-            return Annotated<T>{std::move(value), std::move(warnings)};
+            if (auto diagnostic = ownership_diagnostic(value))
+              warnings.push_back({WarningReason::OwnershipInvalid,
+                                  "Entry contains invalid Folio ownership syntax "
+                                  "(code=" +
+                                      std::to_string(static_cast<int>(diagnostic->code)) +
+                                      ", bytes=" + std::to_string(diagnostic->source.begin) + ".." +
+                                      std::to_string(diagnostic->source.end) + ")",
+                                  {ErrorAction::Dismiss},
+                                  std::move(diagnostic)});
+            return Annotated<T>{std::move(value), std::move(warnings), revision};
           }
         },
         std::move(loaded));
@@ -262,9 +297,9 @@ OperationResponse browse(RecordQuery query, const storage::MetadataCatalogView& 
   result.records =
       std::move(std::get<Annotated<std::vector<core::RecordMetadata>>>(response).value);
   if (root_type && *root_type != core::RecordType::Log) {
-    result.directories =
-        list_directories(catalog, *root_type == core::RecordType::Memo ? core::DirectoryKind::Memo
-                                                                       : core::DirectoryKind::Todo);
+    result.directories = list_directories(catalog, *root_type == core::RecordType::Document
+                                                       ? core::DirectoryKind::Document
+                                                       : core::DirectoryKind::Todo);
   }
   return Annotated<BrowseResult>{std::move(result), warnings};
 }
@@ -294,8 +329,19 @@ OperationResponse dispatch(const OperationRequest& request,
             query.scope = DirectoryScope{std::get<core::Id>(value.dir)};
           }
           return browse(query, catalog, warnings, root_type);
+        } else if constexpr (std::is_same_v<R, LoadDirectoryRequest>) {
+          auto metadata = catalog.find_directory(value.id);
+          if (!metadata) return missing_target("Requested Directory not found");
+          if (metadata->metadata.kind != value.kind) return wrong_type();
+          Revision revision{};
+          auto loaded = repository.load_directory(value.kind, value.id, &revision);
+          if (auto* error = std::get_if<storage::StorageError>(&loaded))
+            return map_load_error(*error);
+          if (auto* error = std::get_if<io::FileError>(&loaded)) return map_load_error(*error);
+          return Annotated<core::Directory::Snapshot>{
+              std::get<core::Directory::Snapshot>(std::move(loaded)), warnings, revision};
         } else if constexpr (std::is_same_v<R, LoadLogRequest> ||
-                             std::is_same_v<R, LoadMemoRequest> ||
+                             std::is_same_v<R, LoadDocumentRequest> ||
                              std::is_same_v<R, LoadTodoRequest>) {
           return prepare_load(value, catalog, repository)();
         } else {
@@ -319,60 +365,34 @@ OperationResponse AccessOrchestrator::handle(const OperationRequest& request) co
 }
 
 std::function<OperationResponse()> AccessOrchestrator::prepare(OperationRequest request) const {
-  try {
-    const auto state = coordinator_.read_state();
-    if (state.status != storage::CatalogStatus::Ready &&
-        state.status != storage::CatalogStatus::Inconsistent) {
-      return []() -> OperationResponse {
-        return ApplicationError{ErrorCategory::ApplicationUnavailable,
-                                ErrorReason::MetadataUnavailable,
-                                "Application metadata unavailable",
-                                {ErrorAction::Dismiss}};
-      };
-    }
-    std::vector<ApplicationWarning> warnings;
-    if (state.status == storage::CatalogStatus::Inconsistent)
-      warnings.push_back({WarningReason::CatalogInconsistent,
-                          "Metadata may disagree with persisted Entries",
-                          {ErrorAction::Dismiss}});
-    auto run = std::visit(
-        [&](const auto& value) -> std::function<OperationResponse()> {
-          using T = std::decay_t<decltype(value)>;
-          if constexpr (std::is_same_v<T, LoadLogRequest> || std::is_same_v<T, LoadMemoRequest> ||
-                        std::is_same_v<T, LoadTodoRequest>)
-            return prepare_load(value, state.view, repository_);
-          else
-            return {};
-        },
-        request);
-    if (!run)
-      run = [request = std::move(request), view = state.view, warnings = std::move(warnings),
-             this]() { return dispatch(request, view, repository_, warnings); };
-    return [run = std::move(run)]() -> OperationResponse {
-      try {
-        return run();
-      } catch (...) {
-        try {
-          SPDLOG_CRITICAL("Unexpected Normal read-access exception");
-        } catch (...) {
-        }
-        return ApplicationError{ErrorCategory::InternalFailure,
-                                ErrorReason::UnexpectedFailure,
-                                "Unexpected read-access failure",
-                                {ErrorAction::Dismiss}};
-      }
-    };
-  } catch (...) {
-    try {
-      SPDLOG_CRITICAL("Unexpected Normal read preparation exception");
-    } catch (...) {
-    }
+  const auto state = coordinator_.read_state();
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent) {
     return []() -> OperationResponse {
-      return ApplicationError{ErrorCategory::InternalFailure,
-                              ErrorReason::UnexpectedFailure,
-                              "Unexpected read-access failure",
+      return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                              ErrorReason::MetadataUnavailable,
+                              "Application metadata unavailable",
                               {ErrorAction::Dismiss}};
     };
   }
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  auto run = std::visit(
+      [&](const auto& value) -> std::function<OperationResponse()> {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, LoadLogRequest> || std::is_same_v<T, LoadDocumentRequest> ||
+                      std::is_same_v<T, LoadTodoRequest>)
+          return prepare_load(value, state.view, repository_);
+        else
+          return {};
+      },
+      request);
+  if (!run)
+    run = [request = std::move(request), view = state.view, warnings = std::move(warnings),
+           this]() { return dispatch(request, view, repository_, warnings); };
+  return run;
 }
 } // namespace folio::application::internal

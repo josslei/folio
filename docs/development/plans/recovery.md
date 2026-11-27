@@ -2,6 +2,16 @@
 
 **Status: Decided/Planned.** Single-file atomic writing, mutation failure classification, and internal Session Marker lifecycle are Implemented; durable Journals, Trash, Recovery Service, and Frontend draft recovery remain planned. See [Storage](../../contracts/storage.md) for current durability and partial-failure behavior.
 
+## Command Process boundary
+
+The [Command System](../../architecture/command-system.md) does not create a durable
+execution engine by itself. Business completion and multiple authoritative effects
+are separate; preserve Unknown and evidence through handled failures and missing
+confirmation. Reservations/coordinated Catalog publication do not provide crash
+atomicity. DF supplies execution/result foundations; NR-Core/DO/VR define durable
+preparation/reconciliation for concrete operations, including future composite Save.
+No receipt, deduplication, automatic replay or rollback is inferred.
+
 ## Work Package scheduling
 
 The [roadmap](../roadmap.md) distributes this design across NR-Core (authoritative
@@ -49,9 +59,9 @@ Nonempty Directory deletion/restore semantics, Journal format, idempotency, inte
 
 Preserve three distinct states: unsubmitted local edits; submitted requests without acknowledged outcome; acknowledged authoritative persistence. Backend may publish and then disconnect before acknowledgment. Absence of acknowledgment is not failure.
 
-Reconciliation should be largely automatic and safe: no blind mutation retries, duplicate creation, or silent overwrite. Prevent conflicts using edit locks, serialized mutations, and disabled editing while Backend is unavailable. Reacquire valid permissions after reconnect and consult authoritative state. Avoid user prompts for conflicts caused solely by internal failures where safe resolution is possible.
+Reconciliation should be largely automatic and safe: no blind mutation retries, duplicate creation, or silent overwrite. Prevent conflicts using Revision/dependency validation and execution Reservations, with exclusive editing as a separate default policy. DF implements exact-content Revision checks on affected existing writes and retains one temporary write worker. Preserve disconnected editing work while suspending unsupported Backend-dependent actions; reacquire applicable permissions and consult authoritative state after reconnect. Avoid user prompts for conflicts caused solely by internal failures where safe resolution is possible.
 
-MutationId and confirmed-versus-unconfirmed result semantics are implemented; see the [Mutation contract](../../contracts/mutations.md#results-and-evidence). Separate Request IDs, revisions, retention and the persistent reconciliation algorithm remain open. Restoring a Draft to a buffer does not apply it to authoritative data; unpersisted content is not automatically conflict-free. Current-state equivalence does not prove that a particular Mutation executed. Durable drafts must remain writable while Backend is unavailable and live in the Recovery area, not Cache.
+MutationId and confirmed-versus-unconfirmed result semantics are implemented; see the [Mutation contract](../../contracts/mutations.md#results-and-evidence). Separate Request IDs and the persistent Draft reconciliation algorithm remain open. DF implements exact-content Revision representation and stale-write rejection; advanced conflict presentation and dependency rules remain NA/NR-Draft work. Restoring a Draft to a buffer does not apply it to authoritative data; unpersisted content is not automatically conflict-free. Current-state equivalence does not prove that a particular Mutation executed. Durable drafts must remain writable while Backend is unavailable and live in the Recovery area, not Cache.
 
 ## Vault extension and security
 

@@ -8,9 +8,18 @@ Platform implementation is not a claim of native runtime verification.
 
 ## Dependencies
 
-FTXUI, GoogleTest, stduuid, libsodium, toml++, msgpack-cxx, CLI11, spdlog, and Immer are Git submodules under `thirdparty/`. The project-owned libsodium CMake recipe is in `thirdparty/libsodium-cmake/`. Libsodium supplies UUIDv4 randomness now and is reserved for later cryptographic work; encryption is not implemented. Do not modify vendored sources during normal development or update submodules unless the task calls for it. Keep the recipe aligned with the pinned libsodium version. Justify new dependencies and keep test-only dependencies out of production targets.
+FTXUI, GoogleTest, stduuid, libsodium, toml++, msgpack-cxx, CLI11, spdlog, and Immer are Git submodules under `thirdparty/`. The project-owned libsodium CMake recipe is in `thirdparty/libsodium-cmake/`. Libsodium supplies UUIDv4 randomness and generic hashing; encryption is not implemented. Do not modify vendored sources during normal development or update submodules unless the task calls for it. Keep the recipe aligned with the pinned libsodium version. Justify new dependencies and keep test-only dependencies out of production targets.
 
 Immer v0.9.1 (`160f0d7025321e5dc1fc3f0b7742ca7621d43981`, Boost Software License 1.0) supplies Backend-private persistent containers for the implemented Catalog. It is header-only; its examples, tests, docs and extras are disabled. Catalog uses its persistent maps/sets and boxed metadata values.
+
+cmark 0.31.2 (`eec0eeba6d31189fd828314576494566d539b1e3`, archive SHA-256
+`8aa5b3f8f4ceea72ff11e9383f06097026e5201756c9297f90d41423b0c7fea6`) is
+fetched privately for Markdown recognition and linked only to `folio_shared`.
+The configured URL hash verifies the exact source archive; a first configure needs
+network access or a populated CMake FetchContent cache. CMARK options disable its
+shared build and tests, and Folio keeps all cmark types behind its Semantic Parser
+adapter. Its reproduced license notice is in
+[`docs/engineering/licenses/cmark-COPYING.txt`](licenses/cmark-COPYING.txt).
 
 Initialize the pinned dependencies in an existing checkout:
 

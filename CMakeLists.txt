@@ -71,6 +71,23 @@ endif()
 
 find_package(Threads REQUIRED)
 
+# cmark 0.31.2, BSD-2-Clause/MIT components; exact release commit and archive hash.
+# Markdown recognition remains private to Folio's semantic content adapter.
+include(FetchContent)
+function(folio_add_cmark)
+  if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+  endif()
+  set(BUILD_TESTING OFF)
+  set(BUILD_SHARED_LIBS OFF)
+  FetchContent_Declare(cmark
+    URL https://codeload.github.com/commonmark/cmark/tar.gz/eec0eeba6d31189fd828314576494566d539b1e3
+    URL_HASH SHA256=8aa5b3f8f4ceea72ff11e9383f06097026e5201756c9297f90d41423b0c7fea6
+  )
+  FetchContent_MakeAvailable(cmark)
+endfunction()
+folio_add_cmark()
+
 add_subdirectory(lib)
 add_subdirectory(server)
 add_subdirectory(app)

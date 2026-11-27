@@ -35,9 +35,9 @@ TEST(CatalogConcurrencyResources, RetainedVersionsRemainStableDuringFrequentUpda
   std::vector<storage::RecordMetadata> records;
   records.reserve(10000);
   for (unsigned i = 0; i < 10000; ++i) {
-    auto snapshot = core::Memo{std::string(256, 'a'), "unused body", time}.snapshot();
-    auto metadata = storage::metadata_from(snapshot, std::filesystem::path("memos") /
-                                                         (snapshot.id.to_string() + ".md"));
+    auto snapshot = core::Document{std::string(256, 'a'), "unused body", time}.snapshot();
+    auto metadata = storage::metadata_from(snapshot, std::filesystem::path("documents") /
+                                                         (snapshot.common.id.to_string() + ".md"));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(metadata)));
     records.push_back(std::move(metadata));
   }
@@ -58,7 +58,8 @@ TEST(CatalogConcurrencyResources, RetainedVersionsRemainStableDuringFrequentUpda
       const auto results = view.query();
       EXPECT_EQ(results.size(), 10000u);
       for (const auto& metadata : results)
-        EXPECT_EQ(std::get<storage::MemoMetadata>(metadata).metadata.title, std::string(256, 'a'));
+        EXPECT_EQ(std::get<storage::DocumentMetadata>(metadata).metadata.title,
+                  std::string(256, 'a'));
       ++queries;
     } while (!updated.load());
     return queries;
@@ -67,7 +68,7 @@ TEST(CatalogConcurrencyResources, RetainedVersionsRemainStableDuringFrequentUpda
   const auto started = Clock::now();
   for (unsigned i = 0; i < 512; ++i) {
     auto value = records[i];
-    std::get<storage::MemoMetadata>(value).metadata.title = std::string(512, 'b');
+    std::get<storage::DocumentMetadata>(value).metadata.title = std::string(512, 'b');
     EXPECT_TRUE(std::holds_alternative<std::monostate>(catalog.update_record(std::move(value))));
     if (i % 16 == 0) views.push_back(catalog.read_view());
   }
@@ -77,10 +78,11 @@ TEST(CatalogConcurrencyResources, RetainedVersionsRemainStableDuringFrequentUpda
   const auto elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
   EXPECT_EQ(views.front().query().size(), 10000u);
-  EXPECT_EQ(std::get<storage::MemoMetadata>(
-                *views.front().find_record(std::get<storage::MemoMetadata>(records[0]).metadata.id))
-                .metadata.title,
-            std::string(256, 'a'));
+  EXPECT_EQ(
+      std::get<storage::DocumentMetadata>(
+          *views.front().find_record(std::get<storage::DocumentMetadata>(records[0]).metadata.id))
+          .metadata.title,
+      std::string(256, 'a'));
   views.clear();
   std::cout << "catalog_entries=10000 updates=512 retained_versions=32 view_handles=10000"
             << " capture_us=" << copies_us << " update_and_reader_ms=" << elapsed

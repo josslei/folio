@@ -272,8 +272,8 @@ application::RecordLoadCallback RecordPadPage::completion(std::size_t generation
 void RecordPadPage::submit_pending() {
   if (active_ || !record_) return;
   if (!pending_ && directory_pending_ && backend_.connected()) {
-    const auto kind = record_->type == core::RecordType::Memo ? core::DirectoryKind::Memo
-                                                              : core::DirectoryKind::Todo;
+    const auto kind = record_->type == core::RecordType::Document ? core::DirectoryKind::Document
+                                                                  : core::DirectoryKind::Todo;
     const auto generation = generation_;
     if (backend_.list_directories(kind, [weak = weak_from_this(), generation](auto result) {
           auto owner = weak.lock();

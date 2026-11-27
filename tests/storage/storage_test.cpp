@@ -215,7 +215,7 @@ TEST(StorageFilenameTest, UsesUtcCreationTimeAndTypeSpecificExtensions) {
        {midnight, "2000-03-01_000000_"}}};
   for (const auto& [created, prefix] : cases) {
     for (const auto type :
-         {storage::RecordType::Log, storage::RecordType::Memo, storage::RecordType::Todo}) {
+         {storage::RecordType::Log, storage::RecordType::Document, storage::RecordType::Todo}) {
       const auto filename = storage::normal_record_filename(type, *id, created);
       ASSERT_TRUE(std::holds_alternative<std::string>(filename));
       const auto extension = type == storage::RecordType::Todo ? ".toml" : ".md";
@@ -233,7 +233,7 @@ TEST(StorageFilenameTest, HasNoDependenceOnUnicodeTitles) {
   for (const auto* title : {"研究メモ", "café / 旅行", ""}) {
     SCOPED_TRACE(title);
     const auto result =
-        storage::normal_record_filename(storage::RecordType::Memo, *id, Timestamp{});
+        storage::normal_record_filename(storage::RecordType::Document, *id, Timestamp{});
     ASSERT_TRUE(std::holds_alternative<std::string>(result));
     EXPECT_EQ(std::get<std::string>(result),
               "1970-01-01_000000_47183823-2574-4bfd-b411-99ed177d3e43.md");

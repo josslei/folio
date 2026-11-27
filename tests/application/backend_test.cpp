@@ -153,13 +153,14 @@ TEST_F(Backend, OwnershipStopsEndpointBeforeReleasingLocks) {
 TEST_F(Backend, StartsOnDemandReadinessRequiresMarkerAndLastDisconnectSaves) {
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
     EXPECT_TRUE(fs::exists(marker()));
     EXPECT_FALSE(fs::exists(index()));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
     auto other = folio::application::ConnectionSession::connect(
         std::get<app::ConnectionSettings>(app::connection_settings(paths)));
-    ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(other));
+    ASSERT_TRUE(
+        std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(other));
     EXPECT_EQ(children.size(), 1u);
   }
   ASSERT_TRUE(until([&] { return fs::exists(children[0].result); }));
@@ -202,7 +203,7 @@ TEST_F(Backend, NewFrontendConfigurationDoesNotReconfigureActiveBackend) {
                   paths.vault_root.generic_string() + "'\n");
   {
     auto first_session = connect();
-  folio::test::BlockingFrontend first(first_session);
+    folio::test::BlockingFrontend first(first_session);
     const auto changed_root = base / "changed-normal";
     write(file, "[general.normal_storage]\nuse_default_location = false\npath = '" +
                     changed_root.generic_string() + "'\n");
@@ -212,9 +213,12 @@ TEST_F(Backend, NewFrontendConfigurationDoesNotReconfigureActiveBackend) {
         std::get<app::ConnectionSettings>(
             app::connection_settings(std::get<folio::config::EffectiveConfig>(settings).paths)),
         [&] { return launch(); }, 8s);
-    ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(second));
+    ASSERT_TRUE(
+        std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(second));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(
-        folio::test::BlockingFrontend(std::get<std::unique_ptr<folio::application::ConnectionSession>>(second)).ping()));
+        folio::test::BlockingFrontend(
+            std::get<std::unique_ptr<folio::application::ConnectionSession>>(second))
+            .ping()));
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.ping()));
     EXPECT_EQ(children.size(), 1u);
     EXPECT_FALSE(fs::exists(changed_root));
@@ -229,10 +233,10 @@ TEST_F(Backend, OneDisconnectLeavesOtherClientAndReadOnlyIndexUnchanged) {
   const auto time = fs::last_write_time(index());
   {
     auto first_session = connect();
-  folio::test::BlockingFrontend first(first_session);
+    folio::test::BlockingFrontend first(first_session);
     {
       auto second_session = connect();
-  folio::test::BlockingFrontend second(second_session);
+      folio::test::BlockingFrontend second(second_session);
       EXPECT_TRUE(std::holds_alternative<std::monostate>(second.ping()));
     }
     EXPECT_TRUE(std::holds_alternative<std::monostate>(first.ping()));
@@ -250,14 +254,15 @@ TEST_F(Backend, InitialWindowAllowsConnectionAfterMarkerEstablished) {
   {
     auto result = folio::application::ConnectionSession::connect(
         std::get<app::ConnectionSettings>(app::connection_settings(paths)));
-    ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(result));
+    ASSERT_TRUE(
+        std::holds_alternative<std::unique_ptr<folio::application::ConnectionSession>>(result));
   }
 }
 
 TEST_F(Backend, FailedIndexSaveRetainsMarkerAndReportsFailure) {
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
     fs::create_directories(paths.application.cache);
     write(paths.application.state / "index", "blocks index directory");
   }
@@ -269,10 +274,10 @@ TEST_F(Backend, FailedIndexSaveRetainsMarkerAndReportsFailure) {
 TEST_F(Backend, TwoFrontendsDisconnectBeforeFailedFinalizationReleasesOwnership) {
   {
     auto first_session = connect();
-  folio::test::BlockingFrontend first(first_session);
+    folio::test::BlockingFrontend first(first_session);
     {
       auto second_session = connect();
-  folio::test::BlockingFrontend second(second_session);
+      folio::test::BlockingFrontend second(second_session);
       EXPECT_TRUE(std::holds_alternative<std::monostate>(second.ping()));
       fs::create_directories(paths.application.cache);
       write(paths.application.state / "index", "blocks index directory");
@@ -291,7 +296,7 @@ TEST_F(Backend, CrashReleasesOwnershipAndRestartRebuildsDespiteValidStaleIndex) 
   clean_cache();
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
     terminate(children[0].id);
     children[0].killed = true;
     ASSERT_TRUE(until([&] { return !connection.connected(); }));
@@ -299,26 +304,27 @@ TEST_F(Backend, CrashReleasesOwnershipAndRestartRebuildsDespiteValidStaleIndex) 
     EXPECT_TRUE(fs::exists(marker()));
   }
   storage::NormalRepository repo(paths.normal_root);
-  folio::core::Memo memo("after crash", "",
-                         {std::chrono::system_clock::now(), "UTC", std::nullopt});
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repo.create_memo(memo.snapshot())));
+  folio::core::Document document("after crash", "",
+                                 {std::chrono::system_clock::now(), "UTC", std::nullopt});
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repo.create_document(document.snapshot())));
   {
     auto restarted_session = connect();
-  folio::test::BlockingFrontend restarted(restarted_session);
+    folio::test::BlockingFrontend restarted(restarted_session);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(restarted.ping()));
   }
   ASSERT_TRUE(until([&] { return fs::exists(children.back().result); }));
   auto decoded = storage::index_codec::decode_index(read(index()));
   ASSERT_TRUE(std::holds_alternative<storage::MetadataCatalog>(decoded));
-  EXPECT_TRUE(std::get<storage::MetadataCatalog>(decoded).read_view().contains_entry(memo.id()));
+  EXPECT_TRUE(
+      std::get<storage::MetadataCatalog>(decoded).read_view().contains_entry(document.id()));
   EXPECT_FALSE(fs::exists(marker()));
 }
 
 TEST_F(Backend, StartupFailureNeverSendsReadyAndRetainsPreviousMarker) {
   fs::create_directories(paths.application.state);
   write(marker());
-  fs::create_directories(paths.normal_root / "memos");
-  write(paths.normal_root / "memos/broken.md", "invalid");
+  fs::create_directories(paths.normal_root / "documents");
+  write(paths.normal_root / "documents/broken.md", "invalid");
   auto result = folio::application::connect_or_start_backend(
       std::get<app::ConnectionSettings>(app::connection_settings(paths)), [&] { return launch(); },
       5s);
@@ -331,11 +337,11 @@ TEST_F(Backend, StartupFailureNeverSendsReadyAndRetainsPreviousMarker) {
 
 TEST_F(Backend, ValidCacheDoesNotScanMalformedAuthoritativeFile) {
   clean_cache();
-  fs::create_directories(paths.normal_root / "memos");
-  write(paths.normal_root / "memos/broken.md", "invalid");
+  fs::create_directories(paths.normal_root / "documents");
+  write(paths.normal_root / "documents/broken.md", "invalid");
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
   }
 }
@@ -380,11 +386,11 @@ TEST_F(Backend, ConcurrentCandidatesDoNotTouchWinnersSession) {
 TEST_F(Backend, ConnectDuringLastDisconnectCanRetryNewOwner) {
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
   }
   {
     auto next_session = connect();
-  folio::test::BlockingFrontend next(next_session);
+    folio::test::BlockingFrontend next(next_session);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(next.ping()));
   }
   ASSERT_TRUE(until([&] { return !fs::exists(marker()); }));
@@ -404,7 +410,7 @@ TEST_F(Backend, StaleSocketReclaimedAndUnsafeEndpointRejected) {
   close(fd);
   {
     auto connection_session = connect();
-  folio::test::BlockingFrontend connection(connection_session);
+    folio::test::BlockingFrontend connection(connection_session);
     EXPECT_TRUE(std::holds_alternative<std::monostate>(connection.ping()));
   }
 }

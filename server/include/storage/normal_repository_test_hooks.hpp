@@ -12,8 +12,11 @@ struct RepositoryTestHooks {
                                          bool create_only) = nullptr;
   bool (*remove_source)(const std::filesystem::path&, std::error_code&) = nullptr;
   bool (*sync_source)(int) = nullptr;
+  void (*before_encode)() = nullptr;
   void (*before_projection)() = nullptr;
 };
-extern thread_local RepositoryTestHooks repository_test_hooks;
+// Process-wide because managed mutations execute on dedicated worker threads.
+// Tests remain isolated by running the test executable as its own process.
+extern RepositoryTestHooks repository_test_hooks;
 
 } // namespace folio::core::storage::internal

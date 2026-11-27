@@ -1,3 +1,4 @@
+#include "instruction_test_access.hpp"
 #include "operations/access_orchestrator.hpp"
 #include "storage/catalog_coordinator.hpp"
 #include <gtest/gtest.h>
@@ -22,10 +23,10 @@ protected:
   storage::MetadataCatalog catalog;
   storage::NormalRepository repository{paths.normal_root};
   storage::CatalogCoordinator coordinator{paths, catalog};
-  access::AccessOrchestrator reader{catalog, repository, coordinator};
-  core::Directory directory{core::DirectoryKind::Memo, "Projects"};
-  core::Memo root{"Alpha", "root-body", time};
-  core::Memo member{"Beta", "member-body", time};
+  access::TestAccessOrchestrator reader{catalog, repository, coordinator};
+  core::Directory directory{core::DirectoryKind::Document, "Projects"};
+  core::Document root{"Alpha", "root-body", time};
+  core::Document member{"Beta", "member-body", time};
   core::Todo todo{"Task", "notes", time};
   core::Log log{"Day", "log-body", time,
                 core::DateContext{std::chrono::year{2027} / 1 / 15, "UTC", std::nullopt},
@@ -39,11 +40,12 @@ protected:
         coordinator.creation_check())));
     member.set_directory_id(directory.id(), time);
     root.set_tags({{"work"}}, time);
-    todo.add_subtask("subtask", time);
-    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(
-        root.snapshot(), coordinator.memo_creation_callback(), coordinator.creation_check())));
-    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_memo(
-        member.snapshot(), coordinator.memo_creation_callback(), coordinator.creation_check())));
+    todo.add_checkbox("checkbox", time);
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(
+        root.snapshot(), coordinator.document_creation_callback(), coordinator.creation_check())));
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(
+        repository.create_document(member.snapshot(), coordinator.document_creation_callback(),
+                                   coordinator.creation_check())));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_todo(
         todo.snapshot(), coordinator.todo_creation_callback(), coordinator.creation_check())));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_log(
@@ -67,16 +69,16 @@ protected:
 };
 
 TEST_F(MetadataAccess, RootDirectoryAndAllScopesStayDistinct) {
-  auto browse =
-      value<app::Annotated<app::BrowseResult>>(access::BrowseRequest{core::RecordType::Memo, {}});
+  auto browse = value<app::Annotated<app::BrowseResult>>(
+      access::BrowseRequest{core::RecordType::Document, {}});
   ASSERT_EQ(browse.value.records.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(browse.value.records[0]).id, root.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(browse.value.records[0]).id, root.id());
   ASSERT_EQ(browse.value.directories.size(), 1u);
   EXPECT_EQ(browse.value.directories[0].id, directory.id());
   auto contents =
       value<app::Annotated<app::BrowseResult>>(access::BrowseRequest{directory.id(), {}});
   ASSERT_EQ(contents.value.records.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(contents.value.records[0]).id, member.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(contents.value.records[0]).id, member.id());
   EXPECT_TRUE(contents.value.directories.empty());
   app::RecordQuery query;
   EXPECT_EQ(
@@ -96,37 +98,37 @@ TEST_F(MetadataAccess, RootDirectoryAndAllScopesStayDistinct) {
 }
 
 TEST_F(MetadataAccess, DirectoriesSortByNameThenUuidAndStayTyped) {
-  core::Directory earlier{core::DirectoryKind::Memo, "A"};
-  core::Directory same{core::DirectoryKind::Memo, "Projects"};
+  core::Directory earlier{core::DirectoryKind::Document, "A"};
+  core::Directory same{core::DirectoryKind::Document, "Projects"};
   core::Directory other{core::DirectoryKind::Todo, "A"};
   for (const auto* item : {&earlier, &same, &other})
     ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_directory(
         item->kind(), item->snapshot(), coordinator.directory_creation_callback(),
         coordinator.creation_check())));
   auto listed = value<app::Annotated<std::vector<core::DirectoryMetadata>>>(
-      access::ListDirectoriesRequest{core::DirectoryKind::Memo});
+      access::ListDirectoriesRequest{core::DirectoryKind::Document});
   ASSERT_EQ(listed.value.size(), 3u);
   EXPECT_EQ(listed.value[0].id, earlier.id());
   EXPECT_LT(listed.value[1].id.to_string(), listed.value[2].id.to_string());
   for (const auto& item : listed.value)
-    EXPECT_EQ(item.kind, core::DirectoryKind::Memo);
+    EXPECT_EQ(item.kind, core::DirectoryKind::Document);
 }
 
 TEST_F(MetadataAccess, FiltersAndOrderingUseMetadataOnly) {
   app::RecordQuery query;
-  query.type = core::RecordType::Memo;
+  query.type = core::RecordType::Document;
   query.filters.title_contains = "ALP";
   query.filters.tag = core::Tag{"work"};
   auto found =
       value<app::Annotated<std::vector<core::RecordMetadata>>>(access::QueryRecordsRequest{query});
   ASSERT_EQ(found.value.size(), 1u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(found.value[0]).id, root.id());
+  EXPECT_EQ(std::get<core::DocumentMetadata>(found.value[0]).id, root.id());
   query.filters = {};
   query.order = {app::MetadataSort::Title, true};
   auto sorted =
       value<app::Annotated<std::vector<core::RecordMetadata>>>(access::QueryRecordsRequest{query});
   ASSERT_EQ(sorted.value.size(), 2u);
-  EXPECT_EQ(std::get<core::MemoMetadata>(sorted.value[0]).title, "Beta");
+  EXPECT_EQ(std::get<core::DocumentMetadata>(sorted.value[0]).title, "Beta");
   EXPECT_FALSE(fs::exists(paths.application.state / "index/normal.msgpack"));
 }
 
@@ -167,31 +169,31 @@ TEST_F(MetadataAccess, CompleteTypedLoadsAndMissingWrongTypeStaleAreDistinct) {
       value<folio::application::Annotated<core::Log::Snapshot>>(access::LoadLogRequest{log.id()})
           .value.content,
       "log-body");
-  EXPECT_EQ(value<folio::application::Annotated<core::Memo::Snapshot>>(
-                access::LoadMemoRequest{member.id()})
+  EXPECT_EQ(value<folio::application::Annotated<core::Document::Snapshot>>(
+                access::LoadDocumentRequest{member.id()})
                 .value.content,
             "member-body");
   auto task =
       value<folio::application::Annotated<core::Todo::Snapshot>>(access::LoadTodoRequest{todo.id()})
           .value;
   EXPECT_EQ(task.notes, "notes");
-  ASSERT_EQ(task.subtasks.size(), 1u);
-  EXPECT_EQ(task.subtasks[0].content, "subtask");
+  ASSERT_EQ(task.checkboxes.size(), 1u);
+  EXPECT_EQ(task.checkboxes[0].content, "checkbox");
   EXPECT_EQ(value<app::ApplicationError>(access::LoadTodoRequest{root.id()}).reason,
             app::ErrorReason::WrongRecordType);
-  EXPECT_EQ(value<app::ApplicationError>(access::LoadMemoRequest{core::Id::generate()}).reason,
+  EXPECT_EQ(value<app::ApplicationError>(access::LoadDocumentRequest{core::Id::generate()}).reason,
             app::ErrorReason::NotFound);
   const auto metadata =
-      std::get<storage::MemoMetadata>(*catalog.read_view().find_record(root.id()));
+      std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(root.id()));
   fs::remove(paths.normal_root / metadata.relative_path);
-  EXPECT_EQ(value<app::ApplicationError>(access::LoadMemoRequest{root.id()}).reason,
+  EXPECT_EQ(value<app::ApplicationError>(access::LoadDocumentRequest{root.id()}).reason,
             app::ErrorReason::StaleLocation);
 }
 
 TEST_F(MetadataAccess, TargetedReadsIgnoreUnrelatedMalformedFilesAndDoNotWriteIndex) {
-  std::ofstream(paths.normal_root / "memos/unrelated.md") << "not a Folio Record";
-  EXPECT_EQ(value<folio::application::Annotated<core::Memo::Snapshot>>(
-                access::LoadMemoRequest{member.id()})
+  std::ofstream(paths.normal_root / "documents/unrelated.md") << "not a Folio Record";
+  EXPECT_EQ(value<folio::application::Annotated<core::Document::Snapshot>>(
+                access::LoadDocumentRequest{member.id()})
                 .value.content,
             "member-body");
   EXPECT_EQ(
@@ -206,14 +208,14 @@ TEST_F(MetadataAccess, InconsistentCatalogProducesWarningAndUnavailableIsAnError
   storage::RepositoryMutationError failure{
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
       folio::io::FileError{folio::io::FileErrorCode::IoError, {}, "synthetic failure", {}, true}};
-  coordinator.memo_update_callback()(std::cref(failure));
+  coordinator.document_update_callback()(std::cref(failure));
   auto result =
       value<app::Annotated<std::vector<core::RecordMetadata>>>(access::QueryRecordsRequest{{}});
   ASSERT_EQ(result.annotation.size(), 1u);
   EXPECT_EQ(result.annotation[0].reason, app::WarningReason::CatalogInconsistent);
   storage::MetadataCatalog unloaded;
   storage::CatalogCoordinator not_started{paths, unloaded};
-  auto unavailable = access::AccessOrchestrator{unloaded, repository, not_started}.handle(
+  auto unavailable = access::TestAccessOrchestrator{unloaded, repository, not_started}.handle(
       access::QueryRecordsRequest{{}});
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(unavailable));
   EXPECT_EQ(std::get<app::ApplicationError>(unavailable).reason,
@@ -222,14 +224,14 @@ TEST_F(MetadataAccess, InconsistentCatalogProducesWarningAndUnavailableIsAnError
 
 TEST_F(MetadataAccess, MalformedRecordFailureDoesNotPoisonOtherReadsOrFinalizeSession) {
   const auto metadata =
-      std::get<storage::MemoMetadata>(*catalog.read_view().find_record(root.id()));
+      std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(root.id()));
   std::ofstream(paths.normal_root / metadata.relative_path, std::ios::trunc)
       << "malformed authoritative Record";
-  const auto failure = value<app::ApplicationError>(access::LoadMemoRequest{root.id()});
+  const auto failure = value<app::ApplicationError>(access::LoadDocumentRequest{root.id()});
   EXPECT_EQ(failure.reason, app::ErrorReason::InvalidData);
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
-  EXPECT_EQ(value<folio::application::Annotated<core::Memo::Snapshot>>(
-                access::LoadMemoRequest{member.id()})
+  EXPECT_EQ(value<folio::application::Annotated<core::Document::Snapshot>>(
+                access::LoadDocumentRequest{member.id()})
                 .value.content,
             "member-body");
   EXPECT_EQ(
@@ -242,13 +244,13 @@ TEST_F(MetadataAccess, MalformedRecordFailureDoesNotPoisonOtherReadsOrFinalizeSe
 
 TEST_F(MetadataAccess, FinalizedSessionRejectsAccessAndManagedCreation) {
   ASSERT_TRUE(std::holds_alternative<storage::SaveOutcome>(coordinator.finish_session()));
-  EXPECT_EQ(value<app::ApplicationError>(access::LoadMemoRequest{root.id()}).reason,
+  EXPECT_EQ(value<app::ApplicationError>(access::LoadDocumentRequest{root.id()}).reason,
             app::ErrorReason::MetadataUnavailable);
   EXPECT_EQ(value<app::ApplicationError>(access::QueryRecordsRequest{{}}).reason,
             app::ErrorReason::MetadataUnavailable);
-  core::Memo late{"After shutdown", "must not be written", time};
-  auto result = repository.create_memo(late.snapshot(), coordinator.memo_creation_callback(),
-                                       coordinator.creation_check());
+  core::Document late{"After shutdown", "must not be written", time};
+  auto result = repository.create_document(
+      late.snapshot(), coordinator.document_creation_callback(), coordinator.creation_check());
   ASSERT_TRUE(std::holds_alternative<storage::RepositoryMutationError>(result));
   EXPECT_EQ(std::get<storage::RepositoryMutationError>(result).stage,
             storage::MutationFailureStage::BeforeAuthoritativeChange);

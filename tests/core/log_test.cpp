@@ -122,22 +122,22 @@ TEST(LogTest, SnapshotRestorePreservesAllFieldsAndExactContexts) {
   const auto restored = Log::restore(snapshot);
   const auto restored_snapshot = restored.snapshot();
 
-  EXPECT_EQ(restored_snapshot.id, snapshot.id);
-  EXPECT_EQ(restored_snapshot.created.timestamp, snapshot.created.timestamp);
-  EXPECT_EQ(restored_snapshot.created.timezone, snapshot.created.timezone);
-  EXPECT_EQ(restored_snapshot.created.location, snapshot.created.location);
-  EXPECT_EQ(restored_snapshot.modified.timestamp, snapshot.modified.timestamp);
-  EXPECT_EQ(restored_snapshot.modified.timezone, snapshot.modified.timezone);
-  EXPECT_EQ(restored_snapshot.modified.location, snapshot.modified.location);
-  EXPECT_EQ(restored_snapshot.title, snapshot.title);
+  EXPECT_EQ(restored_snapshot.common.id, snapshot.common.id);
+  EXPECT_EQ(restored_snapshot.common.created.timestamp, snapshot.common.created.timestamp);
+  EXPECT_EQ(restored_snapshot.common.created.timezone, snapshot.common.created.timezone);
+  EXPECT_EQ(restored_snapshot.common.created.location, snapshot.common.created.location);
+  EXPECT_EQ(restored_snapshot.common.modified.timestamp, snapshot.common.modified.timestamp);
+  EXPECT_EQ(restored_snapshot.common.modified.timezone, snapshot.common.modified.timezone);
+  EXPECT_EQ(restored_snapshot.common.modified.location, snapshot.common.modified.location);
+  EXPECT_EQ(restored_snapshot.common.title, snapshot.common.title);
   EXPECT_EQ(restored_snapshot.content, snapshot.content);
   EXPECT_EQ(restored_snapshot.log_date.date, snapshot.log_date.date);
   EXPECT_EQ(restored_snapshot.log_date.timezone, snapshot.log_date.timezone);
   EXPECT_EQ(restored_snapshot.log_date.location, snapshot.log_date.location);
-  EXPECT_EQ(restored_snapshot.tags, snapshot.tags);
-  EXPECT_EQ(restored_snapshot.privacy, snapshot.privacy);
-  EXPECT_EQ(log.snapshot().id, snapshot.id);
-  EXPECT_EQ(log.snapshot().modified.timestamp, modified.timestamp);
+  EXPECT_EQ(restored_snapshot.common.tags, snapshot.common.tags);
+  EXPECT_EQ(restored_snapshot.common.privacy, snapshot.common.privacy);
+  EXPECT_EQ(log.snapshot().common.id, snapshot.common.id);
+  EXPECT_EQ(log.snapshot().common.modified.timestamp, modified.timestamp);
 }
 
 TEST(LogTest, RestoreRejectsInvalidLogDate) {
@@ -155,7 +155,7 @@ TEST(LogTest, RestoreRejectsInvalidPrivacy) {
   const DateContext date{std::chrono::year{2026} / 2 / 28, "UTC", std::nullopt};
   const Log log("Title", "Body", context, date);
   auto snapshot = log.snapshot();
-  snapshot.privacy = static_cast<Privacy>(99);
+  snapshot.common.privacy = static_cast<Privacy>(99);
 
   EXPECT_THROW((void)Log::restore(snapshot), std::invalid_argument);
 }

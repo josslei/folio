@@ -152,7 +152,8 @@ bool RecordPadContent::OnEvent(ftxui::Event event) {
 }
 std::vector<ColumnLayout::Column> RecordPadContent::status_columns(ftxui::Element feedback) {
   using namespace ftxui;
-  return {{text(presentation_.kind) | bold, 5},
+  return {{text(presentation_.kind) | bold,
+           static_cast<int>(std::max(std::size_t{5}, presentation_.kind.size() + 1))},
           {text(presentation_.context) | color(scheme_.text_muted()), 18},
           {std::move(feedback), 0}};
 }

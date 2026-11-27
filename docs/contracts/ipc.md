@@ -1,5 +1,22 @@
 # Unified IPC protocol and runtime
 
+## Command boundary
+
+The [Command System](../architecture/command-system.md) defines the execution
+contract. Requests communicate/submit typed Commands; no mandatory textual layer
+or second transport is required. `OperationRequest`/`OperationResponse`, Access and
+Mutation name protocol families, not mutually exclusive top-level Command classes.
+Frontend Session is optional execution context; session-specific instructions still
+validate it. Accepted/final results, MutationId correlation, Push/ACK, bounded
+messages, no automatic replay and retained accepted work remain requirements.
+
+The [DF concrete design](../development/plans/domain-foundation-design.md#5-completion-ipc-and-fatal-boundaries)
+defines the implemented adaptation of one-intention Process completion into existing
+correlated responses. Revision tokens travel on affected Load and mutation exchange
+envelopes as fixed 32-byte fields; metadata-only queries carry no file Revision.
+Internal multi-effect results are preserved by the Process runtime and are not
+truncated into a public single-effect response.
+
 ## Implemented boundary
 
 Shared transport, codecs and wire value types are under lib/. Frontend exchanges
@@ -9,16 +26,18 @@ and execution belong to server/. Implementation-facing protocol headers are unde
 Core values, never Backend handler or Storage headers. This physical separation
 does not change messages or runtime behavior.
 
-Access and Mutation are categories of Application Operation, not C++ base classes.
+In the current protocol, Access and Mutation group Application requests, not C++
+base classes; the target Command System treats them as execution behavior.
 Both use the Request connection of one paired logical session, version-1 messages, positional
 MessagePack encoding, bounded logical messages and sequential exchanges. The public
 access point remains `BackendConnectionHandle`. Phase 4.3a adds concrete Normal
 Mutation payloads/dispatch and Edit Lock requests to that same OperationRequest and
 OperationResponse architecture; existing Query tags and payload arrays are unchanged.
 
-Record Load alternative tags are retained, but their payloads now use
-`Annotated<Snapshot>` (value plus warnings), exposing Backend-owned
-`EntryReadOnly` status without adding compatibility claims to Mutation requests.
+Record Load alternatives retain their existing tags while their payloads use
+`Annotated<Snapshot>` (value, warnings and optional Revision), exposing Backend-owned
+`EntryReadOnly` and local-file `OwnershipInvalid` status without adding compatibility
+claims to Mutation requests.
 Protocol version remains 1; pre-release peers must use the same current schema. The former
 `access_codec` implementation is now `application_codec`, backed by one shared
 private `messagepack_codec.hpp`. The shared codec handles Core identifiers,
@@ -54,7 +73,10 @@ payload is therefore 64 MiB minus four bytes. The four-byte length prefix is
 outside the body. This is a memory-safety policy, not an OS transfer limit.
 There is no separate 64 KiB protocol limit or request/response chunk sequence.
 `protocol_version` remains **1**, checked on every message. There is no
-negotiation or separate Mutation schema version.
+negotiation or separate Mutation schema version. The confirmed
+[pre-v1.0 policy](storage.md#pre-v10-refactor-policy) retains all schema versions at
+1 even for pre-release breaking changes; equal protocol numbers alone do not
+establish compatibility between arbitrary pre-release builds.
 
 | Kind | Value | Meaning |
 |---|---|---|
@@ -141,160 +163,104 @@ completion association; each request keeps its own resource accounting and reply
 Completed executions are not cached. Protocol version remains 1.
 
 **Important follow-up — CONS-03:** implement a coherent priority system; Refresh
-must have highest priority. Use ordinary eligible selection for Check/Refresh for now, without a special
-priority path; pending Refresh still defers Mutations as an execution constraint.
-Fairness/starvation and Batch priority need design at the dispatch-selection TODO.
+retains its progress barrier over ungranted ordinary writers and Checks. A pending
+Refresh may pass older writers it defers; those writers cannot block that Refresh.
+Active grants are never preempted. General priority, repeated-Refresh starvation
+and Batch priority remain open at the dispatch-selection TODO.
+
+### Scheduling integration
+
+DF routes ordinary production requests into typed Commands represented by structured
+IR and executes each runtime Process through a generic coroutine interpreter.
+The [Command contract](../architecture/command-system.md#reservations-and-scheduling)
+remains canonical. Coalesced Maintenance retains its existing callback adapter,
+but uses the same resource grant table, fairness, bounds and completion path.
+Legacy `Plan`/lane APIs remain compatibility and dispatch-capacity mechanisms,
+not a second business taxonomy or scheduler. Parallel writers remain deferred.
 
 ### Queued work and scheduling plans
 
-Each pending queue item is a `RequestCoordinator::Work`, keeping scheduling
-information and executable work together:
+RequestCoordinator owns accepted Process frames and a shared bounded Work queue.
+A ready continuation executes on a bounded worker. `co_await reserve(...)`
+registers one complete resource request and suspends; coordination grants all
+requirements together or leaves the Process waiting with none. Waiting consumes
+no worker. Release is scoped and reliable on ordinary or fatal unwind. A Process
+cannot expand a grant or hold/pend a second request. Same-Process Composite
+invocation shares its admission, execution context and effect collector.
 
 ```text
-Work
- +-- plan       Scheduling requirements (Plan)
- +-- prepare    Callback retaining the request and preparing its action
- +-- execution  Shared result state and subscribing request tickets
+Typed request -> Command + optional Session/context -> accepted Process
+    -> continuation -> resource request -> worker-free wait
+    -> all-or-none grant -> continuation -> scoped release
+    -> further discovery/reservation, or final result -> ticket -> connection
 ```
 
-`plan(request)` classifies a decoded Application request without executing it or
-looking up Catalog/Repository state. Its `Plan` identifies the execution lane,
-optional Entry conflict identity and maintenance scheduling/duplicate-sharing
-information. It contains neither the business payload nor its result; the request
-is retained by the preparation callback rather than stored as another queue item.
+Move is an authored Composite: protected placement discovery, release, final
+multi-resource acquisition, revalidation, then the existing Repository relocation.
+At most three pre-write discovery attempts are allowed. This is dependency
+revalidation, never replay of an authoritative change. Other Commands revalidate
+resource dependencies under their final grant before executing existing handlers.
+Create allocates its Backend UUID before requesting its exact Entry resource.
 
-```text
-Decoded request + preparation callback
-                  |
-                  v
-       plan(request) + callback + execution
-                  |
-                  v
-            Pending Work queue
-                  |
-          eligible + reserve
-                  |
-                  v
-       Prepare and execute action
-                  |
-                  v
-          Completion inbox
-                  |
-       release reservations; complete tickets
-                  |
-                  v
-       Originating connection(s) deliver results
-```
-
-Preparation and execution run on an Access worker for Access/Maintenance work;
-short Mutation protection is prepared on coordination before dispatch to the
-Mutation worker. Control work stays on coordination. A running action is removed
-from the pending queue; the coordinator continues dispatching eligible requests.
-Workers post completion and wake coordination, which processes completions before
-selecting further work.
-
-Lane describes execution/reservation requirements, not priority. Check and Refresh
-share Maintenance but retain their different pending-Mutation exclusion and
-duplicate-sharing information in `Plan`. A shared execution can have multiple
-tickets: each accepted request receives its own final response, while only one
-action runs. This is scheduling bookkeeping, not persistent acceptance or Recovery.
-
-See [RequestCoordinator declarations](../../server/include/execution/request_coordinator.hpp)
-and [implementation](../../server/src/execution/request_coordinator.cpp) for the
-actual fields and scheduling rules.
+Maintenance keeps pending/running duplicate-sharing: each accepted subscriber
+retains its own context, accounting and reply; completed executions are not cached
+by scheduling. CatalogMaintenance separately retains session Check outcomes.
 
 ### Current thread and request flow
 
-BackendContext owns one IpcServer and one RequestCoordinator as peers.
-IpcServer owns the connection workers and borrows the RequestCoordinator. Connection
-workers only receive/decode, admit, acknowledge and deliver. Admission remains a
-short synchronized call on the connection worker; it does not access business
-state. One request coordination thread handles eligibility/reservations/completions,
-with one shared Access pool (default 4, positive worker count), and one
-Mutation worker. No periodic progress polling or per-connection execution queue
-is introduced. Blocking worker exchanges and one outstanding request per connection
-are unchanged.
+BackendContext owns IpcServer and RequestCoordinator. Connection workers receive,
+decode, submit, send Accepted and deliver the final result; they perform no Storage
+or editing-registry work. One coordinator loop manages eligibility, grant records,
+worker capacity, resumptions and completions. Access/discovery continuations use
+the shared Access pool (default four); write continuations use one write worker.
+No polling loop or independent writer mutex is introduced.
 
-```text
-CONNECTION WORKER        REQUEST COORD. THREAD          SHARED ACCESS WORKERS          MUTATION WORKER
-----------------------   ---------------------------   ----------------------------   -----------------------
-Receive / decode
-admit(plan, prepare) ---> Shared bounded queue
-Send Accepted            Select eligible work
-Wait / disconnect        |
-                         +-- Editing control: check / acquire / release in memory
-                         |
-                         +-- Catalog query ----------> Capture status + immutable view
-                         |                             Filter / sort / build result
-                         |                             Encode response
-                         |
-                         +-- Load: reserve Entry ----> Capture status + current locator
-                         |                             Read / validate authoritative file
-                         |                             Encode response
-                         |
-                         +-- Mutation: reserve Entry
-                              Prepare protection ------------------------------------> Check / persist / synchronize
-                                                                                       Encode response
-                         <---------------------------- Report completion <------------- Completion
-                         Release capacity/reservations
-Read ticket <----------- Signal completion
-Send final response
-```
-
-The rows are alternative paths, not steps of every request. Preparation/action
-callbacks run without queue or ticket mutexes. Access preparation runs on the same
-Access worker as execution; Catalog capture and locator interpretation belong to
-AccessOrchestrator, not scheduling. Only editing control and immediate Mutation
-protection are prepared on coordination. Large result construction and
-encoding run on execution workers; editing-control results remain small. Workers
-publish ticket results and bounded completion records; coordination releases
-reservations/capacity before signaling delivery. It need not route result bodies
-through another queue. Accepted is always sent before the final response, even
-if execution finishes before the acknowledgment is delivered.
+Short editing control now executes through the Process path and the existing
+registry mutex. Generic internal handlers without a Process factory retain their
+legacy execution adapter. Neither compatibility adapter makes arbitrary handlers
+thread-safe. Callbacks execute outside queue/ticket mutexes. Encoding and large
+result construction remain on execution workers. Accepted precedes the final
+response even if execution completes before acknowledgment delivery.
 
 ### Execution safety and bounds
 
-RequestCoordinator retains one shared bounded pending queue; `ipc.backend_requests`
-sets its configurable capacity (default 32), which includes queued, preparing and
-executing requests across all groups. Existing exchange reservations are limited
-by `ipc.backend_buffered_requests` (default 4) and remain held from reception
-through delivery/execution, bounding large request/result exchanges; messages
-remain limited to 64 MiB.
-ExecutionPool contains no scheduling/business policy: coordination dispatches at
-most its worker count. Query and Load requests share this capacity: if all Access
-workers are occupied, accepted Access work remains pending. Filesystem saturation
-can delay queries; no reserved query capacity or priority scheme is introduced. Completion storage is reserved to request capacity. Queries
-retain views only while preparing/running; Loads retain a resolved locator rather
-than a whole Catalog version. Result construction may allocate owned metadata;
-these bounds are concurrency limits, not a hard total-RSS guarantee for arbitrary
-Catalog or Entry sizes.
+`ipc.backend_requests` bounds all accepted work (default 32), including waiting
+Processes and active continuations. Each frame survives connection loss until
+completion/unwind. `ipc.backend_buffered_requests` (default four) separately bounds
+retained exchanges through execution/delivery. Messages remain limited to 64 MiB.
+Current adjustable Process budgets are 32 normalized resource requirements,
+16 invocation levels, 256 steps and 64 recorded effects. These are not total-RSS
+or arbitrary-operation completion guarantees.
 
-Loads of the same Entry may run together. A Mutation waits for active Loads of
-its target UUID and excludes later conflicting Loads through persistence, Catalog
-synchronization/failure handling and completion. A Load queued behind a Mutation
-captures its locator only after that reservation is released, without consuming a
-filesystem worker while waiting. Later conflicting Loads cannot overtake an earlier
-waiting Mutation. Mutation FIFO and exactly one executing Mutation are preserved;
-unrelated Loads, Catalog queries and editing control can progress independently.
-No Busy, implicit scan, forwarding, retry or cancellation is added.
+Entry Read/Read is compatible; Write conflicts with Read or Write. Placement,
+Ownership and temporary WriterPermit requirements join the same all-or-none
+request. WriterPermit serializes current writers and Maintenance; it is not a
+separate blocking lock or proof that ordinary mutation readiness holds. Refresh
+remains eligible for recovery while Catalog is Inconsistent. A pending Refresh
+precedes ungranted ordinary writers/Checks, including older ones; other conflicting
+requests retain queue precedence. Unrelated eligible work can progress. Waiting
+never reserves worker capacity.
 
-Current Directory Rename rewrites the UUID folder's metadata without moving member
-files. Loads do not depend on that name, so Rename does not reserve every member.
-Directory creation, target membership validation and Record moves remain serialized
-with other Mutations. New Delete/Batch operations must define additional
-conflict scope before dispatch; a UUID reservation is not a universal future rule.
+Queries capture immutable views without resource locks or body I/O. Loads can run
+concurrently, reserving the Entry through locator resolution and authoritative
+reading. A writer cannot overlap conflicting Loads; later conflicting readers
+cannot indefinitely overtake it. Directory Rename does not reserve every member.
+Future instruction resources must cover actual broader conflicts rather than
+assuming one UUID is sufficient.
 
-CatalogCoordinator::read_state() captures readiness and immutable roots under the
-same publication mutex used by managed Repository callbacks. No filesystem work or
-query evaluation holds that mutex. MutationOrchestrator separately synchronizes
-long-lived ownership and immediate-mutation protection. Other Frontends cannot
-acquire editing rights during a protected mutation; existing ownership still
-wins. Query results describe one coherent captured state, not every publication
-before delivery. [Push notification retention](#push-notifications-and-session-ownership) covers concurrent publications without making the query restart.
+CatalogCoordinator captures readiness and immutable roots under its publication
+mutex, which is never held across filesystem I/O or query evaluation. Editing
+ownership is independent of execution Reservations. Revision validation protects
+full replacement; non-editor Commands do not universally require Edit Locks.
+[Push retention](#push-notifications-and-session-ownership) handles concurrent
+publication without restarting a captured query.
 
-Generic internal IpcServer handlers without a preparer retain serialized execution;
-normal Backend Serve supplies the prepared concurrent path. This compatibility
-seam does not make arbitrary handlers thread-safe.
+The runtime owns authoritative effects independently of Process business results;
+invoked instructions also expose their outcome/evidence. Explicit fatal invariant
+defects escape operational translation, preserve observed persistence evidence,
+and latch failure. Accepted waiting Processes resume to unwind; they must not
+remain suspended after fatal shutdown. No cancellation, rollback, persistent
+receipt, replay or exactly-once guarantee is introduced.
 
 ### Disconnection and lifecycle
 
@@ -398,7 +364,7 @@ or request-specific errors are replicated. All connected paired sessions receive
 events, including the initiator. No subscriptions or coalescing are implemented.
 
 Managed Catalog callbacks enqueue events inside the publication boundary. Update
-compares authoritative content/notes/subtasks with submitted fields, so metadata-only
+compares authoritative content/notes/Checkboxes with submitted fields, so metadata-only
 edits need not trigger a full Load. Move preserves body content and invalidates both
 listings. Directory changes invalidate the kind's Root listing. Successful Refresh
 invalidates its scope including possibly changed loaded content; scanning metadata
@@ -480,12 +446,12 @@ connection monitor has been replaced by this event-driven integration.
 | IPC-03 | Implemented transport and Browser consumption; remaining UI/reconnection deferred | Paired Push/ACK, shared lifecycle notifications and Event Loop consumption are implemented, including Browser query invalidation. Read-only Viewer reloads are integrated; Editor reactions and reconnection remain unfinished; preserve request-specific error isolation. |
 | IPC-04 | Implemented worker/completion integration; reconnection deferred | Frontend Request Worker and Push Notification Worker ownership and completion events are implemented. Bounded reconnection and ordinary state initialization on a new connection remain deferred. Blocking methods run off the UI thread; the planned reconnect flow must not require a manual Refresh solely because of reconnecting. |
 | IPC-05 | Deferred Implementation | Durable Batch Recovery preparation before protected authoritative changes; revisit Batch/Recovery design. Acceptance does not require persistence. Frontend Draft Persistence remains separate in NR-Draft, extended in VR; see the [WP roadmap](../development/roadmap.md). |
-| IPC-06 | Implemented transport handoff and Browser application | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator with one sequential Mutation worker; ownership, conflict reservations and draining are integrated. Paired-session coverage, request-time event retention and serialized Browser completion/invalidation handling are implemented; read-only Viewer Loads/reloads are integrated; Editor integration remains unfinished. |
+| IPC-06 | Implemented transport handoff and Browser application | Concurrent Catalog queries and bounded authoritative Loads use RequestCoordinator; typed Process Reservations integrate ownership, conflicts and draining. A single write worker remains the current DF restriction while parallel writers are deferred. Paired-session coverage, request-time event retention and serialized Browser completion/invalidation handling are implemented; read-only Viewer Loads/reloads are integrated; Editor integration remains unfinished. |
 | IPC-07 | Open Design Decision | Request cancellation semantics need operation-specific safety rules. Ceasing to wait or disconnecting does not cancel accepted work. |
 | IPC-08 | Deferred Verification | Linux/Windows runtime, access controls, overlapped I/O cancellation and shutdown need native verification before claiming support for that platform is verified. Linux testing awaits an environment; Windows may be deferred to release preparation and omitted from the first release if not verified. |
 
 The existing MUT TODOs in [mutation contracts](mutations.md#traceable-follow-up-work)
-remain authoritative for RequestId/multiplexing, schema-versioning review after
+remain authoritative for RequestId/multiplexing, release compatibility review after
 Minimum TUI, receipts/cross-restart lookup, deduplication/idempotency, revision
 checking, Draft Recovery and compound-operation Recovery. Exactly-once execution,
 safe automatic replay and execution proof from MutationId alone are **Not

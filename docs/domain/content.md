@@ -7,6 +7,9 @@ are defined in [Records](records.md); [Ownership](ownership.md) owns Composition
 are separate from this conceptual specification. Examples below illustrate meaning,
 not a finalized parser, serialized schema or current execution interface.
 
+Command execution is defined once in the [Command System](../architecture/command-system.md).
+This document owns content meaning and business history, not a second executor.
+
 ## Relations and operations
 
 | Concept | Meaning |
@@ -14,7 +17,7 @@ not a finalized parser, serialized schema or current execution interface.
 | Ownership Relation | Persistent strong business relationship established by creation |
 | Ref | Ordinary reference to Folio data |
 | Link | External resource or address-oriented link |
-| Command | Request for a system-level operation |
+| Command | Instruction understood and executable by Folio; content is one representation |
 | Executed Domain Action | The operation that actually occurred |
 | Content Representation | Written expression of these concepts inside a Record |
 
@@ -22,6 +25,10 @@ Domain Action does not mean Navigation Action, ErrorAction or an execution callb
 Action History is not Navigation History, MutationId, Mutation Evidence, Recovery
 Journal or Git History. A Command can target other Records where operation, state,
 Privacy and authorization permit, regardless of the origin's ability to own them.
+
+For creation, Command and Ownership Relation are perspectives of one business
+fact, governed by [Owner Authority](ownership.md#ownership-authority). Pending creation and established ownership are resolved meanings of the same
+declaration, based on current/candidate content and authoritative state. A missing pending target does not by itself mean corruption.
 
 ## Execution and Action History
 
@@ -43,6 +50,42 @@ remain unchanged. Ordinary Refs and historical facts need not propagate every ch
 Do not indiscriminately propagate bodies, properties or timestamps. Auxiliary path
 maintenance has lower priority than identity-based resolution. Exact rules and
 compound consistency belong to the design register.
+
+## Drafts, Save and declaration resolution
+
+An Owned Record creation intent inserted while editing its prospective Owner
+belongs to the Owner Draft. Parsing, validation and previews do not create an
+authoritative Child. Discard does not require deleting a Child created as a side
+effect of drafting. Submit authoritative intent through the appropriate Save
+Process.
+
+Save business semantics can include parsing candidate content, resolving declarations,
+determining additional Commands/resources, obtaining a Reservation, revalidating
+state, executing coordinated authoritative changes and appropriate Catalog
+publication. This is conceptual sequencing, not prescribed file-write order.
+Storage-level Update/persistence must never trigger contained Commands via callbacks
+or hooks. The saving Process explicitly interprets and invokes them.
+
+| Resolved declaration state | Meaning |
+| --- | --- |
+| Creation not yet performed | Execute the applicable creation operation through the explicit saving Process |
+| Creation performed and Ownership valid | Established Ownership; no repeat creation |
+| Target exists but Ownership conflicts | Applicable error; existence alone does not prove successful creation/Ownership |
+| Established Child unexpectedly missing | Applicable inconsistency/error handling, never automatic recreation |
+
+Syntax alone does not establish which state applies. Resolve against relevant
+authoritative state, preserving [Owner Authority](ownership.md#ownership-authority),
+explicit Root, actual file existence and derived Catalog distinctions. Protect or
+revalidate relevant state before creation to prevent duplicates/conflicts. Ordinary
+parsing, loading, querying, checking, rebuilding, refreshing and synchronization
+never implicitly execute declarations. Declaration representation, Save instruction
+granularity, compound persistence order and Recovery remain scoped design work.
+
+The [DF Implementation Design](../development/plans/domain-foundation-design.md#8-resolution-invalid-structures-and-df-save-policy)
+records the implemented minimum declaration resolution/diagnostics and limited
+Save policy: unsupported pending creation returns NotApplied and retains the Draft.
+The minimum URI grammar uses the pinned Markdown parser; broader SC/SE syntax is not
+finalized.
 
 ## Structured information
 
@@ -110,3 +153,23 @@ mandatory confirmation policy follows from this concept. Analysis responsibility
 communication timing, intermediate state and Apply boundaries belong to the
 [editing decisions](../development/plans/domain-decisions.md#ownership-and-semantic-editing)
 and [Application plan](../development/plans/application.md#semantic-editing-design-boundary).
+
+## Folio-specific Semantic Parser
+
+A reusable shared Parser recognizes Folio-specific semantic expressions and returns
+their meaning in usable structured form, or appropriate typed Command IR where practical.
+It does not submit that IR. It is deterministic, side-effect-free,
+context-aware and source-aware, with stable diagnostic codes, exact UTF-8 byte
+source ranges and available target identity sufficient for later content operations
+and Semantic Editing. Callers may add the owning Record UUID and Body/Notes field
+without making the Parser depend on Catalog or runtime state. Parsing
+never executes Commands or mutates Records. Ownership is its first consumer,
+not its exclusive purpose; no disposable Ownership-only parser is required.
+
+Do not introduce a separate general semantic-interpretation layer solely for
+layering. The Parser depends on neither Backend-private Catalog/Repository nor
+runtime mechanisms. DF implements it in a shared content module under `lib/` and
+uses the reviewed, pinned cmark adapter for Markdown recognition. Extend recognized
+semantics incrementally rather than requiring every future grammar or Command at once.
+Application, Storage and Maintenance boundaries retain the structured diagnostic;
+they do not reduce it to a count or forward the raw Record content.

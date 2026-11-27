@@ -1,8 +1,10 @@
 add_executable(folio_core_tests
+  core/ownership_test.cpp
+  core/semantic_parser_test.cpp
   core/core_smoke_test.cpp
   core/core_types_test.cpp
   core/log_test.cpp
-  core/memo_test.cpp
+  core/document_test.cpp
   core/todo_test.cpp
 )
 target_compile_features(folio_core_tests PRIVATE cxx_std_20)
@@ -85,7 +87,7 @@ target_link_libraries(folio_backend_child PRIVATE folio_frontend folio_backend)
 if(MINGW)
   target_link_options(folio_backend_child PRIVATE -municode)
 endif()
-add_executable(folio_application_tests application/frontend_time_test.cpp application/column_layout_test.cpp application/record_viewer_test.cpp application/frontend_query_test.cpp application/push_codec_test.cpp application/catalog_maintenance_test.cpp application/concurrent_execution_test.cpp application/runtime_test.cpp application/mutation_orchestrator_test.cpp application/message_transport_test.cpp application/mutation_codec_test.cpp application/mutation_contract_test.cpp application/access_codec_test.cpp application/metadata_access_test.cpp application/metadata_access_integration_test.cpp application/logging_test.cpp application/configuration_test.cpp application/backend_states_test.cpp application/backend_lifecycle_test.cpp application/process_test.cpp application/backend_test.cpp)
+add_executable(folio_application_tests application/process_runtime_test.cpp application/command_ir_test.cpp application/frontend_time_test.cpp application/column_layout_test.cpp application/record_viewer_test.cpp application/frontend_query_test.cpp application/push_codec_test.cpp application/catalog_maintenance_test.cpp application/concurrent_execution_test.cpp application/runtime_test.cpp application/mutation_orchestrator_test.cpp application/message_transport_test.cpp application/mutation_codec_test.cpp application/mutation_contract_test.cpp application/access_codec_test.cpp application/metadata_access_test.cpp application/metadata_access_integration_test.cpp application/logging_test.cpp application/configuration_test.cpp application/backend_states_test.cpp application/backend_lifecycle_test.cpp application/process_test.cpp application/backend_test.cpp)
 target_include_directories(folio_application_tests PRIVATE
   "${PROJECT_SOURCE_DIR}/server/include" "${PROJECT_SOURCE_DIR}/app/include"
   "${PROJECT_SOURCE_DIR}/lib/src")

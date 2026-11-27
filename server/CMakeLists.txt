@@ -4,6 +4,7 @@ add_library(folio_backend STATIC
   src/operations/catalog_maintenance.cpp
   src/operations/access_orchestrator.cpp
   src/operations/mutation_orchestrator.cpp
+  src/operations/record_processes.cpp
   src/execution/execution_pool.cpp
   src/execution/request_coordinator.cpp
   src/runtime/fatal_error_reporter.cpp

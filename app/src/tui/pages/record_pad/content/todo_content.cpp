@@ -22,16 +22,16 @@ void TodoContent::show(const core::Todo::Snapshot& snapshot) {
                    return application::time::local_timestamp_text(date.timestamp).value_or("—");
                },
                *snapshot.due_date);
-  const auto completed = std::count_if(snapshot.subtasks.begin(), snapshot.subtasks.end(),
+  const auto completed = std::count_if(snapshot.checkboxes.begin(), snapshot.checkboxes.end(),
                                        [](const auto& task) { return task.completed; });
   completion_ =
-      std::to_string(completed) + " / " + std::to_string(snapshot.subtasks.size()) + " completed";
+      std::to_string(completed) + " / " + std::to_string(snapshot.checkboxes.size()) + " completed";
   std::string main;
-  for (const auto& task : snapshot.subtasks)
+  for (const auto& task : snapshot.checkboxes)
     main += std::string(task.completed ? "[x] " : "[ ] ") + task.content + "\n";
-  if (snapshot.subtasks.empty()) main = "No subtasks.\n";
+  if (snapshot.checkboxes.empty()) main = "No checkboxes.\n";
   main += "\nNOTES\n\n" + snapshot.notes;
-  RecordText::source(snapshot.title, std::move(main));
+  RecordText::source(snapshot.common.title, std::move(main));
 }
 ftxui::Element TodoContent::OnRender() {
   using namespace ftxui;

@@ -15,12 +15,14 @@
 namespace folio::core::storage {
 struct MetadataCatalog::State {
   immer::map<std::string, immer::box<LogMetadata>> logs_;
-  immer::map<std::string, immer::box<MemoMetadata>> memos_;
+  immer::map<std::string, immer::box<DocumentMetadata>> documents_;
   immer::map<std::string, immer::box<TodoMetadata>> todos_;
   immer::map<std::string, immer::box<DirectoryMetadata>> directories_;
   immer::map<std::filesystem::path, std::string> locators_;
-  immer::set<std::string> log_roots_, memo_roots_, todo_roots_;
+  immer::set<std::string> log_roots_, document_roots_, todo_roots_;
   immer::map<std::string, immer::set<std::string>> directory_members_;
+  immer::map<std::string, std::optional<Id>> owners;
+  immer::map<std::string, immer::box<std::vector<Id>>> children;
 };
 
 MetadataCatalog::MetadataCatalog() : state_(std::make_shared<const State>()) {}
@@ -44,35 +46,42 @@ bool equal(const std::optional<core::DueDate>& a, const std::optional<core::DueD
     return equal(*date, std::get<core::DateContext>(*b));
   return equal(std::get<core::TimestampContext>(*a), std::get<core::TimestampContext>(*b));
 }
-template <class T> bool common_equal(const T& a, const T& b) {
-  return a.metadata.id == b.metadata.id && a.relative_path == b.relative_path &&
-         a.read_only == b.read_only && a.metadata.privacy == b.metadata.privacy &&
+template <class T> bool common_equal(const T& a, const T& b, bool revision = true) {
+  return (!revision || a.revision == b.revision) && a.metadata.id == b.metadata.id &&
+         a.relative_path == b.relative_path && a.read_only == b.read_only &&
+         a.semantic_valid == b.semantic_valid && a.ownership.size() == b.ownership.size() &&
+         std::equal(a.ownership.begin(), a.ownership.end(), b.ownership.begin(),
+                    [](const auto& x, const auto& y) {
+                      return x.target == y.target && x.type == y.type && x.source == y.source;
+                    }) &&
+         a.metadata.privacy == b.metadata.privacy &&
          equal(a.metadata.created, b.metadata.created) &&
-         equal(a.metadata.modified, b.metadata.modified) && a.metadata.title == b.metadata.title;
+         equal(a.metadata.modified, b.metadata.modified) && a.metadata.title == b.metadata.title &&
+         a.metadata.root_owned == b.metadata.root_owned;
 }
-bool equal(const RecordMetadata& a, const RecordMetadata& b) {
+bool equal(const RecordMetadata& a, const RecordMetadata& b, bool revision = true) {
   if (a.index() != b.index()) return false;
   if (const auto* x = std::get_if<LogMetadata>(&a)) {
     const auto& y = std::get<LogMetadata>(b);
-    return common_equal(*x, y) && x->metadata.tags == y.metadata.tags &&
+    return common_equal(*x, y, revision) && x->metadata.tags == y.metadata.tags &&
            equal(x->metadata.log_date, y.metadata.log_date);
   }
-  if (const auto* x = std::get_if<MemoMetadata>(&a)) {
-    const auto& y = std::get<MemoMetadata>(b);
-    return common_equal(*x, y) && x->metadata.tags == y.metadata.tags &&
+  if (const auto* x = std::get_if<DocumentMetadata>(&a)) {
+    const auto& y = std::get<DocumentMetadata>(b);
+    return common_equal(*x, y, revision) && x->metadata.tags == y.metadata.tags &&
            x->metadata.directory_id == y.metadata.directory_id;
   }
   const auto& x = std::get<TodoMetadata>(a);
   const auto& y = std::get<TodoMetadata>(b);
-  return common_equal(x, y) && x.metadata.status == y.metadata.status &&
+  return common_equal(x, y, revision) && x.metadata.status == y.metadata.status &&
          x.metadata.priority == y.metadata.priority &&
          equal(x.metadata.due_date, y.metadata.due_date) &&
-         x.metadata.directory_id == y.metadata.directory_id;
+         x.metadata.directory_id == y.metadata.directory_id && x.metadata.tags == y.metadata.tags;
 }
-bool equal(const DirectoryMetadata& a, const DirectoryMetadata& b) {
+bool equal(const DirectoryMetadata& a, const DirectoryMetadata& b, bool revision = true) {
   return a.metadata.id == b.metadata.id && a.metadata.kind == b.metadata.kind &&
          a.relative_path == b.relative_path && a.read_only == b.read_only &&
-         a.metadata.name == b.metadata.name;
+         a.metadata.name == b.metadata.name && (!revision || a.revision == b.revision);
 }
 
 bool valid_utf8(std::string_view text) {
@@ -125,7 +134,7 @@ bool valid_privacy(Privacy p) {
   return p == Privacy::Normal || p == Privacy::Protected || p == Privacy::Hidden;
 }
 bool valid_kind(DirectoryKind k) {
-  return k == DirectoryKind::Memo || k == DirectoryKind::Todo;
+  return k == DirectoryKind::Document || k == DirectoryKind::Todo;
 }
 bool valid_status(TodoStatus s) {
   return s == TodoStatus::Pending || s == TodoStatus::Completed;
@@ -190,6 +199,8 @@ bool valid_entry(const RecordMetadata& e) {
   return std::visit(
       [](const auto& value) {
         using T = std::decay_t<decltype(value)>;
+        for (const auto& tag : value.metadata.tags)
+          if (!valid_utf8(tag.value)) return false;
         if constexpr (std::is_same_v<T, TodoMetadata>) {
           if (!valid_status(value.metadata.status) || !valid_priority(value.metadata.priority))
             return false;
@@ -290,9 +301,10 @@ int compare_key(const RecordMetadata& a, const RecordMetadata& b, MetadataSort s
 
 template <class T> bool matches(const T& e, const RecordQuery& q) {
   constexpr bool log = std::is_same_v<T, LogMetadata>;
-  constexpr bool memo = std::is_same_v<T, MemoMetadata>;
+  constexpr bool document = std::is_same_v<T, DocumentMetadata>;
   constexpr bool todo = std::is_same_v<T, TodoMetadata>;
-  constexpr RecordType type = log ? RecordType::Log : (memo ? RecordType::Memo : RecordType::Todo);
+  constexpr RecordType type =
+      log ? RecordType::Log : (document ? RecordType::Document : RecordType::Todo);
   if (q.type && *q.type != type) return false;
   if (q.directory) {
     if constexpr (log) {
@@ -306,11 +318,9 @@ template <class T> bool matches(const T& e, const RecordQuery& q) {
       !in_range(e.metadata.modified.timestamp, q.modified))
     return false;
   if (q.tag) {
-    if constexpr (todo)
-      return false;
-    else if (!std::any_of(e.metadata.tags.begin(), e.metadata.tags.end(), [&](const Tag& tag) {
-               return contains_ascii_folded(tag.value, q.tag->value);
-             }))
+    if (!std::any_of(e.metadata.tags.begin(), e.metadata.tags.end(), [&](const Tag& tag) {
+          return contains_ascii_folded(tag.value, q.tag->value);
+        }))
       return false;
   }
   if (q.log_date.from || q.log_date.through) {
@@ -351,8 +361,8 @@ RecordType record_type(const RecordMetadata& metadata) noexcept {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, LogMetadata>)
           return RecordType::Log;
-        else if constexpr (std::is_same_v<T, MemoMetadata>)
-          return RecordType::Memo;
+        else if constexpr (std::is_same_v<T, DocumentMetadata>)
+          return RecordType::Document;
         else
           return RecordType::Todo;
       },
@@ -360,29 +370,82 @@ RecordType record_type(const RecordMetadata& metadata) noexcept {
 }
 
 RecordMetadata metadata_from(const Log::Snapshot& s, std::filesystem::path path) {
-  return LogMetadata{
-      core::LogMetadata{s.id, s.privacy, s.created, s.modified, s.title, s.tags, s.log_date},
-      std::move(path)};
+  auto parsed = content::parse(s.content);
+  const bool semantic_valid = parsed.diagnostics.empty();
+  auto diagnostic = semantic_valid
+                        ? std::nullopt
+                        : std::optional<content::Diagnostic>{std::move(parsed.diagnostics.front())};
+  return LogMetadata{core::LogMetadata{s.common.id, s.common.privacy, s.common.created,
+                                       s.common.modified, s.common.title, s.common.tags, s.log_date,
+                                       s.common.root_owned},
+                     std::move(path),
+                     false,
+                     std::move(parsed.ownership),
+                     semantic_valid,
+                     std::nullopt,
+                     std::move(diagnostic)};
 }
-RecordMetadata metadata_from(const Memo::Snapshot& s, std::filesystem::path path) {
-  return MemoMetadata{
-      core::MemoMetadata{s.id, s.privacy, s.created, s.modified, s.title, s.tags, s.directory_id},
-      std::move(path)};
+RecordMetadata metadata_from(const Document::Snapshot& s, std::filesystem::path path) {
+  auto parsed = content::parse(s.content);
+  const bool semantic_valid = parsed.diagnostics.empty();
+  auto diagnostic = semantic_valid
+                        ? std::nullopt
+                        : std::optional<content::Diagnostic>{std::move(parsed.diagnostics.front())};
+  return DocumentMetadata{core::DocumentMetadata{s.common.id, s.common.privacy, s.common.created,
+                                                 s.common.modified, s.common.title, s.common.tags,
+                                                 s.directory_id, s.common.root_owned},
+                          std::move(path),
+                          false,
+                          std::move(parsed.ownership),
+                          semantic_valid,
+                          std::nullopt,
+                          std::move(diagnostic)};
 }
 RecordMetadata metadata_from(const Todo::Snapshot& s, std::filesystem::path path) {
-  return TodoMetadata{core::TodoMetadata{s.id, s.privacy, s.created, s.modified, s.title, s.status,
-                                         s.priority, s.due_date, s.directory_id},
-                      std::move(path)};
+  auto parsed = content::parse(s.notes);
+  const bool semantic_valid = parsed.diagnostics.empty();
+  auto diagnostic = semantic_valid
+                        ? std::nullopt
+                        : std::optional<content::Diagnostic>{std::move(parsed.diagnostics.front())};
+  return TodoMetadata{core::TodoMetadata{s.common.id, s.common.privacy, s.common.created,
+                                         s.common.modified, s.common.title, s.status, s.priority,
+                                         s.due_date, s.directory_id, s.common.tags,
+                                         s.common.root_owned},
+                      std::move(path),
+                      false,
+                      std::move(parsed.ownership),
+                      semantic_valid,
+                      std::nullopt,
+                      std::move(diagnostic)};
 }
 DirectoryMetadata metadata_from(const Directory::Snapshot& s, std::filesystem::path path) {
   return DirectoryMetadata{core::DirectoryMetadata{s.id, s.kind, s.name}, std::move(path)};
 }
 
 bool metadata_matches(const RecordMetadata& left, const RecordMetadata& right) {
-  return equal(left, right);
+  return equal(left, right, false);
 }
 
 core::Result<std::monostate, StorageError> validate_metadata(const RecordMetadata& metadata) {
+  if (std::visit([](const auto& item) { return !item.semantic_valid; }, metadata)) {
+    auto problem = failure(StorageErrorCode::InvalidMetadata, entry_path(metadata),
+                           "Invalid Folio ownership syntax");
+    if (auto* error = std::get_if<StorageError>(&problem)) {
+      std::visit(
+          [&](const auto& item) {
+            using T = std::decay_t<decltype(item.metadata)>;
+            if (!item.semantic_diagnostic) return;
+            const auto field = std::is_same_v<T, core::TodoMetadata>
+                                   ? application::ContentField::Notes
+                                   : application::ContentField::Body;
+            error->content_diagnostic = application::ContentDiagnostic{
+                item.metadata.id, field, item.semantic_diagnostic->code,
+                item.semantic_diagnostic->source, item.semantic_diagnostic->target};
+          },
+          metadata);
+    }
+    return problem;
+  }
   if (!valid_entry(metadata))
     return failure(StorageErrorCode::InvalidMetadata, entry_path(metadata),
                    "Invalid entry metadata");
@@ -404,35 +467,47 @@ MetadataCatalogView::MetadataCatalogView(std::shared_ptr<const MetadataCatalog::
     : state_(std::move(state)) {}
 
 template <class Change>
-core::Result<std::monostate, StorageError> MetadataCatalog::change(Change&& apply) {
+core::Result<std::monostate, StorageError> MetadataCatalog::change(Change&& apply,
+                                                                   std::optional<Id> record) {
   auto next = std::make_shared<State>(*state_);
   MetadataCatalog candidate = *this;
   candidate.state_ = next;
   candidate.unpersisted_ = false;
   auto result = apply(candidate, *next);
-  if (std::holds_alternative<std::monostate>(result) && candidate.unpersisted_) {
+  if (std::holds_alternative<std::monostate>(result)) {
+    if (record && candidate.unpersisted_) {
+      auto ownership = candidate.reconcile_ownership(*next, *this, record);
+      if (auto* problem = std::get_if<StorageError>(&ownership)) return *problem;
+    }
     state_ = std::move(next);
-    unpersisted_ = true;
+    // Revision-only changes update the transient response cache, not Index dirtiness.
+    unpersisted_ = unpersisted_ || candidate.unpersisted_;
   }
   return result;
 }
 
 core::Result<std::monostate, StorageError> MetadataCatalog::insert_record(RecordMetadata metadata) {
-  return change([&](MetadataCatalog& candidate, State& next) {
-    return candidate.insert_record_candidate(next, std::move(metadata));
-  });
+  const auto id = std::visit([](const auto& value) { return value.metadata.id; }, metadata);
+  return change(
+      [&](MetadataCatalog& candidate, State& next) {
+        return candidate.insert_record_candidate(next, std::move(metadata));
+      },
+      id);
 }
 
 core::Result<std::monostate, StorageError> MetadataCatalog::update_record(RecordMetadata metadata) {
-  return change([&](MetadataCatalog& candidate, State& next) {
-    return candidate.update_record_candidate(next, std::move(metadata));
-  });
+  const auto id = std::visit([](const auto& value) { return value.metadata.id; }, metadata);
+  return change(
+      [&](MetadataCatalog& candidate, State& next) {
+        return candidate.update_record_candidate(next, std::move(metadata));
+      },
+      id);
 }
 
 core::Result<std::monostate, StorageError> MetadataCatalog::remove_record(const Id& id) {
-  return change([&](MetadataCatalog& candidate, State& next) {
-    return candidate.remove_record_candidate(next, id);
-  });
+  return change([&](MetadataCatalog& candidate,
+                    State& next) { return candidate.remove_record_candidate(next, id); },
+                id);
 }
 
 core::Result<std::monostate, StorageError>
@@ -478,9 +553,9 @@ void MetadataCatalog::change_members(State& next, RecordType type, std::optional
     next.directory_members_ =
         std::move(next.directory_members_).set(id, change(next.directory_members_.at(id)));
   } else {
-    auto& members = type == RecordType::Log    ? next.log_roots_
-                    : type == RecordType::Memo ? next.memo_roots_
-                                               : next.todo_roots_;
+    auto& members = type == RecordType::Log        ? next.log_roots_
+                    : type == RecordType::Document ? next.document_roots_
+                                                   : next.todo_roots_;
     members = change(std::move(members));
   }
 }
@@ -488,7 +563,7 @@ void MetadataCatalog::change_members(State& next, RecordType type, std::optional
 ::folio::core::Result<std::monostate, StorageError>
 MetadataCatalog::insert_record_candidate(State& next, RecordMetadata m) {
   auto& logs_ = next.logs_;
-  auto& memos_ = next.memos_;
+  auto& documents_ = next.documents_;
   auto& todos_ = next.todos_;
   auto& directories_ = next.directories_;
 
@@ -504,7 +579,7 @@ MetadataCatalog::insert_record_candidate(State& next, RecordMetadata m) {
   const auto directory_id = entry_directory(m);
   if (directory_id) {
     const auto found = read_view().find_directory(*directory_id);
-    const auto kind = type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo;
+    const auto kind = type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo;
     if (!found || found->metadata.kind != kind)
       return failure(StorageErrorCode::InvalidMetadata, entry_path(m),
                      "Missing or wrong-kind Directory");
@@ -517,8 +592,8 @@ MetadataCatalog::insert_record_candidate(State& next, RecordMetadata m) {
           using T = std::decay_t<decltype(value)>;
           if constexpr (std::is_same_v<T, LogMetadata>)
             logs_ = std::move(logs_).set(key, immer::box<T>{std::move(value)});
-          else if constexpr (std::is_same_v<T, MemoMetadata>)
-            memos_ = std::move(memos_).set(key, immer::box<T>{std::move(value)});
+          else if constexpr (std::is_same_v<T, DocumentMetadata>)
+            documents_ = std::move(documents_).set(key, immer::box<T>{std::move(value)});
           else
             todos_ = std::move(todos_).set(key, immer::box<T>{std::move(value)});
         },
@@ -531,7 +606,7 @@ MetadataCatalog::insert_record_candidate(State& next, RecordMetadata m) {
 ::folio::core::Result<std::monostate, StorageError>
 MetadataCatalog::update_record_candidate(State& next, RecordMetadata m) {
   auto& logs_ = next.logs_;
-  auto& memos_ = next.memos_;
+  auto& documents_ = next.documents_;
   auto& todos_ = next.todos_;
   auto& directories_ = next.directories_;
 
@@ -551,12 +626,13 @@ MetadataCatalog::update_record_candidate(State& next, RecordMetadata m) {
   const auto new_directory = entry_directory(m);
   if (new_directory) {
     const auto found = read_view().find_directory(*new_directory);
-    const auto kind = type == RecordType::Memo ? DirectoryKind::Memo : DirectoryKind::Todo;
+    const auto kind = type == RecordType::Document ? DirectoryKind::Document : DirectoryKind::Todo;
     if (!found || found->metadata.kind != kind)
       return failure(StorageErrorCode::InvalidMetadata, entry_path(m),
                      "Missing or wrong-kind Directory");
   }
   if (equal(*existing, m)) return std::monostate{};
+  const bool projection_changed = !equal(*existing, m, false);
   next.locators_ = std::move(next.locators_).erase(entry_path(*existing)).set(entry_path(m), key);
   if (new_directory != old_directory) {
     change_members(next, type, old_directory, key, false);
@@ -567,20 +643,20 @@ MetadataCatalog::update_record_candidate(State& next, RecordMetadata m) {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, LogMetadata>)
           logs_ = std::move(logs_).set(key, immer::box<T>{std::move(value)});
-        else if constexpr (std::is_same_v<T, MemoMetadata>)
-          memos_ = std::move(memos_).set(key, immer::box<T>{std::move(value)});
+        else if constexpr (std::is_same_v<T, DocumentMetadata>)
+          documents_ = std::move(documents_).set(key, immer::box<T>{std::move(value)});
         else
           todos_ = std::move(todos_).set(key, immer::box<T>{std::move(value)});
       },
       m);
-  unpersisted_ = true;
+  unpersisted_ = projection_changed;
   return std::monostate{};
 }
 
 ::folio::core::Result<std::monostate, StorageError>
 MetadataCatalog::remove_record_candidate(State& next, const Id& id) {
   auto& logs_ = next.logs_;
-  auto& memos_ = next.memos_;
+  auto& documents_ = next.documents_;
   auto& todos_ = next.todos_;
 
   const auto key = id.to_string();
@@ -593,8 +669,8 @@ MetadataCatalog::remove_record_candidate(State& next, const Id& id) {
   case RecordType::Log:
     logs_ = std::move(logs_).erase(key);
     break;
-  case RecordType::Memo:
-    memos_ = std::move(memos_).erase(key);
+  case RecordType::Document:
+    documents_ = std::move(documents_).erase(key);
     break;
   case RecordType::Todo:
     todos_ = std::move(todos_).erase(key);
@@ -639,9 +715,10 @@ MetadataCatalog::update_directory_candidate(State& next, DirectoryMetadata m) {
   if (locator_occupied(m.relative_path, m.metadata.id))
     return failure(StorageErrorCode::InvalidMetadata, m.relative_path, "Locator already occupied");
   if (equal(**it, m)) return std::monostate{};
+  const bool projection_changed = !equal(**it, m, false);
   next.locators_ = std::move(next.locators_).erase((**it).relative_path).set(m.relative_path, key);
   directories_ = std::move(directories_).set(key, immer::box<DirectoryMetadata>{std::move(m)});
-  unpersisted_ = true;
+  unpersisted_ = projection_changed;
   return std::monostate{};
 }
 
@@ -664,7 +741,7 @@ MetadataCatalog::remove_directory_candidate(State& next, const Id& id) {
 }
 
 ::folio::core::Result<std::monostate, StorageError>
-MetadataCatalog::rebuild(std::vector<LogMetadata> logs, std::vector<MemoMetadata> memos,
+MetadataCatalog::rebuild(std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
                          std::vector<TodoMetadata> todos,
                          std::vector<DirectoryMetadata> directories) {
   MetadataCatalog candidate;
@@ -685,34 +762,127 @@ MetadataCatalog::rebuild(std::vector<LogMetadata> logs, std::vector<MemoMetadata
   };
   auto inserted = insert_records(logs);
   if (const auto* problem = std::get_if<StorageError>(&inserted)) return *problem;
-  inserted = insert_records(memos);
+  inserted = insert_records(documents);
   if (const auto* problem = std::get_if<StorageError>(&inserted)) return *problem;
   inserted = insert_records(todos);
   if (const auto* problem = std::get_if<StorageError>(&inserted)) return *problem;
   candidate.unpersisted_ = true;
+  auto ownership = candidate.reconcile_ownership(*next, *this, {});
+  if (auto* problem = std::get_if<StorageError>(&ownership)) return *problem;
   static_assert(std::is_nothrow_swappable_v<MetadataCatalog>);
   std::swap(*this, candidate);
   return std::monostate{};
 }
 
+core::Result<std::monostate, StorageError>
+MetadataCatalog::reconcile_ownership(State& next, const MetadataCatalog& previous,
+                                     std::optional<Id> changed) {
+  if (changed) {
+    const auto old = previous.read_view().find_record(*changed);
+    const auto now = read_view().find_record(*changed);
+    auto root = [](const auto& record) {
+      return std::visit([](const auto& item) { return item.metadata.root_owned; }, record);
+    };
+    auto declarations = [](const auto& record) {
+      return std::visit([](const auto& item) { return item.ownership; }, record);
+    };
+    if (now && old && root(*now) == root(*old)) {
+      auto a = declarations(*old), b = declarations(*now);
+      const auto less = [](const auto& x, const auto& y) {
+        return x.target.to_string() < y.target.to_string();
+      };
+      std::sort(a.begin(), a.end(), less);
+      std::sort(b.begin(), b.end(), less);
+      if (a.size() == b.size() &&
+          std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
+            return x.target == y.target && x.type == y.type;
+          }))
+        return std::monostate{};
+    }
+    if (now && !old && root(*now) && declarations(*now).empty()) {
+      next.owners = std::move(next.owners).set(changed->to_string(), std::nullopt);
+      return std::monostate{};
+    }
+    if (!now && old && root(*old) && declarations(*old).empty() &&
+        previous.read_view().children(*changed).empty()) {
+      next.owners = std::move(next.owners).erase(changed->to_string());
+      return std::monostate{};
+    }
+  }
+  std::vector<OwnershipRecord> records;
+  for (const auto& value : read_view().query()) {
+    std::visit(
+        [&](const auto& item) {
+          using T = std::decay_t<decltype(item)>;
+          constexpr auto type = std::is_same_v<T, LogMetadata>        ? CompositionType::Log
+                                : std::is_same_v<T, DocumentMetadata> ? CompositionType::Document
+                                                                      : CompositionType::Todo;
+          records.push_back({item.metadata.id, type, item.metadata.root_owned, item.ownership});
+        },
+        value);
+  }
+  auto validated = validate_ownership(records);
+  if (auto* errors = std::get_if<std::vector<OwnershipDiagnostic>>(&validated)) {
+    auto problem =
+        failure(StorageErrorCode::InvalidMetadata, {}, "Invalid authoritative Ownership tree");
+    if (auto* error = std::get_if<StorageError>(&problem))
+      error->ownership_diagnostics = application::ownership_diagnostics(records, *errors);
+    return problem;
+  }
+  const auto& graph = std::get<OwnershipGraph>(validated);
+  next.owners = {};
+  next.children = {};
+  for (const auto& record : records) {
+    next.owners = std::move(next.owners).set(record.id.to_string(), graph.owner(record.id));
+    auto children = graph.children(record.id);
+    if (!children.empty())
+      next.children =
+          std::move(next.children)
+              .set(record.id.to_string(), immer::box<std::vector<Id>>{std::move(children)});
+  }
+  return std::monostate{};
+}
+std::optional<Id> MetadataCatalogView::owner(const Id& id) const {
+  const auto* found = state_->owners.find(id.to_string());
+  return found ? *found : std::nullopt;
+}
+std::vector<Id> MetadataCatalogView::children(const Id& id) const {
+  const auto* found = state_->children.find(id.to_string());
+  return found ? **found : std::vector<Id>{};
+}
+std::vector<Id> MetadataCatalogView::ancestors(const Id& id) const {
+  std::vector<Id> result;
+  for (auto next = owner(id); next; next = owner(*next))
+    result.push_back(*next);
+  return result;
+}
+std::vector<Id> MetadataCatalogView::descendants(const Id& id) const {
+  auto result = children(id);
+  for (std::size_t i = 0; i < result.size(); ++i) {
+    auto next = children(result[i]);
+    result.insert(result.end(), next.begin(), next.end());
+  }
+  return result;
+}
+
 bool MetadataCatalogView::contains_entry(const Id& id) const {
   const auto& logs_ = state_->logs_;
-  const auto& memos_ = state_->memos_;
+  const auto& documents_ = state_->documents_;
   const auto& todos_ = state_->todos_;
   const auto& directories_ = state_->directories_;
 
   const auto key = id.to_string();
-  return logs_.count(key) || memos_.count(key) || todos_.count(key) || directories_.count(key);
+  return logs_.count(key) || documents_.count(key) || todos_.count(key) || directories_.count(key);
 }
 
 std::optional<RecordMetadata> MetadataCatalogView::find_record(const Id& id) const {
   const auto& logs_ = state_->logs_;
-  const auto& memos_ = state_->memos_;
+  const auto& documents_ = state_->documents_;
   const auto& todos_ = state_->todos_;
 
   const auto key = id.to_string();
   if (const auto* it = logs_.find(key)) return RecordMetadata{**it};
-  if (const auto* it = memos_.find(key)) return RecordMetadata{**it};
+  if (const auto* it = documents_.find(key)) return RecordMetadata{**it};
   if (const auto* it = todos_.find(key)) return RecordMetadata{**it};
   return std::nullopt;
 }
@@ -730,8 +900,8 @@ std::size_t MetadataCatalogView::record_count(RecordType type, std::optional<Id>
   switch (type) {
   case RecordType::Log:
     return state_->log_roots_.size();
-  case RecordType::Memo:
-    return state_->memo_roots_.size();
+  case RecordType::Document:
+    return state_->document_roots_.size();
   case RecordType::Todo:
     return state_->todo_roots_.size();
   }
@@ -744,11 +914,11 @@ std::size_t MetadataCatalogView::directory_count(DirectoryKind kind) const {
 
 RootListing MetadataCatalogView::list_root(RecordType module) const {
   const auto& logs_ = state_->logs_;
-  const auto& memos_ = state_->memos_;
+  const auto& documents_ = state_->documents_;
   const auto& todos_ = state_->todos_;
   const auto& directories_ = state_->directories_;
   const auto& log_roots_ = state_->log_roots_;
-  const auto& memo_roots_ = state_->memo_roots_;
+  const auto& document_roots_ = state_->document_roots_;
   const auto& todo_roots_ = state_->todo_roots_;
 
   RootListing out;
@@ -757,9 +927,9 @@ RootListing MetadataCatalogView::list_root(RecordType module) const {
     for (const auto& key : log_roots_)
       out.records.emplace_back(*logs_.at(key));
     break;
-  case RecordType::Memo:
-    for (const auto& key : memo_roots_)
-      out.records.emplace_back(*memos_.at(key));
+  case RecordType::Document:
+    for (const auto& key : document_roots_)
+      out.records.emplace_back(*documents_.at(key));
     break;
   case RecordType::Todo:
     for (const auto& key : todo_roots_)
@@ -767,7 +937,7 @@ RootListing MetadataCatalogView::list_root(RecordType module) const {
     break;
   }
   for (const auto& [key, d] : directories_)
-    if ((module == RecordType::Memo && d->metadata.kind == DirectoryKind::Memo) ||
+    if ((module == RecordType::Document && d->metadata.kind == DirectoryKind::Document) ||
         (module == RecordType::Todo && d->metadata.kind == DirectoryKind::Todo))
       out.directories.push_back(*d);
   sort_metadata_ids(out.records);
@@ -776,7 +946,7 @@ RootListing MetadataCatalogView::list_root(RecordType module) const {
 }
 ::folio::core::Result<std::vector<RecordMetadata>, StorageError>
 MetadataCatalogView::list_directory(DirectoryKind kind, const Id& id) const {
-  const auto& memos_ = state_->memos_;
+  const auto& documents_ = state_->documents_;
   const auto& todos_ = state_->todos_;
   const auto& directory_members_ = state_->directory_members_;
 
@@ -786,9 +956,9 @@ MetadataCatalogView::list_directory(DirectoryKind kind, const Id& id) const {
         StorageErrorCode::MetadataNotFound, {}, "Directory UUID not found in module", {}, false};
   std::vector<RecordMetadata> out;
   const auto& members = directory_members_.at(id.to_string());
-  if (kind == DirectoryKind::Memo) {
+  if (kind == DirectoryKind::Document) {
     for (const auto& key : members)
-      out.emplace_back(*memos_.at(key));
+      out.emplace_back(*documents_.at(key));
   } else if (kind == DirectoryKind::Todo) {
     for (const auto& key : members)
       out.emplace_back(*todos_.at(key));
@@ -807,10 +977,10 @@ std::vector<DirectoryMetadata> MetadataCatalogView::list_directories(DirectoryKi
 }
 std::vector<RecordMetadata> MetadataCatalogView::query(const RecordQuery& q) const {
   const auto& logs_ = state_->logs_;
-  const auto& memos_ = state_->memos_;
+  const auto& documents_ = state_->documents_;
   const auto& todos_ = state_->todos_;
   const auto& log_roots_ = state_->log_roots_;
-  const auto& memo_roots_ = state_->memo_roots_;
+  const auto& document_roots_ = state_->document_roots_;
   const auto& todo_roots_ = state_->todo_roots_;
   const auto& directory_members_ = state_->directory_members_;
 
@@ -826,7 +996,7 @@ std::vector<RecordMetadata> MetadataCatalogView::query(const RecordQuery& q) con
       const auto d = find_directory(**q.directory);
       if (!d) return out;
       constrained_type =
-          d->metadata.kind == DirectoryKind::Memo ? RecordType::Memo : RecordType::Todo;
+          d->metadata.kind == DirectoryKind::Document ? RecordType::Document : RecordType::Todo;
       members = &directory_members_.at(d->metadata.id.to_string());
     }
     if (!constrained_type && (!q.type || *q.type == RecordType::Log)) {
@@ -835,11 +1005,11 @@ std::vector<RecordMetadata> MetadataCatalogView::query(const RecordQuery& q) con
         if (matches(e, q)) out.emplace_back(e);
       }
     }
-    if ((!constrained_type || *constrained_type == RecordType::Memo) &&
-        (!q.type || *q.type == RecordType::Memo)) {
-      const auto& ids = members ? *members : memo_roots_;
+    if ((!constrained_type || *constrained_type == RecordType::Document) &&
+        (!q.type || *q.type == RecordType::Document)) {
+      const auto& ids = members ? *members : document_roots_;
       for (const auto& key : ids) {
-        const auto& e = *memos_.at(key);
+        const auto& e = *documents_.at(key);
         if (matches(e, q)) out.emplace_back(e);
       }
     }
@@ -853,7 +1023,7 @@ std::vector<RecordMetadata> MetadataCatalogView::query(const RecordQuery& q) con
     }
   } else {
     if (!q.type || *q.type == RecordType::Log) append_matching(logs_);
-    if (!q.type || *q.type == RecordType::Memo) append_matching(memos_);
+    if (!q.type || *q.type == RecordType::Document) append_matching(documents_);
     if (!q.type || *q.type == RecordType::Todo) append_matching(todos_);
   }
   std::sort(out.begin(), out.end(), [&](const RecordMetadata& a, const RecordMetadata& b) {

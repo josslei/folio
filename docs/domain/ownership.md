@@ -1,7 +1,11 @@
 # Ownership and Composition
 
-Ownership is a persistent business Relation. Creation is an operation that
-establishes Owner; there is no separate creation-context authority. All Records
+**Declaration of Ownership is the Declaration of Existence.** Ownership is not an
+ordinary relationship attached to two independently created Records. Command and
+Relationship are perspectives of the same business fact: an Owner creates a Record,
+and the created Record belongs to that Owner. A pending creation declaration and an
+established ownership declaration after execution are distinct. There is no separate
+creation-context authority. All Records
 can be created under conceptual Folio Root, written `folio::`. This Root is not
 a fabricated Entry UUID or a physical directory.
 
@@ -16,7 +20,56 @@ Navigation, process/repository ownership and Edit Lock ownership.
 Coverage and open decisions live in the [integration plan](../development/plans/domain-integration.md)
 and [design register](../development/plans/domain-decisions.md#ownership-and-semantic-editing).
 
+## Ownership authority
+
+A Record's own authoritative file determines its actual existence. Neither a
+Catalog entry nor an owning declaration alone establishes the corresponding
+Record's physical existence.
+
+For a Record-owned Record, the Ownership Declaration in the Owner's content is
+the authoritative source of non-root Ownership. Child-side Owner information is
+derived and non-authoritative; do not persist it redundantly without a concrete
+benefit. There is no separate authoritative Children List. Joint Authority and
+Child-only Authority are rejected.
+
+Root is virtual, without an independent UUID or authoritative file. A Root-owned
+Record explicitly declares Root Ownership in its own authoritative file. Missing
+non-root declarations never imply Root Ownership: a Record with neither valid
+ownership nor an explicit Root declaration is invalid or exceptional and must not
+be automatically promoted to Root. Exact serialization is separate specification work.
+
+The [DF Implementation Design](../development/plans/domain-foundation-design.md#7-minimum-persistence-and-semantic-grammar)
+records the implemented concrete Root serialization and unified Ownership
+Declaration spelling. This document owns the confirmed authority semantics; the
+implementation document owns the current persistence and Parser subset.
+
+## Structural invariants
+
+Every existing Record has exactly one valid ownership status: explicit Root
+Ownership, or one declaration by a permissible Owner Record. Missing declarations,
+conflicting Root/non-root ownership, multiple owning declarations for one UUID,
+invalid Composition, self-ownership and cycles violate the rooted-tree invariants.
+Duplicate authoritative declarations are invalid even within the same Owner's
+content; additional references use ordinary Refs. UUID, not Title, establishes
+identity. Independent creation declarations with equal Titles can create distinct UUIDs.
+
+A pending owning declaration may express a Creation Command whose target does not
+yet exist. This differs from an established declaration whose previously existing
+target is missing. Parsing, reading, reconstruction and synchronization never
+execute or replay Commands. No automatic recreation policy follows from a missing
+established target; operation, Recovery and synchronization design own its handling.
+One Ownership Declaration syntax has context-resolved pending/established meaning;
+syntax never tracks creation execution progress.
+
 ## Composition Schema
+
+Composition Schema is a static Type-level rule graph, distinct from the instance
+Ownership Tree. Rules belong in shared Core, without Backend-private Catalog or
+Storage dependencies. Use a centralized compile-time-defined representation; a
+constexpr table or similarly simple static form is preferred to complex
+metaprogramming. Queries use meaningful Owner/Record Types rather than numeric
+indices, supporting permission checks and permitted Child Types. Open permissions
+remain unresolved rather than being silently converted into confirmed rules.
 
 Composition determines valid creation and ownership, not the scope of all Commands.
 The consolidated matrix is:
@@ -37,7 +90,10 @@ Type-level permission never overrides instance acyclicity or Privacy constraints
 Command validity separately considers Composition for creation, target operation
 applicability, target state transition validity, and Privacy/authorization. A TODO
 cannot own an Event but may request a valid operation against an existing Event.
-Reuse system-level mutation handling rather than an owner-local execution system.
+Reuse the shared [Command System](../architecture/command-system.md), rather than
+an owner-local execution system. Draft and Save resolution follow the
+[content contract](content.md#drafts-save-and-declaration-resolution); target existence
+alone does not prove the intended creation and Ownership were established.
 
 ## Extraction and removal
 

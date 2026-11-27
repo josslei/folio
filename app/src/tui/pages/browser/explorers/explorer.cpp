@@ -1,6 +1,6 @@
 #include "tui/pages/browser/explorers/explorer.hpp"
 #include "tui/pages/browser/explorers/logs_explorer.hpp"
-#include "tui/pages/browser/explorers/memos_explorer.hpp"
+#include "tui/pages/browser/explorers/documents_explorer.hpp"
 #include "tui/pages/browser/explorers/todos_explorer.hpp"
 #include <ftxui/component/event.hpp>
 #include "tui/pages/record_pad/record_pad_page.hpp"
@@ -9,8 +9,8 @@ navigation::Anchor Explorer::browser_anchor(BrowserKind browser) {
   switch (browser) {
   case BrowserKind::Logs:
     return navigation::description<LogsExplorer>().anchor;
-  case BrowserKind::Memos:
-    return navigation::description<MemosExplorer>().anchor;
+  case BrowserKind::Documents:
+    return navigation::description<DocumentsExplorer>().anchor;
   case BrowserKind::Todos:
     return navigation::description<TodosExplorer>().anchor;
   }
@@ -18,7 +18,7 @@ navigation::Anchor Explorer::browser_anchor(BrowserKind browser) {
 }
 std::optional<BrowserKind> Explorer::browser_kind(const navigation::Anchor& anchor) {
   if (anchor.is<LogsExplorer>()) return BrowserKind::Logs;
-  if (anchor.is<MemosExplorer>()) return BrowserKind::Memos;
+  if (anchor.is<DocumentsExplorer>()) return BrowserKind::Documents;
   if (anchor.is<TodosExplorer>()) return BrowserKind::Todos;
   return {};
 }
@@ -45,9 +45,9 @@ Explorer::Explorer(BrowserKind kind, BrowserQueryController& queries, const Colo
     model_.choose(index);
     const auto& metadata = (*records)[index - model_.directory_count()];
     const auto id = std::visit([](const auto& value) { return value.id; }, metadata);
-    const auto type = kind_ == BrowserKind::Logs    ? core::RecordType::Log
-                      : kind_ == BrowserKind::Memos ? core::RecordType::Memo
-                                                    : core::RecordType::Todo;
+    const auto type = kind_ == BrowserKind::Logs        ? core::RecordType::Log
+                      : kind_ == BrowserKind::Documents ? core::RecordType::Document
+                                                        : core::RecordType::Todo;
     const auto& current = manager_->current_location();
     manager_->cross(
         cross_target(RecordPadPage::destination({type, id}), {current, current.size()},

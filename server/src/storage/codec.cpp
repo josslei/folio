@@ -1,4 +1,5 @@
 #include "storage/codec.hpp"
+#include "storage/codec_test_hooks.hpp"
 
 #include <charconv>
 #include <chrono>
@@ -116,6 +117,7 @@ std::string format_date(year_month_day date) {
   if (year < 0 || year > 9999) {
     throw std::invalid_argument("Calendar year is outside the supported ISO date range");
   }
+  internal::check_test_hook("serialize_toml");
   std::ostringstream output;
   output << std::setfill('0') << std::setw(4) << year << '-' << std::setw(2)
          << static_cast<unsigned>(date.month()) << '-' << std::setw(2)
@@ -134,6 +136,7 @@ std::string format_timestamp(Timestamp timestamp) {
 
   const hh_mm_ss time{seconds_since_epoch - day_point};
   const auto fraction = duration_cast<nanoseconds>(timestamp - seconds_since_epoch).count();
+  internal::check_test_hook("serialize_toml");
   std::ostringstream output;
   output << format_date(date) << 'T' << std::setfill('0') << std::setw(2) << time.hours().count()
          << ':' << std::setw(2) << time.minutes().count() << ':' << std::setw(2)
@@ -245,7 +248,7 @@ read_location(const toml::table& table) {
 
 // Compare supported structure, not version numbers or field values. Decoding
 // validates all known values first. Inspect every nested table/array so a full
-// replacement cannot silently discard extensions inside contexts or subtasks.
+// replacement cannot silently discard extensions inside contexts or checkboxes.
 std::optional<std::string> unknown_field(const toml::node& source, const toml::node& known,
                                          std::string path = {}) {
   if (const auto* table = source.as_table()) {
@@ -273,10 +276,10 @@ std::optional<std::string> unknown_field(const toml::node& source, const toml::n
 }
 
 EntryCompatibility assess(const toml::table& source, toml::table known) {
-  // An explicitly empty subtasks array is a known field even though the encoder
+  // An explicitly empty checkboxes array is a known field even though the encoder
   // omits it. Other optional fields that are present are emitted by the encoder.
-  if (source.contains("subtasks") && known.contains("status") && !known.contains("subtasks"))
-    known.insert("subtasks", toml::array{});
+  if (source.contains("checkboxes") && known.contains("status") && !known.contains("checkboxes"))
+    known.insert("checkboxes", toml::array{});
   return {*source["schema_version"].value<std::int64_t>(), unknown_field(source, known)};
 }
 
@@ -345,6 +348,14 @@ struct MarkdownParts {
                "Expected a closing +++ line with LF or CRLF");
 }
 
+::folio::core::Result<bool, CodecError> root_ownership(const toml::table& table) {
+  if (!table.contains("root_owned")) return false;
+  auto value = table["root_owned"].value<bool>();
+  if (!value || !*value)
+    return error(CodecErrorCode::InvalidField, "root_owned", "Expected explicit true or omission");
+  return true;
+}
+
 struct MarkdownMetadata {
   Id id;
   TimestampContext created;
@@ -352,6 +363,7 @@ struct MarkdownMetadata {
   std::string title;
   std::vector<Tag> tags;
   Privacy privacy;
+  bool root_owned;
 };
 
 ::folio::core::Result<MarkdownMetadata, CodecError>
@@ -368,20 +380,24 @@ read_markdown_metadata(const toml::table& table) {
   if (const auto* failure = result_error(tags)) return *failure;
   auto privacy = read_field(table, "privacy", privacy_from_toml);
   if (const auto* failure = result_error(privacy)) return *failure;
+  auto root = root_ownership(table);
+  if (const auto* failure = result_error(root)) return *failure;
   return MarkdownMetadata{std::get<Id>(std::move(id)),
                           std::get<TimestampContext>(std::move(created)),
                           std::get<TimestampContext>(std::move(modified)),
                           std::get<std::string>(std::move(title)),
                           std::get<std::vector<Tag>>(std::move(tags)),
-                          std::get<Privacy>(privacy)};
+                          std::get<Privacy>(privacy),
+                          std::get<bool>(root)};
 }
 
 toml::table markdown_metadata(const Id& id, const TimestampContext& created,
                               const TimestampContext& modified, const std::string& title,
-                              const std::vector<Tag>& tags, Privacy privacy) {
+                              const std::vector<Tag>& tags, Privacy privacy, bool root_owned) {
   toml::table table{
       {"schema_version", 1},           {"id", to_toml(id)}, {"created", to_toml(created)},
       {"modified", to_toml(modified)}, {"title", title},    {"privacy", to_toml(privacy)}};
+  if (root_owned) table.insert("root_owned", true);
   toml::array encoded_tags;
   for (const auto& tag : tags)
     encoded_tags.push_back(to_toml(tag));
@@ -396,6 +412,7 @@ toml::table markdown_metadata(const Id& id, const TimestampContext& created,
   constexpr auto flags =
       toml::toml_formatter::default_flags & ~toml::format_flags::allow_multi_line_strings &
       ~toml::format_flags::allow_literal_strings & ~toml::format_flags::allow_real_tabs_in_strings;
+  internal::check_test_hook("serialize_toml");
   std::ostringstream output;
   output << "+++\n" << toml::toml_formatter{metadata, flags};
   if (!output) {
@@ -463,9 +480,14 @@ toml::table to_toml(const DueDate& due_date) {
 
 toml::table to_toml(const Todo::Snapshot& snapshot) {
   toml::table table{{"schema_version", 1},
-                    {"id", snapshot.id.to_string()},
-                    {"title", snapshot.title},
+                    {"id", snapshot.common.id.to_string()},
+                    {"title", snapshot.common.title},
                     {"notes", snapshot.notes}};
+  if (snapshot.common.root_owned) table.insert("root_owned", true);
+  toml::array tags;
+  for (const auto& tag : snapshot.common.tags)
+    tags.push_back(to_toml(tag));
+  table.insert("tags", std::move(tags));
   switch (snapshot.status) {
   case TodoStatus::Pending:
     table.insert_or_assign("status", "Pending");
@@ -492,22 +514,22 @@ toml::table to_toml(const Todo::Snapshot& snapshot) {
   default:
     throw std::invalid_argument("Cannot encode an invalid Todo priority");
   }
-  table.insert_or_assign("privacy", std::string{to_toml(snapshot.privacy).get()});
-  table.insert_or_assign("created", to_toml(snapshot.created));
-  table.insert_or_assign("modified", to_toml(snapshot.modified));
+  table.insert_or_assign("privacy", std::string{to_toml(snapshot.common.privacy).get()});
+  table.insert_or_assign("created", to_toml(snapshot.common.created));
+  table.insert_or_assign("modified", to_toml(snapshot.common.modified));
   if (snapshot.due_date) {
     table.insert_or_assign("due", to_toml(*snapshot.due_date));
   }
   if (snapshot.directory_id) {
     table.insert_or_assign("directory_id", snapshot.directory_id->to_string());
   }
-  if (!snapshot.subtasks.empty()) {
-    toml::array subtasks;
-    for (const auto& subtask : snapshot.subtasks) {
-      subtasks.push_back(
-          toml::table{{"content", subtask.content}, {"completed", subtask.completed}});
+  if (!snapshot.checkboxes.empty()) {
+    toml::array checkboxes;
+    for (const auto& checkbox : snapshot.checkboxes) {
+      checkboxes.push_back(
+          toml::table{{"content", checkbox.content}, {"completed", checkbox.completed}});
     }
-    table.insert_or_assign("subtasks", std::move(subtasks));
+    table.insert_or_assign("checkboxes", std::move(checkboxes));
   }
   return table;
 }
@@ -515,8 +537,8 @@ toml::table to_toml(const Todo::Snapshot& snapshot) {
 toml::table to_toml(const Directory::Snapshot& snapshot) {
   const char* kind;
   switch (snapshot.kind) {
-  case DirectoryKind::Memo:
-    kind = "Memo";
+  case DirectoryKind::Document:
+    kind = "Document";
     break;
   case DirectoryKind::Todo:
     kind = "Todo";
@@ -709,29 +731,33 @@ todo_snapshot_from_toml(const toml::table& table) {
     directory_id = std::get<Id>(std::move(result));
   }
 
-  std::vector<Subtask> subtasks;
-  if (const auto* subtasks_node = table.get("subtasks")) {
-    const auto* array = subtasks_node->as_array();
+  std::vector<Checkbox> checkboxes;
+  if (const auto* checkboxes_node = table.get("checkboxes")) {
+    const auto* array = checkboxes_node->as_array();
     if (!array) {
-      return error(CodecErrorCode::InvalidField, "subtasks", "Expected an array of tables");
+      return error(CodecErrorCode::InvalidField, "checkboxes", "Expected an array of tables");
     }
     std::size_t index = 0;
     for (const auto& item : *array) {
-      const auto* subtask_table = item.as_table();
-      const auto prefix = "subtasks[" + std::to_string(index) + "]";
-      if (!subtask_table) {
-        return error(CodecErrorCode::InvalidField, prefix, "Expected a subtask table");
+      const auto* checkbox_table = item.as_table();
+      const auto prefix = "checkboxes[" + std::to_string(index) + "]";
+      if (!checkbox_table) {
+        return error(CodecErrorCode::InvalidField, prefix, "Expected a checkbox table");
       }
-      auto content_result = read_string(*subtask_table, "content", prefix + ".content");
+      auto content_result = read_string(*checkbox_table, "content", prefix + ".content");
       if (const auto* failure = result_error(content_result)) return *failure;
-      auto completed_result = read_boolean(*subtask_table, "completed", prefix + ".completed");
+      auto completed_result = read_boolean(*checkbox_table, "completed", prefix + ".completed");
       if (const auto* failure = result_error(completed_result)) return *failure;
-      subtasks.push_back(Subtask{std::get<std::string>(std::move(content_result)),
-                                 std::get<bool>(completed_result)});
+      checkboxes.push_back(Checkbox{std::get<std::string>(std::move(content_result)),
+                                    std::get<bool>(completed_result)});
       ++index;
     }
   }
 
+  auto root = root_ownership(table);
+  if (const auto* failure = result_error(root)) return *failure;
+  auto tags = read_tags(table);
+  if (const auto* failure = result_error(tags)) return *failure;
   Todo::Snapshot snapshot{std::get<Id>(std::move(id_result)),
                           std::get<TimestampContext>(std::move(created_result)),
                           std::get<TimestampContext>(std::move(modified_result)),
@@ -742,10 +768,13 @@ todo_snapshot_from_toml(const toml::table& table) {
                           std::move(due_date),
                           std::move(directory_id),
                           std::get<Privacy>(std::move(privacy_result)),
-                          std::move(subtasks)};
+                          std::move(checkboxes),
+                          std::get<std::vector<Tag>>(std::move(tags)),
+                          std::get<bool>(root)};
   try {
+    internal::check_test_hook("restore");
     (void)Todo::restore(snapshot);
-  } catch (const std::exception& exception) {
+  } catch (const std::invalid_argument& exception) {
     return error(CodecErrorCode::InvalidField, "", exception.what());
   }
   auto compatibility = assess(table, to_toml(snapshot));
@@ -756,7 +785,7 @@ todo_snapshot_from_toml(const toml::table& table) {
 directory_snapshot_from_toml(const toml::table& table,
                              std::optional<DirectoryKind> trusted_legacy_kind) {
   if (const auto failure = check_schema_version(table)) return *failure;
-  if (trusted_legacy_kind && *trusted_legacy_kind != DirectoryKind::Memo &&
+  if (trusted_legacy_kind && *trusted_legacy_kind != DirectoryKind::Document &&
       *trusted_legacy_kind != DirectoryKind::Todo)
     return error(CodecErrorCode::InvalidField, "kind", "Invalid trusted Directory kind");
   const auto* id_node = table.get("id");
@@ -774,8 +803,8 @@ directory_snapshot_from_toml(const toml::table& table,
     auto kind_result = read_string(table, "kind", "kind");
     if (const auto* failure = result_error(kind_result)) return *failure;
     const auto& value = std::get<std::string>(kind_result);
-    if (value == "Memo")
-      kind = DirectoryKind::Memo;
+    if (value == "Document")
+      kind = DirectoryKind::Document;
     else if (value == "Todo")
       kind = DirectoryKind::Todo;
     else
@@ -795,50 +824,51 @@ directory_snapshot_from_toml(const toml::table& table,
 }
 
 ::folio::core::Result<std::string, CodecError> serialize_toml(const toml::table& table) {
-  try {
-    std::ostringstream output;
-    output << table;
-    if (!output) {
-      return error(CodecErrorCode::InvalidField, "", "Could not serialize TOML table");
-    }
-    return output.str();
-  } catch (const std::exception& exception) {
-    return error(CodecErrorCode::InvalidField, "", exception.what());
-  }
+  internal::check_test_hook("serialize_toml");
+  std::ostringstream output;
+  output << table;
+  if (!output) return error(CodecErrorCode::InvalidField, "", "Could not serialize TOML table");
+  return output.str();
 }
 
 ::folio::core::Result<toml::table, CodecError> parse_toml(std::string_view text) {
   try {
+    internal::check_test_hook("parse_toml");
     return toml::parse(text);
   } catch (const toml::parse_error& exception) {
     return error(CodecErrorCode::MalformedToml, "", std::string{exception.description()});
-  } catch (const std::exception& exception) {
-    return error(CodecErrorCode::MalformedToml, "", exception.what());
   }
 }
 
 ::folio::core::Result<std::string, CodecError> serialize_markdown(const Log::Snapshot& snapshot) {
   try {
+    internal::check_test_hook("restore");
     (void)Log::restore(snapshot);
-    auto metadata = markdown_metadata(snapshot.id, snapshot.created, snapshot.modified,
-                                      snapshot.title, snapshot.tags, snapshot.privacy);
+    auto metadata =
+        markdown_metadata(snapshot.common.id, snapshot.common.created, snapshot.common.modified,
+                          snapshot.common.title, snapshot.common.tags, snapshot.common.privacy,
+                          snapshot.common.root_owned);
     metadata.insert("log_date", to_toml(snapshot.log_date));
     return frame_markdown(metadata, snapshot.content);
-  } catch (const std::exception& exception) {
+  } catch (const std::invalid_argument& exception) {
     return error(CodecErrorCode::InvalidField, "", exception.what());
   }
 }
 
-::folio::core::Result<std::string, CodecError> serialize_markdown(const Memo::Snapshot& snapshot) {
+::folio::core::Result<std::string, CodecError>
+serialize_markdown(const Document::Snapshot& snapshot) {
   try {
-    (void)Memo::restore(snapshot);
-    auto metadata = markdown_metadata(snapshot.id, snapshot.created, snapshot.modified,
-                                      snapshot.title, snapshot.tags, snapshot.privacy);
+    internal::check_test_hook("restore");
+    (void)Document::restore(snapshot);
+    auto metadata =
+        markdown_metadata(snapshot.common.id, snapshot.common.created, snapshot.common.modified,
+                          snapshot.common.title, snapshot.common.tags, snapshot.common.privacy,
+                          snapshot.common.root_owned);
     if (snapshot.directory_id) {
       metadata.insert("directory_id", to_toml(*snapshot.directory_id));
     }
     return frame_markdown(metadata, snapshot.content);
-  } catch (const std::exception& exception) {
+  } catch (const std::invalid_argument& exception) {
     return error(CodecErrorCode::InvalidField, "", exception.what());
   }
 }
@@ -861,23 +891,27 @@ log_snapshot_from_markdown(std::string_view text) {
       std::move(metadata.id),       std::move(metadata.created),
       std::move(metadata.modified), std::move(metadata.title),
       std::string{parts.body},      std::get<DateContext>(std::move(date_result)),
-      std::move(metadata.tags),     metadata.privacy};
+      std::move(metadata.tags),     metadata.privacy,
+      metadata.root_owned};
   try {
+    internal::check_test_hook("restore");
     (void)Log::restore(snapshot);
-  } catch (const std::exception& exception) {
+  } catch (const std::invalid_argument& exception) {
     return error(CodecErrorCode::InvalidField, "", exception.what());
   }
   {
-    auto known = markdown_metadata(snapshot.id, snapshot.created, snapshot.modified, snapshot.title,
-                                   snapshot.tags, snapshot.privacy);
+    auto known =
+        markdown_metadata(snapshot.common.id, snapshot.common.created, snapshot.common.modified,
+                          snapshot.common.title, snapshot.common.tags, snapshot.common.privacy,
+                          snapshot.common.root_owned);
     known.insert("log_date", to_toml(snapshot.log_date));
     auto compatibility = assess(table, std::move(known));
     return core::Annotated{std::move(snapshot), std::move(compatibility)};
   }
 }
 
-::folio::core::Result<core::Annotated<Memo::Snapshot, EntryCompatibility>, CodecError>
-memo_snapshot_from_markdown(std::string_view text) {
+::folio::core::Result<core::Annotated<Document::Snapshot, EntryCompatibility>, CodecError>
+document_snapshot_from_markdown(std::string_view text) {
   auto parts_result = split_markdown(text);
   if (const auto* failure = result_error(parts_result)) return *failure;
   const auto parts = std::get<MarkdownParts>(parts_result);
@@ -894,18 +928,22 @@ memo_snapshot_from_markdown(std::string_view text) {
     directory_id = std::get<Id>(std::move(result));
   }
   auto metadata = std::get<MarkdownMetadata>(std::move(metadata_result));
-  Memo::Snapshot snapshot{std::move(metadata.id),       std::move(metadata.created),
-                          std::move(metadata.modified), std::move(metadata.title),
-                          std::string{parts.body},      std::move(metadata.tags),
-                          std::move(directory_id),      metadata.privacy};
+  Document::Snapshot snapshot{std::move(metadata.id),       std::move(metadata.created),
+                              std::move(metadata.modified), std::move(metadata.title),
+                              std::string{parts.body},      std::move(metadata.tags),
+                              std::move(directory_id),      metadata.privacy,
+                              metadata.root_owned};
   try {
-    (void)Memo::restore(snapshot);
-  } catch (const std::exception& exception) {
+    internal::check_test_hook("restore");
+    (void)Document::restore(snapshot);
+  } catch (const std::invalid_argument& exception) {
     return error(CodecErrorCode::InvalidField, "", exception.what());
   }
   {
-    auto known = markdown_metadata(snapshot.id, snapshot.created, snapshot.modified, snapshot.title,
-                                   snapshot.tags, snapshot.privacy);
+    auto known =
+        markdown_metadata(snapshot.common.id, snapshot.common.created, snapshot.common.modified,
+                          snapshot.common.title, snapshot.common.tags, snapshot.common.privacy,
+                          snapshot.common.root_owned);
     if (snapshot.directory_id) known.insert("directory_id", to_toml(*snapshot.directory_id));
     auto compatibility = assess(table, std::move(known));
     return core::Annotated{std::move(snapshot), std::move(compatibility)};

@@ -20,6 +20,10 @@ public:
   AccessOrchestrator(core::storage::MetadataCatalog& catalog,
                      core::storage::NormalRepository& repository,
                      core::storage::CatalogCoordinator& coordinator);
+
+private:
+  friend struct InstructionHandlers;
+  friend class TestAccessOrchestrator;
   /// Convenience composition for serialized callers; dependencies must outlive work.
   /// Returns metadata or a targeted authoritative read, never implicit repair.
   OperationResponse handle(const OperationRequest& request) const;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "folio/core/types.hpp"
+#include "folio/core/record_properties.hpp"
 
 #include <string>
 #include <vector>
@@ -12,14 +13,16 @@ public:
   /// Complete owning domain value for persistence and transfer, not an editing
   /// permission or concurrency token. Restoring does not generate a new identity.
   struct Snapshot {
-    Id id;
-    TimestampContext created;
-    TimestampContext modified;
-    std::string title;
+    RecordProperties::Values common;
     std::string content;
     DateContext log_date;
-    std::vector<Tag> tags;
-    Privacy privacy;
+    Snapshot(Id id, TimestampContext created, TimestampContext modified, std::string title,
+             std::string content, DateContext date, std::vector<Tag> tags, Privacy privacy,
+             bool root_owned = true)
+        : common{std::move(id),    std::move(created), std::move(modified),
+                 std::move(title), std::move(tags),    privacy,
+                 root_owned},
+          content(std::move(content)), log_date(std::move(date)) {}
   };
 
   Log(std::string title, std::string content, TimestampContext created,
@@ -36,6 +39,7 @@ public:
   [[nodiscard]] const DateContext& log_date() const noexcept;
   [[nodiscard]] const std::vector<Tag>& tags() const noexcept;
   [[nodiscard]] Privacy privacy() const noexcept;
+  [[nodiscard]] bool root_owned() const noexcept;
 
   void edit(std::string title, std::string content, TimestampContext modified);
   void set_log_date(DateContext date, TimestampContext modified);
@@ -44,14 +48,10 @@ public:
 private:
   explicit Log(const Snapshot& snapshot);
 
-  const Id id_;
-  const TimestampContext created_;
-  TimestampContext modified_;
-  std::string title_;
+  RecordProperties common_;
+
   std::string content_;
   DateContext log_date_;
-  std::vector<Tag> tags_;
-  const Privacy privacy_;
 };
 
 } // namespace folio::core

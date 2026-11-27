@@ -30,10 +30,16 @@ public:
   /// Inspect the previous Marker, load the Index when eligible, otherwise reconstruct.
   /// Returns an isolated candidate and diagnostics; does not establish a session or publish.
   ::folio::core::Result<PreparedInitialization, CoordinatorError> prepare_initialization() const;
+
+private:
+  friend struct InstructionHandlers;
+  friend struct HandlerTestAccess;
   /// Check once per scope/session; caller holds the maintenance reservation.
   OperationResponse check(CatalogCoordinator& coordinator, const DirectoryRef& scope);
   /// Reconcile selected scope; Coordinator handles managed publication/readiness.
   OperationResponse refresh(CatalogCoordinator& coordinator, const RefreshScope& scope) const;
+
+public:
   /// Install/remove with execution drained. Sink enqueues only, never performs I/O.
   void set_refresh_observer(std::function<void(const RefreshScope&)> observer) {
     refreshed_ = std::move(observer);

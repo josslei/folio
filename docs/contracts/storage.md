@@ -5,11 +5,35 @@ marked in their sections. This is the owner for file layouts, Repository/Catalog
 coordination, Index and Session Marker safety. The Application
 [mutation contract](mutations.md) owns public outcomes and editing rules;
 [Backend lifecycle](backend-lifecycle.md) owns runtime sequencing.
-No format or durability policy is changed by documentation reorganization.
 The [domain specification](../domain/records.md) owns evolving Record semantics;
 [coverage/migration](../development/plans/domain-integration.md) separates those
 requirements from the current formats and APIs below. Shared business Ownership
 is independent of Directory membership and runtime/resource ownership.
+
+## Target Command integration
+
+The [Command System](../architecture/command-system.md#writers-catalog-and-maintenance)
+replaces permanent global serialization with resource-specific protection, without
+asserting Repository is thread-safe today. DF routes authoritative work through
+scoped Reservations and retains one write worker as a temporary restriction.
+Creation availability checks do not reserve UUIDs/paths; production parallel writers
+must add protection for those dependencies before they are enabled.
+Catalog publication must incorporate changes into synchronized current state or
+validate/rebase candidates, never overwrite concurrent changes with stale roots.
+Coordinated multi-change publication must not expose invalid intermediate Domain
+states. Reservation/publication does not transact files or provide crash atomicity.
+
+CatalogMaintenance retains construction/reconstruction; MetadataCatalog remains a
+projection, not an executor. Repository persists data and reports matching evidence;
+no content-execution hooks are permitted. With eventual parallel writers, new write
+grants must obey Inconsistent restrictions and existing work needs safe boundaries.
+These remain required design gates for production parallel writers.
+
+The implemented Root field, physical terminology, ownership URI parsing and
+relation candidate validation are in the
+[DF Implementation Design](../development/plans/domain-foundation-design.md#7-minimum-persistence-and-semantic-grammar).
+Revision evidence travels on Repository/Application result envelopes, not Core
+Snapshot fields.
 
 ## Principles and Boundaries
 
@@ -25,15 +49,33 @@ The public Application contracts do not expose these private Storage results.
 - Startup supplies effective StoragePaths with `normal_root`, `vault_root` and
   ApplicationPaths for config/data/state/cache/logs/optional runtime explicitly. No storage paths are hard-coded or defaulted by the filesystem layer. The state root is separate from the data roots.
 
-An Entry is an independently identifiable persistent Folio object. The four current Entry types are Log, Memo, Todo, and Directory. All four are conceptually at the same level. Directory membership is a relationship between Entries, not a domain hierarchy. This terminology does not require identical fields, APIs, or persistence layouts, and does not itself change existing program behavior. Record means specifically Log, Memo, or Todo. Directory is also an Entry. Use Record only for operations that actually have this narrower scope; shared Entry behavior must not be split merely because this term exists. This naming refactor preserves existing search results, listings, validation rules, and persistence formats. The historical MessagePack `entries` key remains unchanged.
+An Entry is an independently identifiable persistent Folio object. The four current Entry types are Log, Document, Todo, and Directory. All four are conceptually at the same level. Directory membership is a relationship between Entries, not a domain hierarchy. Directory is also an Entry. Record means specifically Log, Document, or Todo. Log, Document and Todo compose shared Record properties without inheriting from a common Entry base. The historical MessagePack `entries` key remains unchanged.
 
 ## Normal Data Formats and Layout
 
-Normal Entries use `logs/`, `memos/`, and `todos/`. Logical Trash is planned, not implemented. Logs stay flat. Memo and Todo may be organized into one level of physical folders corresponding to their logical Directories. Directory is a first-class Entry alongside Log, Memo, and Todo, with organizational behavior. Its stable UUID and UTF-8 logical display name are stored in `.folio-dir.toml`. Folio-managed physical Directory names are ASCII UUIDs (`<uuid>/`); renaming a Directory changes only its logical name and does not change its physical path.
+Normal Entries use `logs/`, `documents/`, and `todos/`. Logical Trash is planned, not implemented. Logs stay flat. Documents and Todos may be organized into one level of physical folders corresponding to their logical Directories. Directory is a first-class Entry alongside Log, Document, and Todo, with organizational behavior. Its stable UUID and UTF-8 logical display name are stored in `.folio-dir.toml`. Folio-managed physical Directory names are ASCII UUIDs (`<uuid>/`); renaming a Directory changes only its logical name and does not change its physical path.
 
-Normal Logs and Memos are Markdown files with TOML front matter delimited by `+++`. Normal Todos and directory metadata are TOML. toml++ is pinned as a Git submodule under `thirdparty/` and is used by the in-memory TOML codec. Encoding and decoding produce/consume text and do not perform file I/O, encryption, or storage operations. New Entry documents emit `schema_version = 1`; reads validate a positive integer version and the supported field structure as described below.
+Normal Logs and Documents are Markdown files with TOML front matter delimited by `+++`. Normal Todos and directory metadata are TOML. toml++ is pinned as a Git submodule under `thirdparty/` and is used by the in-memory TOML codec. Encoding and decoding produce/consume text and do not perform file I/O, encryption, or storage operations. New Entry documents emit `schema_version = 1`; reads validate a positive integer version and the supported field structure as described below.
 
 ### Entry compatibility and version domains
+
+#### Pre-v1.0 refactor policy
+
+All schema versions remain **1 before v1.0**, including Entry, Index, IPC and other
+applicable schema/version domains; do not increment them for pre-release breaking
+changes. These remain independent domains, distinct from the software release
+version. Version 1 alone cannot certify compatibility between pre-release builds.
+No existing Dataset needs preservation through the current DF breaking refactor,
+so no migration implementation is required for it. Future ENTRY-COMPAT/ENTRY-MIG
+obligations, unknown-field/write-protection safeguards and coverage approval gates
+remain intact. Migration needs for later real data are evaluated at their design gates.
+
+DF persistence uses Markdown with TOML front matter for Log/Document and TOML with
+Notes/Checkboxes for TODO. The pre-release Memo→Document and Subtask→Checkbox
+terminology transition is complete. Current APIs and formats below describe the
+implemented schema version 1. [Ownership authority](../domain/ownership.md#ownership-authority)
+defines the business source of ownership facts; Root uses explicit
+`root_owned = true`.
 
 **Approved policy; codec classification and Repository write protection implemented.**
 Newer Folio should read older Entries, and older Folio should read newer Entries,
@@ -48,7 +90,7 @@ future schemas preserve the meaning of familiar fields.
 | Incompatible | Required fields missing, known field types/values invalid, or malformed framing/TOML/version | Reject typed loading; do not invent Catalog metadata |
 
 Known optional omissions retain their existing defaults. Nested contexts, due
-values and every subtask are included in the structural assessment. A matching
+values and every Checkbox are included in the structural assessment. A matching
 version does not authorize dropping extensions. `schema_version` remains a required
 positive integer; unfamiliar positive numbers alone are not errors.
 
@@ -73,9 +115,10 @@ schema; this is an ordinary supported rewrite, not a Migration mechanism.
 
 Legacy Directory metadata without `kind` still requires trusted Repository module
 context. Legacy Todo `description` still cannot replace required `title` and
-`notes`; no conversion rule is invented. Markdown bodies remain opaque; a
-front-matter `content` extension does not shadow the body and makes rewriting
-ineligible.
+`notes`; no conversion rule is invented. The Entry codec treats Markdown bodies as
+opaque text; the separate Semantic Parser may recognize supported Folio expressions
+without changing Entry compatibility. A front-matter `content` extension does not
+shadow the body and makes rewriting ineligible.
 
 [Codec tests](../../tests/storage/codec_test.cpp) exercise version differences,
 known-field failures and nested extensions. [Repository tests](../../tests/storage/normal_repository_test.cpp)
@@ -128,8 +171,9 @@ reading remains future Storage optimization work, not part of this change.
 | Index schema | Rebuildable projection format; [Index codec](../../server/src/storage/index_codec.cpp). |
 | IPC protocol | Runtime communication compatibility; [IPC protocol](ipc.md), currently version 1. |
 
-Their numbers and increments need not match. This policy does not change Index
-validation, IPC compatibility, release numbering, or any persisted schema number.
+Their compatibility responsibilities remain independent. The pre-v1.0 policy
+above fixes schema versions at 1; it does not relax Index validation, IPC checks
+or field compatibility safeguards, or constrain software release numbering.
 
 #### Compatibility follow-up work
 
@@ -163,27 +207,27 @@ validation, IPC compatibility, release numbering, or any persisted schema number
 
 ### Current v1 Codec Scope
 
-The codec covers common values (`Id`, `Tag`, `Privacy`, `TimestampContext`, `DateContext`, and `DueDate`), Todo and Directory TOML snapshots, and Log and Memo Markdown snapshots. It uses stable enum strings, UUID strings, UTC RFC 3339 timestamp strings, `YYYY-MM-DD` date strings, and omits absent optional fields. A due date is a `[due]` table whose `kind` is `Date` or `Datetime`; Todo subtasks preserve list order. Directory metadata contains `schema_version`, `id`, `kind` (`Memo` or `Todo`), and its UTF-8 logical `name`. `DirectoryKind` is defined once in the public Core Directory header and is preserved by the Directory object, Snapshot, codec, and catalog projection. New encodings include `kind`; legacy version-1 metadata without it is accepted only with an explicit trusted Repository module context. An explicit kind that disagrees with that context is rejected; decoding never guesses a default. IDs, logical names, and schema version remain unchanged. Encoders construct toml++ tables and arrays directly, without parsing fixed TOML templates at runtime.
+The codec covers common values (`Id`, `Tag`, `Privacy`, `TimestampContext`, `DateContext`, and `DueDate`), Todo and Directory TOML snapshots, and Log and Document Markdown snapshots. It uses stable enum strings, UUID strings, UTC RFC 3339 timestamp strings, `YYYY-MM-DD` date strings, and omits absent optional fields. Log/Document front matter and Todo metadata may contain explicit `root_owned = true`; omitted Root ownership is valid only in a relationship established elsewhere. A due date is a `[due]` table whose `kind` is `Date` or `Datetime`; Todo Checkboxes preserve list order. Directory metadata contains `schema_version`, `id`, `kind` (`Document` or `Todo`), and its UTF-8 logical `name`. `DirectoryKind` is defined once in the public Core Directory header and is preserved by the Directory object, Snapshot, codec, and catalog projection. New encodings include `kind`; legacy version-1 metadata without it is accepted only with an explicit trusted Repository module context. An explicit kind that disagrees with that context is rejected; decoding never guesses a default. IDs, logical names, and schema version remain unchanged. Encoders construct toml++ tables and arrays directly, without parsing fixed TOML templates at runtime.
 
 ### Todo TOML v1
 
 Todo snapshots contain separate UTF-8 `title` and `notes` strings. Both are required string fields in TOML and may be empty; notes may contain multiline text. The schema remains version 1, with `title` and `notes` replacing the former `description` field; no legacy-description fallback or migration is provided. Serialization preserves both strings. Core does not supply placeholder titles or reject empty titles; localized defaults and input guidance belong to frontends. Editing either field updates the modification context.
 
-Only the Todo title is projected into metadata for text queries and title sorting. Notes and subtask content remain exclusively in authoritative Entry data and are excluded from the catalog.
+Only the Todo title and Tags are projected into metadata for text queries and sorting. Notes and Checkbox content remain exclusively in authoritative Entry data and are excluded from the catalog.
 
-### Log and Memo Markdown v1
+### Log and Document Markdown v1
 
-Both front-matter schemas require a positive integer `schema_version`, `id`, `privacy`, `title`, `tags` (an ordered string array, possibly empty), `created`, and `modified`. Log additionally requires `log_date`; Memo permits an optional `directory_id`. Time/date contexts preserve their value, timezone, and optional location using the common codecs. `content` occurs exclusively in the Markdown body. Unknown front-matter fields, including a `content` extension or extra fields inside contexts, are readable but make rewriting ineligible. Missing required fields, invalid known values, malformed TOML and invalid version representations produce recoverable codec errors.
+Both front-matter schemas require a positive integer `schema_version`, `id`, `privacy`, `title`, `tags` (an ordered string array, possibly empty), `created`, and `modified`; `root_owned = true` is permitted for explicit Root ownership. Log additionally requires `log_date`; Document permits an optional `directory_id`. Time/date contexts preserve their value, timezone, and optional location using the common codecs. `content` occurs exclusively in the Markdown body. Unknown front-matter fields, including a `content` extension or extra fields inside contexts, are readable but make rewriting ineligible. Missing required fields, invalid known values, malformed TOML and invalid version representations produce recoverable codec errors.
 
 The opening delimiter must be `+++` at byte zero, followed by LF or CRLF. The first subsequent line containing exactly `+++`, terminated by LF or CRLF, closes front matter. That entire delimiter line, including its line ending, is framing; the body begins immediately afterward. No blank separator line is inserted or removed. A closing delimiter without a line ending is invalid, including for empty content. LF and CRLF framing may be mixed; bare CR framing, a BOM, delimiter whitespace, and a preamble are not accepted.
 
 Encoding emits LF framing and escapes metadata string newlines so that metadata cannot contain a standalone delimiter line. When writing front matter manually, a standalone `+++` line is reserved for framing, including within TOML multiline strings. All bytes after the closing line are opaque body content, including further `+++` lines, leading/trailing whitespace, mixed newline endings, and the absence of a final newline. Decoding never parses or normalizes Markdown. Snapshot serialization/restoration preserves identity and time contexts without generating IDs or consulting a clock.
 
-New Normal Log, Memo, and Todo Entries receive filenames `YYYY-MM-DD_HHMMSS_<uuid>.<ext>`, based on UTC creation time and ASCII characters only. Filenames do not change when a title or Log date changes. Existing entry basenames may differ from this convention without affecting identity or validity, provided they retain the module's formal extension: `.md` for Logs and Memos, `.toml` for Todos. Ordering among entries created in the same second is unspecified.
+New Normal Log, Document, and Todo Entries receive filenames `YYYY-MM-DD_HHMMSS_<uuid>.<ext>`, based on UTC creation time and ASCII characters only. Filenames do not change when a title or Log date changes. Existing entry basenames may differ from this convention without affecting identity or validity, provided they retain the module's formal extension: `.md` for Logs and Documents, `.toml` for Todos. Ordering among entries created in the same second is unspecified.
 
 ### Normal repository
 
-The Normal repository stores only `Normal` privacy snapshots. Logs live directly in `normal_root/logs/`. Memos and Todos live directly in their module root or in a single `<directory-uuid>/` child. Each child has `.folio-dir.toml` metadata whose ID must match the physical UUID directory name. The UUID stored in an entry is its identity; a path or filename is only a locator and cannot establish that two files are the same entry. A filename whose UUID or timestamp differs from the stored values is valid and is preserved during updates and moves. The official entry scan reads `.md` files for Logs and Memos and `.toml` files for Todos; `.folio-dir.toml` is read separately as Directory metadata. Other extensions are outside this scan. Across Entry and Directory enumeration, parse only recognized formal Entry files and Directory metadata. Exclude reserved atomic temporary files; unrelated objects may produce nonfatal diagnostics. During discovery, two formal entry files with the same stored UUID are reported as an error even when discovery requested a different UUID. Atomic-write temporary files are outside the official entry scan, so their staged copy may contain the same UUID as the destination. Inspecting and resolving pending temporary files belongs to the planned recovery service; the entry scan does not parse, delete, or repair them. Recovery artifacts will likewise remain separate from formal entries when their format and location are defined. The repository still validates module placement, Directory references, and safe paths. Directory display names never determine physical paths. The implemented Index is only a rebuildable lookup cache that maps stored UUIDs to actual paths; entry files remain authoritative.
+The Normal repository stores only `Normal` privacy snapshots. Logs live directly in `normal_root/logs/`. Documents and Todos live directly in their module root or in a single `<directory-uuid>/` child. Each child has `.folio-dir.toml` metadata whose ID must match the physical UUID directory name. The UUID stored in an entry is its identity; a path or filename is only a locator and cannot establish that two files are the same entry. A filename whose UUID or timestamp differs from the stored values is valid and is preserved during updates and moves. The official entry scan reads `.md` files for Logs and Documents and `.toml` files for Todos; `.folio-dir.toml` is read separately as Directory metadata. Other extensions are outside this scan. Across Entry and Directory enumeration, parse only recognized formal Entry files and Directory metadata. Exclude reserved atomic temporary files; unrelated objects may produce nonfatal diagnostics. During discovery, two formal entry files with the same stored UUID are reported as an error even when discovery requested a different UUID. Atomic-write temporary files are outside the official entry scan, so their staged copy may contain the same UUID as the destination. Inspecting and resolving pending temporary files belongs to the planned recovery service; the entry scan does not parse, delete, or repair them. Recovery artifacts will likewise remain separate from formal entries when their format and location are defined. The repository still validates module placement, Directory references, and safe paths. Directory display names never determine physical paths. The implemented Index is only a rebuildable lookup cache that projects stored metadata, locators and derived relations; entry files remain authoritative.
 
 Record load, update, and move methods accept an optional `relative_path` supplied from Catalog metadata. Move places this optional source locator after the existing mutation callback parameter, preserving existing call sites. With no path, the repository discovers the entry by its stored UUID using the full formal-file scan. With a path, it validates the relative path and module layout, reads that exact file, and checks its stored UUID against the requested ID or Snapshot ID without a full scan. A missing target or a different stored UUID returns `StaleLocator`; an unsafe path, malformed document, or other filesystem failure retains its own error. The repository does not automatically fall back from a supplied path to discovery. The caller can request discovery and refresh its cache after a stale result. Supplied-path operations validate their target but do not detect duplicates elsewhere; explicit discovery and authoritative full reconstruction provide that global check. Directory load and rename directly read `<module>/<uuid>/.folio-dir.toml`, validating its internal UUID, DirectoryKind, and safe physical path. They do not scan unrelated Records or detect identities duplicated elsewhere. Directory paths remain fixed by kind and UUID under the single-level layout.
 
@@ -197,15 +241,15 @@ An update atomically replaces the existing file found by its stored UUID and pre
 
 ## Directory Reconciliation
 
-Directory is the logical grouping that Memo and Todo may reference. Normal storage may represent that grouping with one physical folder level; Log has no Directory association. External filesystem changes are validated and reconciled. Storage must not silently overwrite data when it finds unexpected or conflicting filesystem state.
+Directory is the logical grouping that Document and Todo may reference. Normal storage may represent that grouping with one physical folder level; Log has no Directory association. External filesystem changes are validated and reconciled. Storage must not silently overwrite data when it finds unexpected or conflicting filesystem state.
 
 ## Privacy and Vault
 
 Privacy levels are `Normal`, `Protected`, and `Hidden`. Normal entries are plaintext. Protected and Hidden entries use the same Vault encryption mechanism. While locked, Protected entries appear as classified placeholders; Hidden entries do not appear. Both display normally when unlocked.
 
-Protected Logs expose their Log date publicly. Protected Memo and Todo entries expose existence only, not titles or other sensitive metadata. Public metadata must never disclose private titles, locations, timezones, tags, or logical directories. Privacy cannot be changed after persistent creation in the MVP.
+Protected Logs expose their Log date publicly. Protected Document and Todo entries expose existence only, not titles or other sensitive metadata. Public metadata must never disclose private titles, locations, timezones, tags, or logical directories. Privacy cannot be changed after persistent creation in the MVP.
 
-**Planned, not implemented:** the earlier Storage direction proposes encrypted entries as independent binary files named `<uuid>.enc`, under flat `logs/`, `memos/`, `todos/`, and `trash/` directories. Vault Directory representation and locked visibility remain open; this candidate layout is not a finalized Directory contract. See the [Vault plan](../development/plans/vault.md). Encrypted files use a versioned authenticated-encryption envelope containing magic, format version, algorithm and key identifiers, nonce, and authenticated ciphertext. The decrypted payload has its own schema version.
+**Planned, not implemented:** the earlier Storage direction proposes encrypted entries as independent binary files named `<uuid>.enc`, under flat `logs/`, `documents/`, `todos/`, and `trash/` directories. Vault Directory representation and locked visibility remain open; this candidate layout is not a finalized Directory contract. See the [Vault plan](../development/plans/vault.md). Encrypted files use a versioned authenticated-encryption envelope containing magic, format version, algorithm and key identifiers, nonce, and authenticated ciphertext. The decrypted payload has its own schema version.
 
 The planned cryptography is libsodium XChaCha20-Poly1305, with a random master key protected by a password-derived Argon2id key. Exact parameters and key lifecycle remain to be designed. Do not treat a GitHub Private repository as end-to-end encryption.
 
@@ -213,20 +257,21 @@ The planned cryptography is libsodium XChaCha20-Poly1305, with a random master k
 
 Persisted Folio Entries, including Directory metadata, are the source of truth. The primary working index is a rebuildable, non-authoritative in-memory Metadata Catalog. Normal Storage and the future Vault share its logical metadata and query model; the catalog does not impose Normal filenames or physical Directory layouts. Its headers remain Backend-private under server/include/storage/ in folio_backend, with namespace `folio::core::storage`. Domain Snapshots contain no index-specific fields.
 
-Canonical Core metadata is locator-free. Private Storage uses Located<Metadata> to pair each metadata value with its relative physical locator. Record metadata includes its type, privacy, and complete created/modified TimestampContexts. Directory has its own name/kind fields and remains first-class Entry metadata. Logs retain title, tags, and complete Log DateContext; Memos retain title, tags, and optional Directory ID; Todos retain title, status, priority, optional DueDate, and optional Directory ID. Directory metadata retains its UUID, UTF-8 logical name and module kind; its private Located wrapper supplies the relative locator. Body and subtask content are excluded. Snapshot conversion copies metadata without I/O, generating IDs, or consulting a clock.
+Canonical Core metadata is locator-free. Private Storage uses Located<Metadata> to pair each metadata value with its relative physical locator. Record metadata includes its type, privacy, common properties, projected Root ownership, and complete created/modified TimestampContexts. Directory has its own name/kind fields and remains first-class Entry metadata. Logs retain title, Tags, and complete Log DateContext; Documents retain title, Tags, and optional Directory ID; Todos retain title, Tags, status, priority, optional DueDate, and optional Directory ID. Directory metadata retains its UUID, UTF-8 logical name and module kind; its private Located wrapper supplies the relative locator. Body and Checkbox content are excluded. Snapshot conversion copies metadata without I/O, generating IDs, or consulting a clock.
 
-The catalog provides explicit insert, update, and remove operations with separate typed containers sharing one UUID identity namespace across Log, Memo, Todo, and Directory. Duplicate insertion across any of these types fails; a locator never establishes identity. Directory references must exist in the correct module. Queries return copies and never consult the filesystem. Module-root listing returns root Records in `RootListing::records` and Directories in `RootListing::directories`, while a Directory listing includes only Records with that Directory ID; child Directories are listed separately by module. Record search spans Directory memberships unless explicitly constrained; its results remain Log/Memo/Todo metadata. Queries support indexed fields and deterministic sorting with UUID tie-breaking. Text matching folds ASCII case only; non-ASCII UTF-8 bytes are preserved and compared exactly without Unicode normalization or locale-dependent folding.
+The catalog provides explicit insert, update, and remove operations with separate typed containers sharing one UUID identity namespace across Log, Document, Todo, and Directory. Duplicate insertion across any of these types fails; a locator never establishes identity. Directory references must exist in the correct module. Queries return copies and never consult the filesystem. Module-root listing returns root Records in `RootListing::records` and Directories in `RootListing::directories`, while a Directory listing includes only Records with that Directory ID; child Directories are listed separately by module. Record search spans Directory memberships unless explicitly constrained; its results remain Log/Document/Todo metadata. Direct Ownership relation indexes support Owner, Children, Ancestors and Descendants queries; they are derived from declarations and explicit Root metadata. Queries support indexed fields and deterministic sorting with UUID tie-breaking. Text matching folds ASCII case only; non-ASCII UTF-8 bytes are preserved and compared exactly without Unicode normalization or locale-dependent folding.
 
-The internal interface is server/include/storage/metadata_catalog.hpp. `RecordMetadata` is a `std::variant<LogMetadata, MemoMetadata, TodoMetadata>`; `record_type()` derives the RecordType from its alternative, preventing inconsistent type/payload pairs. `metadata_from()` overloads extract metadata from each Snapshot. `MetadataCatalog` owns `insert_record`, `update_record`, `remove_record`, corresponding Directory mutations, validated bulk `rebuild`, immutable view acquisition and Index bookkeeping. `MetadataCatalogView` owns `find_record`, `contains_entry` across all four types, Directory reads, `list_root`, `list_directory`, `list_directories`, and `query`. Explicit Entry updates preserve the registered type but can replace stale projected fields, including creation context and privacy. Updating locator and Directory ID together is the catalog's relocation operation. Occupied locators are reported as metadata conflicts rather than establishing identity. Referenced Directories cannot be removed or moved to another module.
+The internal interface is server/include/storage/metadata_catalog.hpp. `RecordMetadata` is a `std::variant<LogMetadata, DocumentMetadata, TodoMetadata>`; `record_type()` derives the RecordType from its alternative, preventing inconsistent type/payload pairs. `metadata_from()` overloads extract metadata and ownership declarations from each Snapshot without retaining bodies. `MetadataCatalog` owns `insert_record`, `update_record`, `remove_record`, corresponding Directory mutations, validated bulk `rebuild`, whole-tree Ownership validation, immutable view acquisition and Index bookkeeping. `MetadataCatalogView` owns `find_record`, `contains_entry` across all four types, Directory reads, Owner/Children/Ancestor/Descendant queries, `list_root`, `list_directory`, `list_directories`, and `query`. Explicit Entry updates preserve the registered type but can replace stale projected fields, including creation context and privacy. Updating locator and Directory ID together is the catalog's relocation operation. Occupied locators are reported as metadata conflicts rather than establishing identity. Referenced Directories cannot be removed or moved to another module.
 
 `RecordQuery` combines optional type, privacy, Directory membership, text/tag substring, created/modified timestamp ranges, Log-date range, and Todo status, priority, due-presence, due-kind, and due-range constraints. Constraints combine with AND. An absent membership constraint searches every Directory; an engaged empty optional selects roots, and an ID selects that Directory. Ranges are inclusive. Todo-specific constraints exclude other Entry types, and Log-date bounds exclude non-Logs. Due bounds match only the same Date/Datetime alternative; calendar dates and absolute timestamps are not implicitly converted using a timezone. Sorting supports UUID, type, created/modified time, title, Log date, due date, status, priority, and privacy. String sorting uses exact byte order; absent/inapplicable values remain last in both directions, and UUID ties remain ascending. Ascending due sorting puts calendar dates before datetimes. Root/Directory listings sort by UUID.
 
 The implementation keeps typed Immer persistent maps keyed by UUID strings, with
-boxed Log, Memo, Todo and Directory metadata. One UUID namespace spans all four
+boxed Log, Document, Todo and Directory metadata. One UUID namespace spans all four
 collections. A derived locator-to-UUID map validates locator uniqueness without
-scanning all primary Records. Persistent sets index Log/Memo/Todo roots and
-Directory members. Primary metadata remains membership truth; Directory objects
-never duplicate member lists. Insert, update and removal validate and publish
+scanning all primary Records. Persistent sets index Log/Document/Todo roots and
+Directory members; owner and direct-children maps project the validated Ownership
+tree. Primary metadata remains membership truth; Directory objects never duplicate
+member lists. Insert, update and removal validate and publish
 primary/derived changes together in one private candidate. Bulk `rebuild()` validates
 Directories before Records in an isolated candidate; there is no unchecked import.
 Nonempty Directories cannot be removed or changed to another kind.
@@ -253,16 +298,16 @@ The version-1 wire representation is a single MessagePack map, with string keys 
 | Record | Required fields | Optional fields (omitted when absent) |
 | --- | --- | --- |
 | Top level | `directories` (array), `entries` (array), `schema_version` (integer 1) | None |
-| Every Entry | `created`, `id`, `modified`, `privacy`, `relative_path`, `read_only`, `title`, `type` | Type-specific below |
-| Log | Common fields, `log_date`, `tags` | None |
-| Memo | Common fields, `tags` | `directory_id` |
+| Record common | `created`, `id`, `modified`, `ownership`, `privacy`, `relative_path`, `read_only`, `root_owned`, `tags`, `title`, `type` | Type-specific below |
+| Log | Common fields, `log_date` | None |
+| Document | Common fields | `directory_id` |
 | Todo | Common fields, `priority`, `status` | `directory_id`, `due_date` |
 | Directory | `id`, `kind`, `name`, `relative_path`, `read_only` | None |
 | TimestampContext | `nanoseconds`, `seconds`, `timezone` | `location` |
 | DateContext | `date`, `timezone` | `location` |
 | DueDate | `kind`, `value` | None |
 
-UUIDs are lowercase canonical RFC-variant UUIDv4 strings. `type` is `Log`, `Memo`, or `Todo`; Directory `kind` is `Memo` or `Todo`; `privacy` is `Normal`, `Protected`, or `Hidden`; `status` is `Pending` or `Completed`; and `priority` is `None`, `Low`, `Medium`, or `High`. Tags are ordered UTF-8 string arrays. Titles, Directory names, timezones, and locations retain their exact UTF-8 bytes, including an explicitly present empty location. Todo notes/subtasks and Log/Memo body content are never encoded.
+UUIDs are lowercase canonical RFC-variant UUIDv4 strings. `type` is `Log`, `Document`, or `Todo`; Directory `kind` is `Document` or `Todo`; `privacy` is `Normal`, `Protected`, or `Hidden`; `status` is `Pending` or `Completed`; and `priority` is `None`, `Low`, `Medium`, or `High`. Tags are ordered UTF-8 string arrays. Titles, Directory names, timezones, and locations retain their exact UTF-8 bytes, including an explicitly present empty location. Todo notes/Checkboxes and Log/Document body content are never encoded as metadata. The Index also persists derived direct Ownership relations and Root projection.
 
 Timestamp `seconds` is a signed 64-bit integer counting whole Unix seconds rounded toward negative infinity; `nanoseconds` is an integer in `[0, 999999999]`. For example, half a second before the epoch is seconds -1 and nanoseconds 500000000. Decoding rejects overflow or precision that the platform's `system_clock` cannot represent. Calendar dates are exact `YYYY-MM-DD` strings with valid dates and years 0000–9999, matching the existing text codec range. DueDate uses `kind = Date` with a DateContext `value`, or `kind = Datetime` with a TimestampContext `value`. No implicit timezone conversion occurs. Relative locators use UTF-8 `/` separators; absolute paths, drive prefixes, backslashes, NUL, empty components, and `.`/`..` components are rejected. Locators do not establish identity or imply filesystem access.
 
@@ -359,7 +404,7 @@ Parent creation is a separate mutation: a later failure can leave empty state/in
 
 ### Authoritative mutations and cached locators
 
-NormalRepository is the mutation interface. Log, Memo, and Todo create/update/move operations accept an optional per-call `MutationResultCallback<LogMetadata>`, `MutationResultCallback<MemoMetadata>`, or `MutationResultCallback<TodoMetadata>`; Directory create/rename accepts `MutationResultCallback<DirectoryMetadata>`. `MutationNotification<Metadata>` is a variant of `reference_wrapper<const Metadata>` and `reference_wrapper<const RepositoryMutationError>`. Both payloads borrow existing objects without copying metadata, errors, or Snapshots. No callback is retained; payloads are valid only during invocation and must not be retained or used to re-enter Repository mutations.
+NormalRepository is the mutation interface. Log, Document, and Todo create/update/move operations accept an optional per-call `MutationResultCallback<LogMetadata>`, `MutationResultCallback<DocumentMetadata>`, or `MutationResultCallback<TodoMetadata>`; Directory create/rename accepts `MutationResultCallback<DirectoryMetadata>`. `MutationNotification<Metadata>` is a variant of `reference_wrapper<const Metadata>` and `reference_wrapper<const RepositoryMutationError>`. Both payloads borrow existing objects without copying metadata, errors, or Snapshots. No callback is retained; payloads are valid only during invocation and must not be retained or used to re-enter Repository mutations.
 
 ```text
 Caller -> NormalRepository validates and persists Entry/Directory
@@ -373,7 +418,7 @@ Failure before callback invocation
        -> Coordinator marks Inconsistent if authoritative state may differ
 ```
 
-Repository uses its existing Snapshot directly for projection; it does not return or copy a complete Snapshot as a mutation receipt. Empty callbacks skip projection and notifications entirely and provide no Catalog consistency guarantee. Metadata excludes Entry bodies, Todo notes, and subtasks. Directory metadata locators name the physical folder, not `.folio-dir.toml`. A successful no-op move still notifies the callback with authoritative metadata, allowing a stale record to be corrected. Identical Catalog updates preserve the current unpersisted state.
+Repository uses its existing Snapshot directly for projection; it does not return or copy a complete Snapshot as a mutation receipt. Empty callbacks skip projection and notifications entirely and provide no Catalog consistency guarantee. Metadata excludes Entry bodies, Todo notes, and Checkbox content. Directory metadata locators name the physical folder, not `.folio-dir.toml`. A successful no-op move still notifies the callback with authoritative metadata, allowing a stale record to be corrected. Identical Catalog updates preserve the current unpersisted state.
 
 Mutation results are `Result<std::monostate, RepositoryMutationError>`. Successful operations return `std::monostate`; mutation failures contain a `MutationFailureStage` and the original `StorageError` as `cause`. Read, discovery, scan, filesystem, and Catalog APIs retain their existing error types. The three mutation failure stages are:
 
@@ -381,29 +426,29 @@ Mutation results are `Result<std::monostate, RepositoryMutationError>`. Successf
 - `AuthoritativeStateMayHaveChanged`: publication or another partial mutation occurred, or an unexpected writer exception prevents certifying non-publication. This includes an incomplete UUID Directory folder, atomic post-publication durability/cleanup errors, and partial moves.
 - `CatalogSynchronizationFailed`: authoritative data is available but metadata projection or the post-persistence callback failed, including synchronization after a successful no-op move.
 
-Persistence failure invokes the failure alternative of the same callback, without projecting success metadata. After successful persistence, callback errors and exceptions (including projection failure) retain the established `PostPersistFailure` diagnostic with `replacement_completed = true`, the saved path, and an explicit saved-data/reconciliation message. Atomic post-publication errors retain their original code, path, message, and system error. Classification does not replace those diagnostics. No rollback or automatic scan occurs.
+Persistence failure invokes the failure alternative of the same callback, without projecting success metadata. After successful persistence, a callback that returns a typed `PostPersistFailure` retains that diagnostic with `replacement_completed = true`, the saved path, and an explicit saved-data/reconciliation message. An unexpected callback/projection exception is an implementation defect: it raises a fatal invariant boundary carrying the same persistence evidence rather than fabricating an ordinary operation result. Atomic post-publication errors retain their original code, path, message, and system error. Classification does not replace those diagnostics. No rollback or automatic scan occurs.
 
-Repository does not know CatalogCoordinator or own a Catalog. CatalogCoordinator borrows the owner-supplied Catalog and constructs and stores eight typed callbacks once in its constructor: explicit creation and update callbacks for Log, Memo, Todo, and Directory metadata. Creation callbacks call Catalog insertion; update callbacks call Catalog update and also serve moves and Directory renames. Each callback handles both notification alternatives: saved metadata applies a Catalog update, while a classified failure marks Inconsistent unless its stage is `BeforeAuthoritativeChange`. Catalog update errors/exceptions mark Inconsistent inside the Coordinator wrapper. Repository translates them into the classified mutation result while preserving saved data. No I/O occurs during callback construction.
+Repository does not know CatalogCoordinator or own a Catalog. CatalogCoordinator borrows the owner-supplied Catalog and constructs and stores eight typed callbacks once in its constructor: explicit creation and update callbacks for Log, Document, Todo, and Directory metadata. Creation callbacks call Catalog insertion; update callbacks call Catalog update and also serve moves and Directory renames. Each callback handles both notification alternatives: saved metadata applies a Catalog update, while a classified failure marks Inconsistent unless its stage is `BeforeAuthoritativeChange`. Catalog update errors/exceptions mark Inconsistent inside the Coordinator wrapper. Repository translates them into the classified mutation result while preserving saved data. No I/O occurs during callback construction.
 
-The const-reference accessors are `log_creation_callback()`, `log_update_callback()`, `memo_creation_callback()`, `memo_update_callback()`, `todo_creation_callback()`, `todo_update_callback()`, `directory_creation_callback()`, and `directory_update_callback()`. Callers pass the corresponding stored callback directly to Repository. No callback is rebuilt or copied by these accessors or by Repository's callback parameter. Callbacks borrow the coordinator and update the same owner-supplied Catalog even after startup adoption or successful full Refresh; the coordinator must outlive their use and remains non-copyable/non-movable. Application-level callers still ensure the Catalog is Ready and matches the Repository's Normal root.
+The const-reference accessors are `log_creation_callback()`, `log_update_callback()`, `document_creation_callback()`, `document_update_callback()`, `todo_creation_callback()`, `todo_update_callback()`, `directory_creation_callback()`, and `directory_update_callback()`. Callers pass the corresponding stored callback directly to Repository. No callback is rebuilt or copied by these accessors or by Repository's callback parameter. Callbacks borrow the coordinator and update the same owner-supplied Catalog even after startup adoption or successful full Refresh; the coordinator must outlive their use and remains non-copyable/non-movable. Application-level callers still ensure the Catalog is Ready and matches the Repository's Normal root.
 
 ```cpp
 MetadataCatalog catalog;
 NormalRepository repository(paths.normal_root);
 CatalogCoordinator coordinator(paths, catalog);
 // Initialize before operations. Queries use catalog directly.
-auto created = repository.create_memo(
-    snapshot, coordinator.memo_creation_callback(), coordinator.creation_check());
-auto result = repository.update_memo(
-    snapshot, relative_path, coordinator.memo_update_callback());
+auto created = repository.create_document(
+    snapshot, coordinator.document_creation_callback(), coordinator.creation_check());
+auto result = repository.update_document(
+    snapshot, relative_path, coordinator.document_update_callback());
 // Handle result explicitly. Its error contains stage and the original cause.
 ```
 
-For each operation with a nonempty callback, Repository invokes it at most once: saved metadata or a classified failure. Failure before invocation, including metadata projection failure, sends the failure alternative. If the callback itself returns an error or throws while updating Catalog, the Coordinator wrapper marks Inconsistent immediately; Repository returns `CatalogSynchronizationFailed`/`PostPersistFailure` without calling the callback recursively. Errors or exceptions from failure notification cannot replace the original operation diagnostic. Failure handling changes neither Catalog metadata nor its unpersisted flag and performs no file I/O. Successful mutations never clear an existing inconsistency; `mark_needs_refresh()` remains private.
+For each operation with a nonempty callback, Repository invokes it at most once as saved metadata or a classified expected failure. Failure before invocation, including an exception during metadata projection, sends the failure alternative and then rethrows the unexpected implementation failure as fatal invariant evidence. If the callback returns an error while updating Catalog, the Coordinator wrapper marks Inconsistent immediately; Repository represents that expected `CatalogSynchronizationFailed`/`PostPersistFailure`. If the callback throws, it is not called recursively and the exception escapes as a fatal invariant carrying saved-data evidence. Errors or exceptions from failure notification cannot replace the original operation diagnostic. Failure handling changes neither Catalog metadata nor its unpersisted flag and performs no file I/O. Successful mutations never clear an existing inconsistency; `mark_needs_refresh()` remains private.
 
 MutationOrchestrator supplies the matching Coordinator callback for each managed mutation and handles the returned result for reporting. There is no separate result-forwarding method, failure callback, or public consistency setter. Standalone Repository operations can omit callbacks, but do not synchronize Catalog automatically. An arbitrary callback must handle both alternatives and is responsible for its own side effects and consistency handling.
 
-Repository uses an explicit result boundary to track partial mutations and translate unexpected exceptions. There is no destructor-based notification. `StorageError::replacement_completed` still means destination publication occurred, independently of crash durability or complete operation success; it is not expanded to describe an incomplete Directory folder. The mutation failure stage provides that Repository-level distinction. A failed move may leave two authoritative paths, or only the destination with uncertain source-removal durability. A partial move with duplicate UUIDs or an incomplete Directory may prevent full Refresh until a future recovery workflow or explicit external reconciliation resolves the authoritative conflict. Returning or notifying an error never rolls back files, runs Refresh, or accesses the persistent Index.
+Repository uses an explicit result boundary for expected mutation failures and a separate fatal invariant boundary for unexpected exceptions. There is no destructor-based notification. Unexpected exceptions escape as `InvariantError` with the latest mutation stage/evidence attached; they are not translated into ordinary operational errors. `StorageError::replacement_completed` still means destination publication occurred, independently of crash durability or complete operation success; it is not expanded to describe an incomplete Directory folder. The mutation failure stage provides that Repository-level distinction. A failed move may leave two authoritative paths, or only the destination with uncertain source-removal durability. A partial move with duplicate UUIDs or an incomplete Directory may prevent full Refresh until a future recovery workflow or explicit external reconciliation resolves the authoritative conflict. Returning or notifying an error never rolls back files, runs Refresh, or accesses the persistent Index.
 
 Inconsistent is separate from unpersisted: it blocks Index saving even if the old Catalog is marked persisted. Successful full Refresh restores Ready and leaves the reconciled Catalog unpersisted; failed Refresh preserves Catalog contents, consistency status, and persistence state. Targeted corrections do not automatically clear a previously flagged global inconsistency. MutationOrchestrator owns callback selection and Application error/result mapping; Repository retains persistence sequencing. Ordinary Catalog updates perform no filesystem I/O.
 
@@ -424,11 +469,11 @@ Vault has a different synchronization policy. Its planned complete encrypted pri
 
 ### Authoritative catalog reconstruction and future verification
 
-`NormalRepository::scan()` returns `Result<NormalRepositoryScanResult, StorageError>` containing separate typed deques `logs`, `memos`, `todos`, and `directories` with actual relative locators, plus `ExcludedObject` path/message diagnostics. Each file is decoded into a temporary Snapshot and immediately projected through `metadata_from`; bodies, Todo notes, and subtasks are not retained in the scan result. Results are sorted by relative path for deterministic scanning. It reuses the existing codecs and repository loading checks, including Normal privacy, module placement, Directory identity/kind, and logical versus physical membership. Enumeration recognizes `.md` Logs/Memos and `.toml` Todos, reads `.folio-dir.toml` separately, and excludes reserved atomic temporary files. Existing Entry filenames need not match their stored UUID or creation timestamp. Unrelated objects may produce nonfatal diagnostics; they are never parsed as Entries. Enumeration does not repair, delete, or write any file. Unrecognized module-root folders are inspected only for immediate formal-file or Directory-metadata evidence: such evidence is an ambiguous unsupported layout and fails; otherwise a diagnostic is returned without recursive traversal. Subfolders inside a recognized user Directory are rejected. Directory metadata at a module root is rejected as misplaced.
+`NormalRepository::scan()` returns `Result<NormalRepositoryScanResult, StorageError>` containing separate typed deques `logs`, `documents`, `todos`, and `directories` with actual relative locators, plus `ExcludedObject` path/message diagnostics. Each file is decoded into a temporary Snapshot and immediately projected through `metadata_from`; bodies, Todo notes, and Checkbox content are not retained in the scan result. Results are sorted by relative path for deterministic scanning. It reuses the existing codecs and repository loading checks, including Normal privacy, module placement, Directory identity/kind, and logical versus physical membership. Enumeration recognizes `.md` Logs/Documents and `.toml` Todos, reads `.folio-dir.toml` separately, and excludes reserved atomic temporary files. Existing Entry filenames need not match their stored UUID or creation timestamp. Unrelated objects may produce nonfatal diagnostics; they are never parsed as Entries. Enumeration does not repair, delete, or write any file. Unrecognized module-root folders are inspected only for immediate formal-file or Directory-metadata evidence: such evidence is an ambiguous unsupported layout and fails; otherwise a diagnostic is returned without recursive traversal. Subfolders inside a recognized user Directory are rejected. Directory metadata at a module root is rejected as misplaced.
 
 Malformed recognized files, unsupported schemas, duplicate internal Entry or Directory UUIDs, missing Directory metadata/references, mismatched membership, unexpected nested Directories, unsafe managed symlinks, and filesystem failures prevent a complete successful result. No partial authoritative result is adopted. Missing module folders represent empty modules because repository creation bootstraps them lazily. An absent Normal root likewise represents empty storage; an invalid existing root is an error. Callers must exclude concurrent external filesystem changes during enumeration, as for other repository operations; enumeration is not a multi-file transaction.
 
-`MetadataCatalog::rebuild` accepts complete typed primary Entry and Directory metadata, validates a temporary candidate using existing insertion rules, and adopts it only on success. Directories are inserted before Entries, so input ordering cannot create unresolved references. Root and Directory reverse membership indexes are reconstructed from primary records rather than supplied independently. Failure preserves the active Catalog and its unpersisted state. Successful reconstruction sets `unpersisted()` even for an empty result, because authoritative reconstruction does not acknowledge a persisted Index snapshot. Normal queries and ordinary mutations do not invoke this operation or filesystem enumeration.
+`MetadataCatalog::rebuild` accepts complete typed primary Entry and Directory metadata, validates a temporary candidate using existing insertion and whole-tree Ownership rules, and adopts it only on success. Directories are inserted before Records, so input ordering cannot create unresolved references. Root, Directory membership and direct Ownership relation indexes are reconstructed rather than supplied as independent authority. Invalid authoritative Ownership rejects the whole candidate; it does not define Catalog Inconsistent by itself. Failure preserves the active Catalog and its unpersisted state. Successful reconstruction sets `unpersisted()` even for an empty result, because authoritative reconstruction does not acknowledge a persisted Index snapshot. Normal queries and ordinary mutations do not invoke this operation or filesystem enumeration.
 
 CatalogMaintenance::reconstruct_full() requests complete scan metadata from NormalRepository. Maintenance validates configured roots before scanning. It reserves exact capacities for the separate typed Catalog rebuild input vectors, then moves records from each typed deque into its corresponding vector in one pass. Entry types remain separate throughout bulk rebuilding. Deques avoid relocating previously collected records during append; the conversion requires temporary container storage but does not deep-copy metadata strings. Full scans are reserved for unavailable Indexes or explicitly requested Refresh; normal CRUD, queries, and navigation do not invoke them. Successful reconstruction establishes coordinator Ready status, including after a missing or corrupt startup Index. Scan or Catalog validation failure preserves the active Catalog, its unpersisted flag, and coordinator status. Diagnostics are returned to the caller. Rebuilding neither reloads nor immediately saves the persistent Index. Backend Application wiring is implemented; targeted correction policy and automatic TUI navigation Checks remain deferred. Full reconstruction is separate from ordinary Repository-to-Catalog mutation coordination.
 
@@ -438,7 +483,7 @@ Explicit full Refresh request
   -> CatalogMaintenance::reconstruct_full()
   -> NormalRepository::scan() -> typed metadata deques + diagnostics
   -> exactly reserved vectors, moving metadata
-  -> MetadataCatalog::rebuild(logs, memos, todos, directories)
+  -> MetadataCatalog::rebuild(logs, documents, todos, directories)
   -> CatalogCoordinator::publish_full_refresh(candidate)
        establish durable session if needed
        adopt validated state + Ready under publication mutex
@@ -471,15 +516,15 @@ Planned Recovery journals live under persistent State, outside Cache and are dis
 
 ### Primary Entry Models
 
-Log, Memo, Todo, and Directory are Folio's four first-class Entry models. Each owns its own identity and domain data. Directory currently has an ID, kind, and name, without body content, privacy, or timestamps. Privacy levels are `Normal`, `Protected`, and `Hidden`; ordinary post-creation privacy mutation is not exposed. A future shared Tag rename/delete operation would need to update Log and Memo references; it is not implemented.
+Log, Document, Todo, and Directory are Folio's four first-class Entry models. Each owns its own identity and domain data. Log, Document and Todo compose common Record properties. Directory currently has an ID, kind, and name, without body content, privacy, or timestamps. Privacy levels are `Normal`, `Protected`, and `Hidden`; ordinary post-creation privacy mutation is not exposed. A future shared Tag rename/delete operation would need to update Log, Document and Todo references; it is not implemented.
 
 ### Organization and Embedded Data
 
-Directory is an organizational Entry with an explicit Memo or Todo kind, referenced optionally by Memo/Todo Entries of that module. It has no Log association, parent pointer, or parent ID; nested Directories are not supported. Filesystem layout and `.folio-dir.toml` handling belong to storage code. Subtasks are part of Todo and are not independently indexed or persisted.
+Directory is an organizational Entry with an explicit Document or Todo kind, referenced optionally by Document/Todo Entries of that module. It has no Log association, parent pointer, or parent ID; nested Directories are not supported. Filesystem layout and `.folio-dir.toml` handling belong to storage code. Checkboxes are part of Todo and are not independently indexed or persisted.
 
 ### Snapshot, Restore, and Codec Support
 
-Typed in-memory snapshots and static restore factories are available for Log, Memo, Todo, and Directory. Snapshots preserve IDs and stored state and do not contain schema versions. The in-memory v1 codecs map common value types plus Todo and Directory snapshots to TOML, and Log and Memo snapshots to Markdown with TOML front matter; they do not perform file I/O or encryption. All four domain classes remain independent; no common Entry base class is required. Storage, Vault, and sync behavior must not be placed in TUI components.
+Typed in-memory snapshots and static restore factories are available for Log, Document, Todo, and Directory. Snapshots preserve IDs and stored state and do not contain schema versions or Revision tokens. The in-memory v1 codecs map common value types plus Todo and Directory snapshots to TOML, and Log and Document snapshots to Markdown with TOML front matter; they do not perform file I/O or encryption. All four domain classes remain independent; Records compose common properties without a common Entry base class. Storage, Vault, and sync behavior must not be placed in TUI components.
 
 ## Git Boundaries
 
@@ -491,11 +536,11 @@ Public headers under lib/include/folio/core/ describe the in-memory models. Curr
 boundaries and limitations are:
 
 - `types.hpp` now defines `Privacy { Normal, Protected, Hidden }`, matching the design.
-- `Memo` and `Todo` now store optional Directory IDs; `Log` has no Directory field. Directory remains an in-memory logical model with no filesystem access or physical path mapping in Core; its v1 TOML metadata codec is in-memory only.
+- `Document` and `Todo` store optional Directory IDs; `Log` has no Directory field. Directory remains an in-memory logical model with no filesystem access or physical path mapping in Core; its v1 TOML metadata codec is in-memory only.
 - Time data is represented by `TimestampContext` and `DateContext`; the in-memory codec serializes them as RFC 3339 UTC timestamp strings and `YYYY-MM-DD` date strings, with timezone and optional location stored separately.
-- `Log`, `Memo`, `Todo`, and `Directory` expose typed in-memory snapshots, static restore factories, and v1 in-memory codecs. Privacy remains immutable after construction.
-- The private Storage subsystem in folio_backend provides Repository path/layout validation, Normal Entry naming and persistence, reusing shared I/O atomic operations. Storage declarations live under server/include/storage/ with implementations in server/src/storage/, outside the public Core API. It does not load configuration, create Vault storage, or provide journals, migrations, or automated filesystem reconciliation. Binary index encoding and explicit Catalog lifecycle persistence are available internally. Its in-memory Metadata Catalog is a separate projection; explicit full rebuild is coordinated through NormalRepository, with ordinary mutation coordination supported by optional metadata callbacks on Repository operations. `Subtask` is currently embedded in `Todo`, consistent with the design.
-- `Tag` is a value type, but there is no shared tag rename/delete operation that updates Log and Memo references.
+- `Log`, `Document`, `Todo`, and `Directory` expose typed in-memory snapshots, static restore factories, and v1 in-memory codecs. Log, Document and Todo compose `RecordProperties`; Privacy remains immutable after construction.
+- The private Storage subsystem in folio_backend provides Repository path/layout validation, Normal Entry naming and persistence, reusing shared I/O atomic operations. Storage declarations live under server/include/storage/ with implementations in server/src/storage/, outside the public Core API. It does not load configuration, create Vault storage, or provide journals, migrations, or automated filesystem reconciliation. Binary index encoding and explicit Catalog lifecycle persistence are available internally. Its in-memory Metadata Catalog is a separate projection; explicit full rebuild is coordinated through CatalogMaintenance/NormalRepository, with ordinary mutation coordination supported by optional metadata callbacks on Repository operations. `Checkbox` values are embedded in `Todo`.
+- `Tag` is a value type shared by Log, Document and Todo, but there is no tag rename/delete operation that updates those references.
 - `DateContext` includes a calendar date, timezone, and optional location; `TimestampContext` includes an absolute timestamp, timezone, and optional location. Privacy rules for these fields in indexes and public metadata remain defined by the Vault/index design.
 
 ## Open and deferred persistence decisions
@@ -529,7 +574,7 @@ CatalogCoordinator → IndexCodec / I/O → application.state/index/normal.msgpa
 Explicit refresh_all → Repository.scan → typed metadata → Catalog.rebuild
 ```
 
-The owner must supply matching callbacks; standalone Repository use does not synchronize Catalog. Managed creation additionally supplies `creation_check()` to check all four Catalog identity maps before publication. It reserves no ID; single-writer execution is enforced by RequestCoordinator's one Mutation worker. Without that check, standalone creation retains global on-disk uniqueness discovery. Omitted Record locators intentionally request UUID discovery. Known locator operations never silently rediscover after StaleLocator. Directory load/rename use kind/UUID-derived paths directly.
+The owner must supply matching callbacks; standalone Repository use does not synchronize Catalog. Managed creation additionally supplies `creation_check()` to check all four Catalog identity maps before publication. It reserves no ID; DF enforces a temporary one-writer dispatch restriction through RequestCoordinator. Without that check, standalone creation retains global on-disk uniqueness discovery. Omitted Record locators intentionally request UUID discovery. Known locator operations never silently rediscover after StaleLocator. Directory load/rename use kind/UUID-derived paths directly.
 
 Publication followed by failure is not rollback. Typed failure notifications distinguish BeforeAuthoritativeChange, AuthoritativeStateMayHaveChanged, and CatalogSynchronizationFailed. Coordinator callbacks mark Inconsistent for the latter two; original diagnostics survive. No automatic scan, rollback, or Index I/O follows. Optional/custom callbacks cannot certify consistency by themselves.
 
@@ -537,7 +582,7 @@ Publication followed by failure is not rollback. Typed failure notifications dis
 
 Current initialize checks the durable State Session Marker first. A previous Marker bypasses Index loading and forces authoritative rebuilding. Without a Marker it attempts the Index once; missing/corrupt/unsupported/over-limit caches trigger reconstruction, while other I/O/path failures are reported. Valid Index startup performs no authoritative verification. Rebuild never immediately saves. shutdown_save acknowledges persistence only after successful atomic writing; repeated calls/retries are permitted. Once at orderly shutdown is caller policy, with explicit error handling, not destructor work or a once-only guard.
 
-Current MessagePack schema is version 1. Its historical `entries` array contains Records, and `directories` contains Directory metadata; terminology alignment does not rename wire keys or require a schema bump. It stores primary typed metadata only, never reverse membership, Markdown bodies, Todo notes, or subtasks. Decoding validates a temporary Catalog and returns it marked persisted. Encoding is read-only and does not acknowledge a successful disk save. Detailed field representations and resource limits remain in [Storage's binary metadata codec section](#binary-metadata-codec).
+Current MessagePack schema is version 1. Its historical `entries` array contains Records, and `directories` contains Directory metadata; terminology alignment does not rename wire keys or require a schema bump. It stores primary typed metadata, including Root status and parsed ownership declarations; decoding reconstructs and validates derived relation projections. It does not store Markdown bodies, Todo notes, or Checkbox content. Decoding validates a temporary Catalog and returns it marked persisted. Encoding is read-only and does not acknowledge a successful disk save. Detailed field representations and resource limits remain in [Storage's binary metadata codec section](#binary-metadata-codec).
 
 Snapshot-to-metadata coverage guards in [metadata tests](../../tests/storage/metadata_catalog_test.cpp) intentionally require explicit user approval before changing their field classifications. A requested model change alone is not permission to weaken the guards.
 
@@ -638,7 +683,7 @@ Long readers retain old structural branches until their views are released.
 
 ### How a metadata change is published
 
-Example: change Memo X's title from `Old` to `New`. These diagrams describe
+Example: change Document X's title from `Old` to `New`. These diagrams describe
 in-memory Catalog publication, not authoritative-file persistence.
 
 **1. Current state.** Catalog and an existing MetadataCatalogView retain the same
@@ -646,7 +691,7 @@ immutable State A.
 
 ```text
 Catalog.state_ --+
-                 +--> State A --> Memo map --> Box X: "Old"
+                 +--> State A --> Document map --> Box X: "Old"
 Existing view ---+
 ```
 
@@ -657,7 +702,7 @@ B is not yet visible through the Catalog or its existing views.
 ```text
 Catalog.state_ --> State A -+
                             |
-                            +--> Shared Memo map --> Box X: "Old"
+                            +--> Shared Document map --> Box X: "Old"
                             |
 Private candidate State B --+
 ```
@@ -721,3 +766,40 @@ Index decoding and full reconstruction use the bulk `MetadataCatalog::rebuild()`
 path: one isolated State is populated and validated before replacing the destination.
 Failures preserve the previous Catalog and its retained immutable views. The locator
 lookup is reconstructed in memory and adds no persisted Index fields.
+
+## Ownership projection and maintenance boundary
+
+The [ownership specification](../domain/ownership.md#ownership-authority) owns
+business authority and structural invariants. DF implements Ownership projection
+while Catalog remains derived: index direct
+Owner/Child relations to support Owner, Children, Ancestors and Descendants queries.
+Traversal-derived information need not be fully materialized. Preserve immutable
+views and coordinated publication; future ordinary Refs/Backlinks may reuse suitable
+relation indexing without prematurely requiring a general graph engine.
+
+Catalog owns in-memory validation/construction of its projection, not file loading,
+Folio parsing, Build/Rebuild workflows or maintenance orchestration. The shared
+Semantic Parser recognizes declarations; Repository reads authoritative files;
+CatalogMaintenance handles applicable construction and maintenance workflows; and
+CatalogCoordinator manages session/readiness and safe publication. Shared Ownership
+validation is reused across maintenance and operations.
+The existing `MetadataCatalog::rebuild()` is an in-memory bulk-construction primitive,
+not repository discovery or the owner of reconstruction orchestration.
+
+`CatalogStatus::Inconsistent` continues to mean possible synchronization failure
+between authoritative data and its projection, such as persistence completing
+without successful Catalog synchronization. Invalid authoritative Ownership alone
+is Catalog Inconsistent by itself; no additional local/global inconsistency state is
+introduced. A failed Refresh that establishes divergence from authoritative data
+uses the existing Inconsistent status and blocks new ordinary write grants while
+retaining the previous immutable view. Other authoritative-data failures require
+handling in their concrete operation, Recovery or sync design.
+
+### Structured Ownership diagnostics
+
+Reconstruction retains bounded structural Ownership issues with the Record UUID,
+optional target, Body/Notes field and applicable byte range. Maintenance preserves
+this context in Application results and IPC. The validator and result/wire boundary
+retain at most 128 structural diagnostics; an invalid candidate remains rejected.
+These values contain no Entry bodies or physical locators. Parser syntax diagnostics
+continue to use the separate source-aware `ContentDiagnostic`.

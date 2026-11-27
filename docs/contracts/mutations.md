@@ -6,7 +6,7 @@ immediate Todo status changes, and connection-owned Entry Edit Locks through
 `folio/application/mutation.hpp`; result/evidence contracts and
 `MutationId` retain their Phase 4.2b ownership. The Backend implementation is
 `server/src/operations/mutation_orchestrator.cpp`. Query APIs, protocol version 1, bounded
-complete-message transport and admission remain. One Mutation worker preserves
+complete-message transport and admission remain. One temporary write worker preserves
 sequential writes while queries/Loads execute independently through RequestCoordinator.
 See the [unified IPC protocol](ipc.md).
 
@@ -15,6 +15,38 @@ and [business lifecycle](../domain/lifecycle.md) define evolving domain meaning.
 Their [integration plan](../development/plans/domain-integration.md) preserves this
 execution/locking/evidence contract. Embedded Commands and compound ownership
 operations are not implemented by the existing Create/Update/Move APIs.
+
+## Target execution and safe transition
+
+[Command System](../architecture/command-system.md) is canonical for Processes,
+Reservations, editing/revision separation and multi-effect results. DF implements
+content-fingerprint Revision validation and separates editing ownership from
+execution permission under the
+[DF plan](../development/plans/domain-foundation.md). Exclusive editing remains
+default policy; it is not universal mutation authorization. Every affected
+full-replacement path validates Revision before weakening its previous blanket lock
+check. Save business
+semantics explicitly interpret candidate content; Repository persistence never
+executes embedded Commands. Process business success/failure and each actual
+authoritative effect must remain distinguishable; current single-Entry evidence
+is not a complete future Process result model.
+
+Concrete revision/result implementation decisions live in the
+[DF Implementation Design](../development/plans/domain-foundation-design.md#4-revision-validation).
+DF implements exact-file content fingerprints, mandatory full-save/Directory Rename
+preconditions and current-state semantics for immediate status/Move unless the
+caller supplies a revision. These are current API/wire fields.
+
+The shared error reason vocabulary includes `DependenciesChanged`,
+`InvalidReservation`, `RevisionConflict`, `OwnershipInvalid` and
+`UnsupportedCreationIntent`. A Process whose protected dependency changes before
+authoritative work returns `DependenciesChanged`. Nested, duplicate or otherwise
+invalid Reservation requests return `InvalidReservation`. Managed Save rejects
+invalid ownership syntax as `OwnershipInvalid`, Creation Intent that DF cannot
+execute as `UnsupportedCreationIntent`, and unsupported removal/retargeting of an
+established relationship as `OwnershipInvalid`. These are typed outcomes; parser
+source ranges remain private diagnostics until the later semantic interaction
+protocol is designed.
 
 ## Principles and invariants
 
@@ -29,27 +61,19 @@ filesystem work; Frontend claims cannot override it. A readable Entry with
 unrecognized properties returns `EntryWriteProtected` with
 `NotApplied` before persistence. Matching schema numbers do not bypass this check.
 
-## Application Operation taxonomy — Approved
+## Application request taxonomy
 
-```text
-Application Operation
-├── Access Operation
-│   ├── Browse
-│   ├── Metadata Query
-│   ├── Directory Listing
-│   └── Record Loading
-└── Mutation Operation
-    ├── Create
-    ├── Update
-    ├── Move
-    └── Delete / Trash (future)
-```
+The [Command System](../architecture/command-system.md) is the accepted execution
+contract.
+Command is the execution concept; Access/Mutation describe behavior and may occur
+within one Process. No additional general Operation or Action system is defined.
+The current API/wire still groups Browse, Query, Directory Listing and Loads as
+Access, and Create/Update/Move/status as Mutations; these are implemented names,
+not a restriction on Command composition. Existing `OperationRequest` and callback
+names need contextual review, not mechanical renaming.
 
-These are architectural concepts, not C++ inheritance requirements. Access
-Operations retrieve information without changing authoritative business data.
-After a lost response, a Frontend can generally issue a fresh query after
-reconnecting; its results may reflect newer state. Mutation Operations may have
-changed authoritative data despite a lost response, so blind replay is unsafe.
+A fresh query after reconnect may observe newer state. An authoritative change may
+have happened despite a missing response; blind replay remains unsafe.
 
 A `MutationId` identifies one mutation intention, independently of an Entry UUID
 or Draft identity. The Frontend generates it before submission, associates it
@@ -123,10 +147,10 @@ Three logical property categories are explicit:
    by Update and Move; Create supplies both `created` and `modified`. The Backend
    preserves timestamp, timezone and optional location, without enforcing equality
    or monotonicity. This is not a revision token.
-2. **Membership / Location:** Move manages Memo/Todo `directory_id` and the
+2. **Membership / Location:** Move manages Document/TODO `directory_id` and the
    corresponding Normal physical location. Directory Rename changes only the
    logical name; the UUID folder and member files remain fixed.
-3. **Editable Content & Metadata:** Update supplies complete LogEditableFields, MemoEditableFields
+3. **Editable Content & Metadata:** Update supplies complete LogEditableFields, DocumentEditableFields
    or TodoEditableFields, excluding identity, creation, privacy, membership and locators.
    Backend loads the current authoritative Snapshot, applies those fields and
    Modification Context, then calls the existing full-file Repository Update.
@@ -138,7 +162,10 @@ context in its persisted model; Directory Create/Rename do not invent one.
 The Backend generates one Entry UUID for Create. Frontend-generated MutationId is
 independent. Successful operations return the canonical Core metadata appropriate
 to the Entry type. Full Editable Fields are not a patch API; immediate Todo status
-changes read the current Snapshot and preserve every unrelated field.
+changes read the current Snapshot and preserve every unrelated field. Frontend Move
+and SetTodoStatus expose optional expected Revision overloads. Omitting it preserves
+current-state semantics; supplying it requires exact equality under the final
+Reservation and returns `RevisionConflict` without a silent retry.
 
 Execution requires Ready, checks current Catalog existence/type/membership and
 lock permission before writing, and uses current Catalog locators without UUID
@@ -169,17 +196,30 @@ Acquisition and Load are separate requests. RequestCoordinator schedules concurr
 Access while preserving Edit Lock ownership and conflicting-operation ordering; see
 [execution safety](ipc.md#execution-safety-and-bounds).
 
-Full content Update requires an existing owned lock. Immediate operations (Move,
-Directory Rename and Todo status change) check and execute adjacently on the
-executor: another owner's lock rejects them; unlocked Entries need no separate
-temporary lock record; the owner's existing lock remains afterward. Rename is a
-logical organizational mutation, not a physical Directory relocation. It obeys
-lock ownership without locking all member Records. Reads require no locks.
+Full replacement Update requires the Revision captured by the caller's authoritative
+Load or successful mutation response. Editor Saves additionally set the editor
+policy flag and require their real Session's owned Edit Lock. Non-editor Update,
+Move, Directory Rename and TODO status changes do not universally require that
+lock. Move/status default to current-state patch semantics and optionally accept
+a base Revision; Rename requires one. Validation occurs while holding the final
+execution Reservation, before authoritative changes. A mismatch or missing
+required token returns verified NotApplied/RevisionConflict; the Backend never
+retries against a freshly loaded base. Keep the complete stale Draft and its base
+for later reconciliation. Rename remains a display-name change, not relocation.
+
+Revision is BLAKE2b-256 over a length-framed Type domain and exact authoritative
+bytes, including retained readable extensions. It denotes state equality, not
+chronological history, authorization or execution evidence; identical bytes may
+produce the same token after intervening changes. Tokens are transmitted as
+exactly 32 binary bytes on existing annotated Load and mutation envelopes. They
+are neither Core Snapshot fields nor metadata-query projections and are not
+persisted as schema counters or Index fields. Directory Load supplies its token.
 
 Workers and their accepted executor actions share a private connection-lifetime
 token. The lock registry holds weak ownership. Disconnect cannot expire ownership
 while an accepted action still retains that token, so a queued owner Update remains
-authorized and competing work cannot bypass it. After the worker and accepted
+eligible under editing policy; competing Editors cannot bypass that ownership.
+A non-editor change can still invalidate its base Revision. After the worker and accepted
 work release the token, ownership expires; the next executor operation removes
 expired entries. No cleanup request competes with a full or closed admission
 queue. No worker accesses the lock registry, Catalog or Repository.
@@ -234,21 +274,21 @@ Session Marker/Index remain derived-state recovery mechanisms, not mutation rece
 | MUT-03 | Open design | Persistent Mutation Receipts and cross-restart Mutation status lookup are absent. Both require a crash-consistent persistence design; revisit with Recovery before promising history or lookup. |
 | MUT-04 | Open design | Mutation deduplication and idempotency are absent and need mutation-specific safety rules before replay is considered. |
 | MUT-05 | Open design | Separate `RequestId` is not implemented because present exchanges are sequential; reconsider with concurrent requests or Push Event protocol design. |
-| MUT-06 | Open design / deferred implementation | Revision checking remains undecided; session-local Edit Locks are implemented in 4.3a. Revisit stale-buffer/conflict protection and fresh validation with Recovery; locks do not prove offline drafts conflict-free. |
+| MUT-06 | Foundation implemented; advanced handling deferred | DF supplies exact-content Revision tokens and protected rejection of stale full replacements, then relaxes universal Edit Lock checks. NA/NR-Draft retain stale-buffer/draft presentation and reconciliation; richer dependency validation remains operation-specific. Edit Locks do not prove offline drafts conflict-free. |
 | MUT-07 | Deferred implementation | Shared persistent Draft Recovery and correlation using `MutationId` are not implemented. They require retained submission evidence and distinct buffer restoration/application contracts; revisit in NA/NR-Draft under the [Work Package roadmap](../development/roadmap.md). |
 | MUT-08 | Deferred implementation / security review | Vault-safe Draft and evidence persistence requires encryption and visibility review in VE/VR; do not persist sensitive content in plaintext. |
 | MUT-09 | Deferred implementation / further design | Compound Move recovery and Delete/Trash semantics require explicit partial-failure resolution in their respective design phases. |
 | MUT-10 | Deferred implementation | Frontend reconnection and concrete notifications are assigned to NA/NR-Draft (remaining Phase 4.4b work); preserve drafts and do not replay unknown outcomes. |
 | MUT-11 | Not Guaranteed | Exactly-once execution, safe automatic replay of Unknown mutations, and proof of execution from MutationId alone are not provided. Correlation is not a receipt; reconsider only with mutation-specific safety evidence and justified persistence mechanisms. |
 | MUT-12 | Implemented for current Normal operations | Concrete payloads, correlated final results and dispatch are implemented in 4.3a through the existing protocol/queue. Unsupported or malformed wire tags are rejected before acceptance; no fake handler or speculative Delete/Trash payload exists. |
-| MUT-13 | Open design | Internal schema-versioning policy remains undecided before release. Version 1 is retained without negotiation or a separate Mutation version; review actual compatibility changes in DF and release promises in RL before defining compatibility guarantees. |
+| MUT-13 | Confirmed pre-v1.0 policy; release compatibility guarantees deferred | All schema versions remain 1 before v1.0 under the [Storage policy](storage.md#pre-v10-refactor-policy), without negotiation or a separate Mutation version. DF needs no existing-Dataset migration implementation; review release compatibility promises in RL. Version-domain independence and field/write-protection safeguards remain. |
 
 ## Public arguments and wire requests
 
 Public mutation methods take explicit Entry identity, destination, timestamps,
-and descriptive `LogEditableFields`, `MemoEditableFields`, or
+and descriptive `LogEditableFields`, `DocumentEditableFields`, or
 `TodoEditableFields` values. Create takes editable fields and Frontend-supplied
-creation/modification contexts (plus initial membership for Memo/Todo).
+creation/modification contexts (plus initial membership for Document/TODO).
 Directory creation takes kind/name; rename takes Entry identity/new name.
 Operation-specific request structs belong to the implementation-facing IPC
 namespace in `application_protocol.hpp`; they are not public argument bundles.
@@ -289,7 +329,7 @@ operations do not initiate scans, automatic repair, retries or shutdown.
 
 ## Operation terminology
 
-Application Operations distinguish read-only **Access Operations** (Browse,
+The implemented API distinguishes read-only **Access Operations** (Browse,
 Metadata Query, Directory Listing and Record Loading) from **Mutation Operations**.
 Metadata Query names a specific Access operation, rather than the whole category.
 Edit Lock acquisition/release are explicit editing-control requests supporting
@@ -305,21 +345,27 @@ Record Loads use AccessOrchestrator. No Vault behavior is implemented.
 
 ## Concurrent execution and editing control
 
-RequestCoordinator reserves authoritative access before Mutation preparation. A
-Load already using that Entry finishes first; later conflicting Loads wait without
-occupying filesystem workers and resolve the resulting current locator afterward.
-Mutations remain FIFO/sequential through Repository persistence and Coordinator
-callbacks. Catalog queries run on retained immutable views without blocking writes.
+RequestCoordinator's unified Reservations protect authoritative access across
+persistence, Catalog synchronization and failure handling. Queries retain immutable
+views; Loads reserve Read access; writes reserve all applicable resources and the
+temporary WriterPermit together. The write worker remains serialized, without
+implying compound atomicity or permanent single-writer architecture.
 
-MutationOrchestrator retains the sole editing-ownership registry. Its short mutex
-protects both long-lived locks and temporary active-mutation protection; it is never
-held during filesystem work. Coordination installs immediate-operation protection
-before worker dispatch and releases it after execution even on failure. An existing
-owner cannot be displaced, and another connection's acquisition returns LockConflict
-rather than Busy or a queued ownership request. Required Update ownership remains
-a long-lived Edit Lock, not merely this execution protection. Read-only Loads do
-not prevent acquisition. Accepted captures retain session ownership after disconnect.
+MutationOrchestrator retains the weak, Session-owned editing registry behind its
+short mutex. The old active-mutation protection map has been removed; execution
+resources belong to RequestCoordinator. Editing acquisition is independent of a
+write Reservation and retains its existing exclusive-owner policy. Accepted
+captures keep ownership alive after disconnect. Connection workers access neither
+Storage nor the registry. See [IPC execution safety](ipc.md#execution-safety-and-bounds)
+for scheduling, waiting, fairness, bounds and draining.
 
-Control operations run briefly on the request coordination thread; mutation work
-runs on the single Mutation worker. Neither connection workers nor the scheduler's
-queue mutex own business validation. See [IPC execution safety](ipc.md#execution-safety-and-bounds).
+### Checked persistence preconditions
+
+Save/Create composition can perform early validation, but the trusted persistence
+instruction independently checks its actual candidate under the final Reservation.
+Its resource plan derives candidate target reads, Entry/Placement/Ownership access
+and the current owner read. Exact-content Revision and authoritative owner/declaration
+resolution are rechecked immediately before persistence. No constructible authorization
+aggregate or reusable proof can waive those checks. Orchestrator handlers and
+Instruction Contract callables are private implementation interfaces; Command authors
+execute typed IR instructions instead.

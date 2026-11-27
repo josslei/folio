@@ -13,7 +13,7 @@ void ensure_sodium_initialized();
 
 enum class Privacy { Normal, Protected, Hidden };
 // Content-bearing Entry kinds, shared across Normal and future Vault storage.
-enum class RecordType { Log, Memo, Todo };
+enum class RecordType { Log, Document, Todo };
 
 using Timestamp = std::chrono::system_clock::time_point;
 

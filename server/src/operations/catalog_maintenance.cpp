@@ -312,7 +312,7 @@ CatalogMaintenance::reconstruct_full() const {
     return result;
   };
   MetadataCatalog candidate;
-  auto adopted = candidate.rebuild(to_vector(inventory.logs), to_vector(inventory.memos),
+  auto adopted = candidate.rebuild(to_vector(inventory.logs), to_vector(inventory.documents),
                                    to_vector(inventory.todos), to_vector(inventory.directories));
   if (auto* problem = std::get_if<StorageError>(&adopted))
     return CoordinatorError{CoordinatorErrorCode::StorageFailure,
@@ -357,9 +357,13 @@ ApplicationError scan_error(const storage::StorageError& value) {
   } catch (...) {
     // Diagnostics must not replace the operation's structured failure.
   }
-  return error(value.code == storage::StorageErrorCode::DuplicateId ? ErrorReason::IdentityConflict
-                                                                    : ErrorReason::InvalidData,
-               "Authoritative metadata could not be reconciled");
+  auto result =
+      error(value.code == storage::StorageErrorCode::DuplicateId ? ErrorReason::IdentityConflict
+                                                                 : ErrorReason::InvalidData,
+            "Authoritative metadata could not be reconciled");
+  result.content_diagnostic = value.content_diagnostic;
+  result.ownership_diagnostics = value.ownership_diagnostics;
+  return result;
 }
 ApplicationError scan_error(const io::FileError& value) {
   try {
@@ -391,8 +395,8 @@ resolve(const DirectoryRef& scope, const storage::MetadataCatalogView& view) {
   } else {
     const auto& id = std::get<core::Id>(scope);
     if (auto dir = view.find_directory(id))
-      return ResolvedDirectory{dir->metadata.kind == core::DirectoryKind::Memo
-                                   ? core::RecordType::Memo
+      return ResolvedDirectory{dir->metadata.kind == core::DirectoryKind::Document
+                                   ? core::RecordType::Document
                                    : core::RecordType::Todo,
                                id};
     return ApplicationError{ErrorCategory::TargetUnavailable,
@@ -446,8 +450,9 @@ OperationResponse CatalogMaintenance::perform_check(CatalogCoordinator& coordina
   else {
     expected += root_overhead;
     if (type != core::RecordType::Log)
-      expected += state.view.directory_count(
-          type == core::RecordType::Memo ? core::DirectoryKind::Memo : core::DirectoryKind::Todo);
+      expected += state.view.directory_count(type == core::RecordType::Document
+                                                 ? core::DirectoryKind::Document
+                                                 : core::DirectoryKind::Todo);
   }
   auto count = repository_.count_entries(type, directory);
   if (auto* failure = std::get_if<storage::StorageError>(&count)) return scan_error(*failure);
@@ -485,11 +490,14 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
   const auto [type, directory] = std::get<ResolvedDirectory>(selection);
   const bool recursive = directory_scope.traversal == RefreshTraversal::Recursive;
   auto scanned = repository_.scan(type, directory, recursive);
-  if (auto* failure = std::get_if<storage::StorageError>(&scanned)) return scan_error(*failure);
+  if (auto* failure = std::get_if<storage::StorageError>(&scanned)) {
+    coordinator.authoritative_divergence(*failure);
+    return scan_error(*failure);
+  }
   if (auto* failure = std::get_if<io::FileError>(&scanned)) return scan_error(*failure);
   auto inventory = std::get<storage::NormalRepositoryScanResult>(std::move(scanned));
   std::vector<storage::LogMetadata> logs;
-  std::vector<storage::MemoMetadata> memos;
+  std::vector<storage::DocumentMetadata> documents;
   std::vector<storage::TodoMetadata> todos;
   std::vector<storage::DirectoryMetadata> directories;
   std::set<std::string> outside;
@@ -497,8 +505,8 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
     using T = std::decay_t<decltype(value)>;
     if constexpr (std::is_same_v<T, storage::LogMetadata>)
       logs.push_back(value);
-    else if constexpr (std::is_same_v<T, storage::MemoMetadata>)
-      memos.push_back(value);
+    else if constexpr (std::is_same_v<T, storage::DocumentMetadata>)
+      documents.push_back(value);
     else
       todos.push_back(value);
     outside.insert(value.metadata.id.to_string());
@@ -520,10 +528,10 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
   std::set<std::string> scanned_directories;
   for (const auto& dir : inventory.directories)
     scanned_directories.insert(dir.metadata.id.to_string());
-  for (auto kind : {core::DirectoryKind::Memo, core::DirectoryKind::Todo}) {
+  for (auto kind : {core::DirectoryKind::Document, core::DirectoryKind::Todo}) {
     for (const auto& dir : state.view.list_directories(kind)) {
-      const auto directory_type =
-          kind == core::DirectoryKind::Memo ? core::RecordType::Memo : core::RecordType::Todo;
+      const auto directory_type = kind == core::DirectoryKind::Document ? core::RecordType::Document
+                                                                        : core::RecordType::Todo;
       // A Directory scan reconciles members only; its metadata remains outside.
       if (directory || directory_type != type) {
         directories.push_back(dir);
@@ -540,14 +548,17 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
     }
     return true;
   };
-  if (!append(logs, inventory.logs) || !append(memos, inventory.memos) ||
+  if (!append(logs, inventory.logs) || !append(documents, inventory.documents) ||
       !append(todos, inventory.todos))
     return full_required();
   if (!directory && !append(directories, inventory.directories)) return full_required();
   storage::MetadataCatalog candidate;
-  auto built = candidate.rebuild(std::move(logs), std::move(memos), std::move(todos),
+  auto built = candidate.rebuild(std::move(logs), std::move(documents), std::move(todos),
                                  std::move(directories));
-  if (auto* failure = std::get_if<storage::StorageError>(&built)) return scan_error(*failure);
+  if (auto* failure = std::get_if<storage::StorageError>(&built)) {
+    coordinator.authoritative_divergence(*failure);
+    return scan_error(*failure);
+  }
   auto published = coordinator.publish_scoped_refresh(std::move(candidate), [&] {
     if (refreshed_) refreshed_(scope);
   });
