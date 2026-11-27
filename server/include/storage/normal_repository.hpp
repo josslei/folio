@@ -176,8 +176,8 @@ public:
   // Collects authoritative metadata for a complete MetadataCatalog rebuild when
   // the Index is unavailable or an explicit Refresh is requested. Unlike UUID
   // discovery, this discovers Entries whose IDs are not yet known to the Catalog.
-  // CatalogCoordinator converts the complete typed result for
-  // MetadataCatalog::rebuild(); this method does not mutate the Catalog or
+  // CatalogMaintenance converts the complete typed result for
+  // MetadataCatalog::replace_metadata(); this method does not mutate the Catalog or
   // persist the Index. Do not call it for
   // ordinary CRUD, queries, or directory navigation.
   // Reads formal files and returns metadata with actual relative locators.

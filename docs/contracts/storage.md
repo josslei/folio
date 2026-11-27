@@ -272,7 +272,7 @@ scanning all primary Records. Persistent sets index Log/Document/Todo roots and
 Directory members; owner and direct-children maps project the validated Ownership
 tree. Primary metadata remains membership truth; Directory objects never duplicate
 member lists. Insert, update and removal validate and publish
-primary/derived changes together in one private candidate. Bulk `rebuild()` validates
+primary/derived changes together in one private candidate. Bulk `replace_metadata()` validates
 Directories before Records in an isolated candidate; there is no unchecked import.
 Nonempty Directories cannot be removed or changed to another kind.
 
@@ -315,7 +315,7 @@ Encoding sorts Entries and Directories independently by canonical UUID and write
 
 Safety limits are 64 MiB of encoded input/output, 100,000 combined Entry and Directory records, 100,000 elements per array (including tags), 64 pairs per map, nesting depth 16, and 8,000,000 total MessagePack objects. Individual string/binary/extension payloads cannot exceed the overall byte limit. These are cache resource bounds, not new Entry text restrictions; long titles remain supported within the aggregate byte budget. A bounded structural preflight checks lengths, depth, and total objects before msgpack-cxx allocates its decoded object tree. The decoder also rejects truncation, invalid markers, unexpected trailing bytes, unsupported versions, invalid UTF-8 in metadata, wrong/missing field types, invalid enums/dates/UUIDs, duplicate identities, and catalog integrity failures. MessagePack and allocation exceptions become explicit codec errors. The derived locator registry validates collisions without an all-primary-record scan; bulk construction validates one isolated candidate before publication. No unchecked import path is used.
 
-Decoding never receives a mutable live catalog. It collects typed metadata and invokes `MetadataCatalog::rebuild()` on a temporary catalog, validating Directory records before Record membership; wire ordering does not determine whether a Directory reference resolves. Missing or wrong-kind references, duplicate identities, and occupied locators fail rather than being repaired. The existing catalog has no unchecked import or independent reference-verification API. Reverse Directory membership and root membership sets are reconstructed from primary records and are not serialized. Only a completely validated catalog is returned, marked persisted. Encoding and failed decoding leave existing catalog contents and unpersisted state unchanged. Callers must check the result before replacing their current catalog; encoding alone does not acknowledge persistence or clear unpersisted state.
+Decoding never receives a mutable live catalog. It collects typed metadata and invokes `MetadataCatalog::replace_metadata()` on a temporary catalog, validating Directory records before Record membership; wire ordering does not determine whether a Directory reference resolves. Missing or wrong-kind references, duplicate identities, and occupied locators fail rather than being repaired. The existing catalog has no unchecked import or independent reference-verification API. Reverse Directory membership and root membership sets are reconstructed from primary records and are not serialized. Only a completely validated catalog is returned, marked persisted. Encoding and failed decoding leave existing catalog contents and unpersisted state unchanged. Callers must check the result before replacing their current catalog; encoding alone does not acknowledge persistence or clear unpersisted state.
 
 ### Persistent cache policy and reconstruction
 
@@ -473,17 +473,18 @@ Vault has a different synchronization policy. Its planned complete encrypted pri
 
 Malformed recognized files, unsupported schemas, duplicate internal Entry or Directory UUIDs, missing Directory metadata/references, mismatched membership, unexpected nested Directories, unsafe managed symlinks, and filesystem failures prevent a complete successful result. No partial authoritative result is adopted. Missing module folders represent empty modules because repository creation bootstraps them lazily. An absent Normal root likewise represents empty storage; an invalid existing root is an error. Callers must exclude concurrent external filesystem changes during enumeration, as for other repository operations; enumeration is not a multi-file transaction.
 
-`MetadataCatalog::rebuild` accepts complete typed primary Entry and Directory metadata, validates a temporary candidate using existing insertion and whole-tree Ownership rules, and adopts it only on success. Directories are inserted before Records, so input ordering cannot create unresolved references. Root, Directory membership and direct Ownership relation indexes are reconstructed rather than supplied as independent authority. Invalid authoritative Ownership rejects the whole candidate; it does not define Catalog Inconsistent by itself. Failure preserves the active Catalog and its unpersisted state. Successful reconstruction sets `unpersisted()` even for an empty result, because authoritative reconstruction does not acknowledge a persisted Index snapshot. Normal queries and ordinary mutations do not invoke this operation or filesystem enumeration.
+`MetadataCatalog::replace_metadata` accepts complete typed primary Entry and Directory metadata, validates a temporary candidate using existing insertion and whole-tree Ownership rules, and adopts it only on success. Directories are inserted before Records, so input ordering cannot create unresolved references. Root, Directory membership and direct Ownership relation indexes are reconstructed rather than supplied as independent authority. Invalid Ownership rejects the whole candidate. Intrinsic replacement does not change Coordinator status; Maintenance reports established authoritative divergence to Coordinator. Failure preserves the active Catalog and its unpersisted state. Successful reconstruction sets `unpersisted()` even for an empty result, because authoritative reconstruction does not acknowledge a persisted Index snapshot. Normal queries and ordinary mutations do not invoke this operation or filesystem enumeration.
 
-CatalogMaintenance::reconstruct_full() requests complete scan metadata from NormalRepository. Maintenance validates configured roots before scanning. It reserves exact capacities for the separate typed Catalog rebuild input vectors, then moves records from each typed deque into its corresponding vector in one pass. Entry types remain separate throughout bulk rebuilding. Deques avoid relocating previously collected records during append; the conversion requires temporary container storage but does not deep-copy metadata strings. Full scans are reserved for unavailable Indexes or explicitly requested Refresh; normal CRUD, queries, and navigation do not invoke them. Successful reconstruction establishes coordinator Ready status, including after a missing or corrupt startup Index. Scan or Catalog validation failure preserves the active Catalog, its unpersisted flag, and coordinator status. Diagnostics are returned to the caller. Rebuilding neither reloads nor immediately saves the persistent Index. Backend Application wiring is implemented; targeted correction policy and automatic TUI navigation Checks remain deferred. Full reconstruction is separate from ordinary Repository-to-Catalog mutation coordination.
+CatalogMaintenance::reconstruct_full() requests complete scan metadata from NormalRepository. Maintenance validates configured roots before scanning. It reserves exact capacities for the separate typed Catalog rebuild input vectors, then moves records from each typed deque into its corresponding vector in one pass. Entry types remain separate throughout bulk rebuilding. Deques avoid relocating previously collected records during append; the conversion requires temporary container storage but does not deep-copy metadata strings. Full scans are reserved for unavailable Indexes or explicitly requested Refresh; normal CRUD, queries, and navigation do not invoke them. Successful candidate preparation alone does not change coordinator readiness. Initialization or Full Refresh requests publication through Coordinator, establishing Ready only after the session boundary succeeds. Scan or Catalog validation failure preserves the active Catalog and its unpersisted flag; established authoritative divergence may mark Coordinator Inconsistent. Diagnostics are returned to the caller. Rebuilding neither reloads nor immediately saves the persistent Index. Backend Application wiring is implemented; targeted correction policy and automatic TUI navigation Checks remain deferred. Full reconstruction is separate from ordinary Repository-to-Catalog mutation coordination.
 
 ```text
 Explicit full Refresh request
-  -> CatalogCoordinator::refresh_all()
+  -> CatalogMaintenance::refresh_full(coordinator)
+       (also reached through Coordinator::refresh_all lifecycle adapter)
   -> CatalogMaintenance::reconstruct_full()
   -> NormalRepository::scan() -> typed metadata deques + diagnostics
   -> exactly reserved vectors, moving metadata
-  -> MetadataCatalog::rebuild(logs, documents, todos, directories)
+  -> MetadataCatalog::replace_metadata(logs, documents, todos, directories)
   -> CatalogCoordinator::publish_full_refresh(candidate)
        establish durable session if needed
        adopt validated state + Ready under publication mutex
@@ -570,15 +571,16 @@ Backend owner / standalone internal caller
     → unpersisted = true
 
 Catalog query → memory only
-CatalogCoordinator → IndexCodec / I/O → application.state/index/normal.msgpack
-Explicit refresh_all → Repository.scan → typed metadata → Catalog.rebuild
+CatalogCoordinator → CatalogMaintenance → IndexCodec / I/O → application.state/index/normal.msgpack
+Full Refresh → CatalogMaintenance → Repository.scan → typed metadata
+             → MetadataCatalog.replace_metadata → Coordinator publication
 ```
 
 The owner must supply matching callbacks; standalone Repository use does not synchronize Catalog. Managed creation additionally supplies `creation_check()` to check all four Catalog identity maps before publication. It reserves no ID; DF enforces a temporary one-writer dispatch restriction through RequestCoordinator. Without that check, standalone creation retains global on-disk uniqueness discovery. Omitted Record locators intentionally request UUID discovery. Known locator operations never silently rediscover after StaleLocator. Directory load/rename use kind/UUID-derived paths directly.
 
 Publication followed by failure is not rollback. Typed failure notifications distinguish BeforeAuthoritativeChange, AuthoritativeStateMayHaveChanged, and CatalogSynchronizationFailed. Coordinator callbacks mark Inconsistent for the latter two; original diagnostics survive. No automatic scan, rollback, or Index I/O follows. Optional/custom callbacks cannot certify consistency by themselves.
 
-`unpersisted` means projected metadata differs from its last acknowledged Index snapshot, not that Entries are unsaved. Inserts, changed updates/relocations, removals, and successful full rebuilds set it. Identical updates and queries do not. `CatalogStatus::Inconsistent` independently blocks Index saving. Full Refresh succeeds atomically and restores Ready; failed Refresh preserves contents/status/persistence state.
+`unpersisted` means projected metadata differs from its last acknowledged Index snapshot, not that Entries are unsaved. Inserts, changed updates/relocations, removals, and successful full rebuilds set it. Identical updates and queries do not. `CatalogStatus::Inconsistent` independently blocks Index saving. Full Refresh succeeds atomically and restores Ready; failed Refresh preserves contents and persistence state; established authoritative divergence may mark Inconsistent.
 
 Current initialize checks the durable State Session Marker first. A previous Marker bypasses Index loading and forces authoritative rebuilding. Without a Marker it attempts the Index once; missing/corrupt/unsupported/over-limit caches trigger reconstruction, while other I/O/path failures are reported. Valid Index startup performs no authoritative verification. Rebuild never immediately saves. shutdown_save acknowledges persistence only after successful atomic writing; repeated calls/retries are permitted. Once at orderly shutdown is caller policy, with explicit error handling, not destructor work or a once-only guard.
 
@@ -762,7 +764,7 @@ Catalog state maintains a derived locator-to-UUID lookup alongside its primary a
 membership indices. Insert, update and removal maintain it within the same private
 candidate/publication boundary. UUID and locator uniqueness are both validated;
 ordinary writes do not scan all existing Records for locator collisions.
-Index decoding and full reconstruction use the bulk `MetadataCatalog::rebuild()`
+Index decoding and full reconstruction use the bulk `MetadataCatalog::replace_metadata()`
 path: one isolated State is populated and validated before replacing the destination.
 Failures preserve the previous Catalog and its retained immutable views. The locator
 lookup is reconstructed in memory and adds no persisted Index fields.
@@ -783,8 +785,14 @@ Semantic Parser recognizes declarations; Repository reads authoritative files;
 CatalogMaintenance handles applicable construction and maintenance workflows; and
 CatalogCoordinator manages session/readiness and safe publication. Shared Ownership
 validation is reused across maintenance and operations.
-The existing `MetadataCatalog::rebuild()` is an in-memory bulk-construction primitive,
+The existing `MetadataCatalog::replace_metadata()` is an in-memory bulk-construction primitive,
 not repository discovery or the owner of reconstruction orchestration.
+`CatalogMaintenance::reconstruct_full()` returns an isolated validated candidate;
+`prepare_initialization()` selects Index loading or authoritative fallback.
+`refresh_full()` orchestrates reconstruction, divergence reporting and publication.
+Coordinator's `refresh_all()` is a lifecycle-facing compatibility adapter to that
+workflow; its publication methods alone synchronize active adoption and readiness.
+Candidate preparation never establishes a session or publishes active state.
 
 `CatalogStatus::Inconsistent` continues to mean possible synchronization failure
 between authoritative data and its projection, such as persistence completing

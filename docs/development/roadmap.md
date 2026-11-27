@@ -24,7 +24,7 @@ Phase 4.4b remains paused as a standalone implementation sequence; its unfinishe
 work is redistributed below, not cancelled. Historical Phase identifiers remain;
 current capabilities live in [status](status.md), and accepted DF evidence in its
 [completion record](reports/df-completion.md).
-The next immediate action is the deferred
+The completed post-DF follow-up is
 [CAT-FACTORY-01 Catalog candidate-construction review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
 Later Work Packages remain separately gated and are not authorized by this roadmap.
 
@@ -112,11 +112,10 @@ extensible to new Types, not completion of every domain capability. The concrete
 representation, compatibility strategy, task breakdown and verification are recorded
 in the [DF implementation plan](plans/domain-foundation.md), design and [status](status.md).
 
-With DF formally accepted, the immediate follow-up is
 [CAT-FACTORY-01 — Catalog candidate construction](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction)
-before proceeding to the next implementation Work Package. This is a focused
-deferred follow-up, not an additional Work Package or part of DF's completion scope;
-the factory-style API and naming remain subject to review.
+is closed after accepted DF, before the next implementation Work Package. It is a
+focused follow-up, not an additional Work Package or part of DF's completion scope;
+the reviewed responsibility split is recorded in its tracked entry.
 
 ## First usable application critical path
 
@@ -205,7 +204,7 @@ authorization before code.
 
 | WP | Gate before dependent implementation / exposure |
 | --- | --- |
-| DF | Accepted baseline: common Record behavior, Owner Authority/explicit Root, Composition/Parser foundation, structured Command IR/Instruction Contracts/Reservation runtime, Revision safety, effects/fatal boundaries, structured diagnostics and pre-v1.0 persistence policy. DF is closed. CAT-FACTORY-01 is next and remains unstarted; separate authorization is required. |
+| DF | Accepted baseline: common Record behavior, Owner Authority/explicit Root, Composition/Parser foundation, structured Command IR/Instruction Contracts/Reservation runtime, Revision safety, effects/fatal boundaries, structured diagnostics and pre-v1.0 persistence policy. DF is closed. CAT-FACTORY-01 is closed; later work requires separate authorization. |
 | NR-Core | Analyze failures/guarantees of operations planned for early use; select necessary Journal/compound/reconciliation capabilities and fault verification. Extend at later operation gates. |
 | NR-Lifecycle | Delete/Trash/Restore, retention/cleanup, identity/placement conflicts, Directory behavior and recovery. Full ownership cascade waits for DO before exposing non-root lifecycle workflows. |
 | NA | Editor model/contexts, buffer isolation, tabs/external-editor scope, Save/Discard, close vs departure, lock/outcome presentation, reconnect and supported source workflows; existing alert/navigation gates retained. |
@@ -291,7 +290,7 @@ reviews rather than silently becoming milestone requirements.
   can be omitted from the first release under existing policy. RL does not defer
   earlier operational safety or imply completion/shutdown time bounds.
 
-DF and its corrections are implemented. The next action is the
+DF and its corrections are implemented. The completed focused follow-up is the
 [CAT-FACTORY-01 review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
 Work Package order and provisional milestones are unchanged. This roadmap
 authorizes no later implementation.

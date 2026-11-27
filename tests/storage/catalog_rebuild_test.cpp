@@ -206,10 +206,10 @@ TEST_F(CatalogRebuildTest, EnumeratesCompleteMetadataAndActualRenamedLocators) {
   EXPECT_TRUE(inventory.diagnostics.empty());
   storage::MetadataCatalog catalog;
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      catalog.rebuild({inventory.logs.begin(), inventory.logs.end()},
-                      {inventory.documents.begin(), inventory.documents.end()},
-                      {inventory.todos.begin(), inventory.todos.end()},
-                      {inventory.directories.begin(), inventory.directories.end()})));
+      catalog.replace_metadata({inventory.logs.begin(), inventory.logs.end()},
+                               {inventory.documents.begin(), inventory.documents.end()},
+                               {inventory.todos.begin(), inventory.todos.end()},
+                               {inventory.directories.begin(), inventory.directories.end()})));
   EXPECT_TRUE(catalog.unpersisted());
   storage::MetadataCatalog expected;
   ASSERT_TRUE(std::holds_alternative<std::monostate>(expected.insert_directory(
@@ -453,10 +453,10 @@ TEST_F(CatalogRebuildTest, RebuildFailurePreservesOldCatalogAndUnpersistedState)
   auto duplicate_document = document();
   duplicate_document.common.id = log().common.id;
   const auto duplicate =
-      catalog.rebuild({std::get<storage::LogMetadata>(old)},
-                      {std::get<storage::DocumentMetadata>(storage::metadata_from(
-                          duplicate_document, fs::path{"documents/duplicate.md"}))},
-                      {}, {});
+      catalog.replace_metadata({std::get<storage::LogMetadata>(old)},
+                               {std::get<storage::DocumentMetadata>(storage::metadata_from(
+                                   duplicate_document, fs::path{"documents/duplicate.md"}))},
+                               {}, {});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(duplicate));
   EXPECT_EQ(std::get<storage::StorageError>(duplicate).code,
             storage::StorageErrorCode::DuplicateId);
@@ -464,16 +464,17 @@ TEST_F(CatalogRebuildTest, RebuildFailurePreservesOldCatalogAndUnpersistedState)
   EXPECT_FALSE(catalog.unpersisted());
   const auto md = document_directory();
   auto new_document = storage::metadata_from(document(md.id), fs::path{"documents/member.md"});
-  const auto bad = catalog.rebuild({}, {std::get<storage::DocumentMetadata>(new_document)}, {}, {});
+  const auto bad =
+      catalog.replace_metadata({}, {std::get<storage::DocumentMetadata>(new_document)}, {}, {});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(bad));
   EXPECT_TRUE(catalog.read_view().find_record(log().common.id).has_value());
   EXPECT_FALSE(catalog.read_view().find_record(document().common.id).has_value());
   EXPECT_FALSE(catalog.unpersisted());
   const auto cross_kind =
-      catalog.rebuild({}, {},
-                      {std::get<storage::TodoMetadata>(
-                          storage::metadata_from(todo(md.id), fs::path{"todos/incorrect.toml"}))},
-                      {storage::metadata_from(md, fs::path{"documents/group"})});
+      catalog.replace_metadata({}, {},
+                               {std::get<storage::TodoMetadata>(storage::metadata_from(
+                                   todo(md.id), fs::path{"todos/incorrect.toml"}))},
+                               {storage::metadata_from(md, fs::path{"documents/group"})});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(cross_kind));
   EXPECT_TRUE(catalog.read_view().find_record(log().common.id).has_value());
   EXPECT_FALSE(catalog.read_view().find_record(todo().common.id).has_value());
@@ -482,7 +483,7 @@ TEST_F(CatalogRebuildTest, RebuildFailurePreservesOldCatalogAndUnpersistedState)
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       catalog.insert_directory(storage::metadata_from(md, fs::path{"documents/group"}))));
   ASSERT_TRUE(catalog.unpersisted());
-  const auto conflict = catalog.rebuild(
+  const auto conflict = catalog.replace_metadata(
       {std::get<storage::LogMetadata>(old), std::get<storage::LogMetadata>(old)}, {}, {}, {});
   ASSERT_TRUE(std::holds_alternative<storage::StorageError>(conflict));
   EXPECT_TRUE(catalog.read_view().find_directory(md.id).has_value());
@@ -497,7 +498,7 @@ TEST_F(CatalogRebuildTest, SuccessfulEmptyReplacementClearsMembershipAndMarksUnp
   ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.insert_record(
       storage::metadata_from(document(md.id), fs::path{"documents/group/member.md"}))));
   catalog.mark_persisted();
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.rebuild({}, {}, {}, {})));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.replace_metadata({}, {}, {}, {})));
   EXPECT_TRUE(catalog.unpersisted());
   EXPECT_TRUE(catalog.read_view().query().empty());
   EXPECT_TRUE(catalog.read_view().list_directories(core::DirectoryKind::Document).empty());
@@ -518,7 +519,7 @@ TEST_F(CatalogRebuildTest, CrossCategoryRebuildFailurePreservesActiveCatalog) {
     if (persisted) catalog.mark_persisted();
     const auto before = storage::index_codec::encode_index(catalog);
     ASSERT_TRUE(std::holds_alternative<std::string>(before));
-    const auto result = catalog.rebuild({}, {m}, {}, {directory});
+    const auto result = catalog.replace_metadata({}, {m}, {}, {directory});
     ASSERT_TRUE(std::holds_alternative<storage::StorageError>(result));
     EXPECT_EQ(std::get<storage::StorageError>(result).code, storage::StorageErrorCode::DuplicateId);
     EXPECT_EQ(catalog.unpersisted(), !persisted);

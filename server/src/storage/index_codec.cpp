@@ -858,8 +858,8 @@ RecordMetadata entry_of(const Object& object, std::string_view path) {
           entry_of(entries.via.array.ptr[i], path));
     }
     MetadataCatalog catalog;
-    auto built = catalog.rebuild(std::move(logs), std::move(documents), std::move(todos),
-                                 std::move(directory_metadata));
+    auto built = catalog.replace_metadata(std::move(logs), std::move(documents), std::move(todos),
+                                          std::move(directory_metadata));
     if (const auto* problem = std::get_if<StorageError>(&built))
       fail(IndexCodecErrorCode::InvalidMetadata, problem->path.generic_string(), problem->message);
     catalog.mark_persisted();

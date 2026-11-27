@@ -52,7 +52,11 @@ public:
   ::folio::core::Result<std::monostate, CoordinatorError> sync_index() const;
   ::folio::core::Result<std::monostate, CoordinatorError> remove_marker() const;
   ::folio::core::Result<std::monostate, CoordinatorError> validate_paths() const;
+  /// Prepare a complete authoritative candidate without changing session/readiness or publication.
   ::folio::core::Result<CatalogCandidate, CoordinatorError> reconstruct_full() const;
+  /// Orchestrate reconstruction and request synchronized publication; caller excludes writers.
+  ::folio::core::Result<std::vector<core::storage::ExcludedObject>, CoordinatorError>
+  refresh_full(CatalogCoordinator& coordinator) const;
 
 private:
   OperationResponse perform_check(CatalogCoordinator& coordinator, const DirectoryRef& scope) const;

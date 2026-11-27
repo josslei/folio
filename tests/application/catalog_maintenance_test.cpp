@@ -54,6 +54,35 @@ protected:
            std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(id)).relative_path;
   }
 };
+TEST_F(CatalogMaintenance, ReconstructionPreparesIsolatedCandidateWithoutPublication) {
+  const auto retained = coordinator.read_state();
+  auto changed = root.snapshot();
+  changed.common.title = "External title";
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      repository.update_document(changed, path(root.id()).lexically_relative(paths.normal_root))));
+  auto built = maintenance.reconstruct_full();
+  ASSERT_TRUE(std::holds_alternative<storage::CatalogCandidate>(built));
+  auto candidate = std::get<storage::CatalogCandidate>(std::move(built));
+  EXPECT_EQ(
+      std::get<storage::DocumentMetadata>(*candidate.catalog.read_view().find_record(root.id()))
+          .metadata.title,
+      "External title");
+  EXPECT_EQ(
+      std::get<storage::DocumentMetadata>(*coordinator.read_state().view.find_record(root.id()))
+          .metadata.title,
+      "Root");
+  EXPECT_EQ(coordinator.status(), retained.status);
+  ASSERT_TRUE(std::holds_alternative<std::vector<storage::ExcludedObject>>(
+      maintenance.refresh_full(coordinator)));
+  EXPECT_EQ(
+      std::get<storage::DocumentMetadata>(*coordinator.read_state().view.find_record(root.id()))
+          .metadata.title,
+      "External title");
+  EXPECT_EQ(
+      std::get<storage::DocumentMetadata>(*retained.view.find_record(root.id())).metadata.title,
+      "Root");
+}
+
 TEST_F(CatalogMaintenance, ExternalOwnershipIsProjectedPassivelyAndInvalidRefreshBlocksWrites) {
   const auto owner_path = path(root.id());
   const auto child_path = path(member.id());

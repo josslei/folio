@@ -740,10 +740,9 @@ MetadataCatalog::remove_directory_candidate(State& next, const Id& id) {
   return std::monostate{};
 }
 
-::folio::core::Result<std::monostate, StorageError>
-MetadataCatalog::rebuild(std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
-                         std::vector<TodoMetadata> todos,
-                         std::vector<DirectoryMetadata> directories) {
+::folio::core::Result<std::monostate, StorageError> MetadataCatalog::replace_metadata(
+    std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
+    std::vector<TodoMetadata> todos, std::vector<DirectoryMetadata> directories) {
   MetadataCatalog candidate;
   // Build one private mutable State; publish only after every validation succeeds.
   // Move-aware Immer updates reuse uniquely owned nodes while preserving shared views.

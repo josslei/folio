@@ -974,7 +974,7 @@ TEST(MetadataCatalogViewTest, RetainsMetadataAndMembershipAcrossPublicationAndRe
       std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(document.common.id))
           .metadata.title,
       document.common.title);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.rebuild({}, {}, {}, {})));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(catalog.replace_metadata({}, {}, {}, {})));
   EXPECT_FALSE(catalog.read_view().contains_entry(document.common.id));
   EXPECT_TRUE(before.contains_entry(document.common.id));
   EXPECT_EQ(before.list_root(core::RecordType::Document).records.size(), 1u);

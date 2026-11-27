@@ -112,7 +112,7 @@ public:
   /// Coordinate maintenance preparation, durable session startup and candidate publication.
   /// One attempt; Index/fallback selection belongs to CatalogMaintenance.
   [[nodiscard]] ::folio::core::Result<InitializationOutcome, CoordinatorError> initialize();
-  /// Coordinate complete authoritative reconstruction, readiness and publication.
+  /// Lifecycle-facing adapter to Maintenance Full Refresh; caller excludes writers.
   [[nodiscard]] ::folio::core::Result<std::vector<ExcludedObject>, CoordinatorError> refresh_all();
   /// Publish a complete authoritative candidate; establish the durable session if
   /// needed and restore Ready. Caller excludes other writers/finalization.

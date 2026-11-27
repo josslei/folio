@@ -126,11 +126,13 @@ public:
   [[nodiscard]] ::folio::core::Result<std::monostate, StorageError>
   update_directory(DirectoryMetadata metadata);
   [[nodiscard]] ::folio::core::Result<std::monostate, StorageError> remove_directory(const Id& id);
-  // Validates a complete candidate in isolation, then adopts it atomically.
+  /// Replace in-memory metadata after complete intrinsic validation in isolation.
+  /// No file discovery, parsing, session management or coordinated publication.
+  /// Failure preserves this Catalog and all retained views.
   // A successful replacement is unpersisted even if all vectors are empty.
   [[nodiscard]] ::folio::core::Result<std::monostate, StorageError>
-  rebuild(std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
-          std::vector<TodoMetadata> todos, std::vector<DirectoryMetadata> directories);
+  replace_metadata(std::vector<LogMetadata> logs, std::vector<DocumentMetadata> documents,
+                   std::vector<TodoMetadata> todos, std::vector<DirectoryMetadata> directories);
 
   // Changes since the last acknowledged Index snapshot; unrelated to readiness
   // or Git synchronization. Acknowledge only after load or successful persistence.

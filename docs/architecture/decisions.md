@@ -176,6 +176,12 @@ Status distinguishes implemented contracts from agreed future direction. This re
   implemented capabilities and remaining integration work.
 - **Implementation review:** Container/metadata evaluation, runtime integration,
   status/notification ordering, resource bounds and measured/platform verification.
+- **Responsibility clarification (CAT-FACTORY-01):** Maintenance orchestrates
+  reconstruction and prepares isolated candidates; MetadataCatalog retains intrinsic
+  in-memory construction/validation (`replace_metadata`). Coordinator owns synchronized
+  publication and session/readiness coordination; Repository owns authoritative I/O.
+  No separate CatalogFactory is needed. See the
+  [completed follow-up](../development/plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
 - **Open/Deferred:** Load forwarding/cache optimizations and future parallel
   Mutations; ordinary conflicting Loads wait under the agreed scheduling rules.
 

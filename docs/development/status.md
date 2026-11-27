@@ -47,7 +47,7 @@ compound Recovery and advanced editing remain deferred under the
 
 Phase 4.4b TUI implementation remains paused as an independent phase. Domain
 documentation integration is accepted as the working design baseline. DF is
-accepted; CAT-FACTORY-01 remains the immediate follow-up and has not started.
+accepted; CAT-FACTORY-01 is closed after localized responsibility clarification and verification.
 The implemented Browser, semantic Navigation, State
 Preservation, read-only RecordPad/Metadata Drawer and verification history remain
 valid work. Editor, Save/Discard, close lifecycle, reconnection and all existing
@@ -73,8 +73,8 @@ Foundation-first DF includes real Ownership/Composition validation; Event/Habit
 need not be implemented in DF. A usable Normal Log/Document/TODO application is the
 first product outcome, with scoped Recovery, lifecycle and Editor/draft safety.
 Full temporal/semantic capabilities, Vault and sync do not block initial use.
-CAT-FACTORY-01 is the immediate follow-up after accepted DF. Its implementation
-and all later Work Packages require separate authorization.
+CAT-FACTORY-01 follows accepted DF and is closed.
+Later Work Packages remain unstarted and require separate authorization.
 
 ## Capability snapshot
 

@@ -146,7 +146,7 @@ shutdown and failures at grant/execution/publication boundaries. Status records 
 verified boundary and restrictions. No independent Editor implementation or new
 product capability entered this increment. Deliverable met: coherent tested Normal
 foundation accepted after targeted re-audit and final corrections. CAT-FACTORY-01
-is the immediate follow-up; it and later Work Packages require separate authorization.
+is closed after DF; later Work Packages require separate authorization.
 
 Concrete sequencing used a minimal Process/Reservation runtime slice before
 dispatch cutover, with pre-reserved effect capture before new write execution.
@@ -209,7 +209,7 @@ silently moved into DF by the Command architecture.
 retains all existing IDs. MUT-06 now spans DF protection and NA/NR-Draft UX;
 MUT-02/03/04/09/11 and IPC-05 remain operation-specific evidence/Recovery boundaries.
 CONS-03 priority/fairness review remains distinct from required resource conflict
-fairness. CAT-FACTORY-01 is the next focused review after DF.
+fairness. CAT-FACTORY-01 is closed after its focused post-DF review.
 ENTRY-COMPAT/ENTRY-MIG safeguards and
 future migration obligations survive the current no-Dataset-migration policy.
 

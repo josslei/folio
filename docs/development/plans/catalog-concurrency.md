@@ -20,8 +20,8 @@ protects affected existing writes, and non-editor Commands are not universally
 blocked by locks. Multi-resource coordination extends the original single-Entry plan.
 Production parallel writers require review of creation/path claims, Repository
 thread safety, synchronized current-state publication, multi-change visibility and
-already-running work when Catalog synchronization fails. CAT-FACTORY-01 remains
-after DF and CatalogMaintenance retains construction responsibilities.
+already-running work when Catalog synchronization fails. CAT-FACTORY-01 follows accepted DF; CatalogMaintenance retains reconstruction
+orchestration and MetadataCatalog retains intrinsic candidate construction.
 
 ## Work sequence and scope
 
@@ -461,21 +461,43 @@ decision, not a required part of this refactor.
 
 ### CAT-FACTORY-01 — Catalog candidate construction
 
-**Status:** immediate follow-up after DF acceptance on 2026-11-27; unstarted and
-subject to separate authorization. Complete this focused review before proceeding
-to the next implementation Work Package.
-Review making populated Catalog construction an explicit factory-style operation
-of `CatalogMaintenance`. Current `reconstruct_full()` already returns an isolated
-`CatalogCandidate`; consider clarifying its name and its relationship to startup
-Index loading and fallback preparation. Exact method names and interfaces remain
-for that review, not a finalized API change.
+**Status:** closed (2026-11-27).
 
-Preserve the responsibility split: Repository scans authoritative files;
-MetadataCatalog validates and builds in-memory structures; Maintenance prepares
-candidates; Coordinator establishes sessions, publishes candidates and manages
-readiness; the Backend context owns the active Catalog. Preserve empty in-memory
-construction where useful, failed-candidate isolation and synchronized publication.
-This follow-up does not authorize implementation during DF.
+Post-DF review found `reconstruct_full()` and `prepare_initialization()` already
+prepare isolated candidates in CatalogMaintenance. No separate factory is needed.
+Renamed MetadataCatalog's bulk `rebuild()` to `replace_metadata()` to distinguish
+intrinsic in-memory validation/replacement from reconstruction orchestration.
+It retains Directory/membership, UUID/locator and Ownership graph validation,
+failed-candidate isolation, dirty bookkeeping and immutable retained views.
+
+Maintenance now owns `refresh_full()` orchestration as well as scoped Refresh;
+Coordinator's existing `refresh_all()` delegates for lifecycle/testing callers.
+Coordinator retains session establishment, synchronized publication, consistency
+state and finalization; Repository retains authoritative scanning and persistence.
+Index decoding uses the same intrinsic replacement primitive on a temporary Catalog.
+No format, Reservation, effect or concurrency contract changes are intended.
+
+Verification on macOS Debug:
+
+- `cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON` and
+  `cmake --build build --config Debug --parallel 4`: passed.
+- `ctest --test-dir build -C Debug -R 'Catalog|Maintenance|Ownership|Concurrent'
+  -LE resource_limits --parallel 4 --output-on-failure`: 170/170 passed natively.
+- `ctest --test-dir build -C Debug -LE resource_limits --parallel 4
+  --output-on-failure`: 625/625 passed natively.
+- Resource build configured with `FOLIO_BUILD_RESOURCE_LIMIT_TESTS=ON`;
+  `folio_resource_limit_tests` built; `ctest --test-dir build-resource-limits
+  -C Debug -L resource_limits --parallel 1 --output-on-failure`: 8/8 passed.
+- `python3 scripts/validate.py --checks docs whitespace`: passed (660 links).
+  Changed C++ files pass `clang-format --dry-run --Werror`. Repository-wide
+  formatting still reports the seven unrelated pre-DF files, left untouched.
+
+The new `CatalogMaintenance.ReconstructionPreparesIsolatedCandidateWithoutPublication`
+test covers preparation without active publication and retained-view isolation.
+Existing rejection, Ownership diagnostics, Index, scoped/full Refresh and concurrency
+assertions remain unchanged. Socket-restricted test attempts failed native IPC/process
+checks; the passing focused/full results above use execution outside that restriction.
+No new sanitizer or non-macOS runtime campaign was performed for this localized change.
 
 ### Existing review gates
 

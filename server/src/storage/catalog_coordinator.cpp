@@ -77,17 +77,7 @@ application::internal::CatalogMaintenance& CatalogCoordinator::maintenance() noe
 
 ::folio::core::Result<std::vector<ExcludedObject>, CoordinatorError>
 CatalogCoordinator::refresh_all() {
-  if (status_ == CatalogStatus::Stopped)
-    return error(CoordinatorErrorCode::Lifecycle, {}, "Session already finalized");
-  auto built = maintenance_->reconstruct_full();
-  if (auto* problem = std::get_if<CoordinatorError>(&built)) {
-    if (problem->storage_error) authoritative_divergence(*problem->storage_error);
-    return *problem;
-  }
-  auto candidate = std::get<CatalogCandidate>(std::move(built));
-  auto published = publish_full_refresh(std::move(candidate.catalog));
-  if (auto* problem = std::get_if<CoordinatorError>(&published)) return *problem;
-  return std::move(candidate.diagnostics);
+  return maintenance_->refresh_full(*this);
 }
 
 ::folio::core::Result<std::monostate, CoordinatorError>

@@ -283,6 +283,22 @@ CatalogMaintenance::save_index(const MetadataCatalog& catalog) const {
   if (auto* problem = std::get_if<io::FileError>(&checked)) return storage_error(*problem);
   return std::monostate{};
 }
+::folio::core::Result<std::vector<ExcludedObject>, CoordinatorError>
+CatalogMaintenance::refresh_full(CatalogCoordinator& coordinator) const {
+  if (coordinator.status() == CatalogStatus::Stopped)
+    return CoordinatorError{
+        CoordinatorErrorCode::Lifecycle, {}, "Session already finalized", {}, {}, {}, {}};
+  auto built = reconstruct_full();
+  if (auto* problem = std::get_if<CoordinatorError>(&built)) {
+    if (problem->storage_error) coordinator.authoritative_divergence(*problem->storage_error);
+    return *problem;
+  }
+  auto candidate = std::get<CatalogCandidate>(std::move(built));
+  auto published = coordinator.publish_full_refresh(std::move(candidate.catalog));
+  if (auto* problem = std::get_if<CoordinatorError>(&published)) return *problem;
+  return std::move(candidate.diagnostics);
+}
+
 ::folio::core::Result<CatalogCandidate, CoordinatorError>
 CatalogMaintenance::reconstruct_full() const {
   auto valid = validate_paths();
@@ -312,8 +328,9 @@ CatalogMaintenance::reconstruct_full() const {
     return result;
   };
   MetadataCatalog candidate;
-  auto adopted = candidate.rebuild(to_vector(inventory.logs), to_vector(inventory.documents),
-                                   to_vector(inventory.todos), to_vector(inventory.directories));
+  auto adopted =
+      candidate.replace_metadata(to_vector(inventory.logs), to_vector(inventory.documents),
+                                 to_vector(inventory.todos), to_vector(inventory.directories));
   if (auto* problem = std::get_if<StorageError>(&adopted))
     return CoordinatorError{CoordinatorErrorCode::StorageFailure,
                             problem->path,
@@ -464,7 +481,7 @@ OperationResponse CatalogMaintenance::perform_check(CatalogCoordinator& coordina
 OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
                                               const RefreshScope& scope) const {
   if (std::holds_alternative<RepositoryScope>(scope)) {
-    auto result = coordinator.refresh_all();
+    auto result = refresh_full(coordinator);
     if (auto* failure = std::get_if<storage::CoordinatorError>(&result)) {
       if (failure->storage_error) return scan_error(*failure->storage_error);
       if (failure->file_error) return scan_error(*failure->file_error);
@@ -553,8 +570,8 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
     return full_required();
   if (!directory && !append(directories, inventory.directories)) return full_required();
   storage::MetadataCatalog candidate;
-  auto built = candidate.rebuild(std::move(logs), std::move(documents), std::move(todos),
-                                 std::move(directories));
+  auto built = candidate.replace_metadata(std::move(logs), std::move(documents), std::move(todos),
+                                          std::move(directories));
   if (auto* failure = std::get_if<storage::StorageError>(&built)) {
     coordinator.authoritative_divergence(*failure);
     return scan_error(*failure);
