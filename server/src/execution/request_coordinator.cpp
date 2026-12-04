@@ -79,24 +79,25 @@ RequestCoordinator::RequestCoordinator(std::size_t capacity, std::size_t access_
                                        std::function<void(std::exception_ptr)> fatal_error,
                                        std::function<bool(RequestPurpose)> can_grant,
                                        MakeCommand make_command,
-                                       std::shared_ptr<const InstructionContracts> contracts)
+                                       std::shared_ptr<const InstructionContracts> contracts,
+                                       std::function<void(RequestCoordinator&)> recovery_poll)
     : make_command_(std::move(make_command)), fatal_error_(std::move(fatal_error)),
       can_grant_(std::move(can_grant)), contracts_(std::move(contracts)), capacity_(capacity),
       completed_([&] {
         std::vector<Work> result;
-        result.reserve(capacity);
+        result.reserve(capacity + 1);
         return result;
       }()),
       grants_([&] {
         std::vector<std::shared_ptr<Grant>> grants;
-        grants.reserve(capacity);
+        grants.reserve(capacity + 1);
         return grants;
       }()),
-      access_workers_(checked_workers(access_workers)), access_(access_workers_),
-      coordination_([this] { coordinate(); }) {
+      recovery_poll_(std::move(recovery_poll)), access_workers_(checked_workers(access_workers)),
+      access_(access_workers_), coordination_([this] { coordinate(); }) {
   // grants_ is mutated only after admission; initialization precedes all admitted work.
 }
-std::shared_ptr<RequestCoordinator::Ticket>
+std::shared_ptr<RequestCoordinator::Completion>
 RequestCoordinator::admit_operation(OperationRequest request, Session session,
                                     std::shared_ptr<void> reservation,
                                     std::function<Result(OperationResponse, bool)> encode) {
@@ -104,32 +105,66 @@ RequestCoordinator::admit_operation(OperationRequest request, Session session,
   auto scheduling = plan(request);
   const bool mutation = std::holds_alternative<MutationRequest>(request);
   auto submission = command_submission(std::move(request), std::move(session));
+  std::optional<std::pair<MutationId, core::Id>> move;
+  if (const auto* command = std::get_if<MoveCommand>(&submission.command))
+    move.emplace(*submission.context.mutation_id, command->id);
   auto program =
       make_command_(CommandSubmission{std::move(submission.command), submission.context});
   auto context = std::move(submission.context);
   return submit<OperationResponse>(
       std::move(scheduling), std::move(context), std::move(program),
-      [encode = std::move(encode), mutation,
+      [encode = std::move(encode), mutation, move,
        reservation](ProcessCompletion<OperationResponse> completion) {
-        if (auto* error = std::get_if<ApplicationError>(&completion.business))
-          return encode(OperationResponse{std::move(*error)}, mutation);
-        return encode(std::get<OperationResponse>(std::move(completion.business)), mutation);
+        OperationResponse response =
+            std::holds_alternative<ApplicationError>(completion.business)
+                ? OperationResponse{std::get<ApplicationError>(std::move(completion.business))}
+                : std::get<OperationResponse>(std::move(completion.business));
+        // An interpreter/scope failure can occur between Move instructions.
+        // Preserve its cause while using the one retained logical Move effect,
+        // rather than fabricating NotApplied or losing evidence at delivery.
+        if (move) {
+          const ApplicationError* cause = std::get_if<ApplicationError>(&response);
+          if (const auto* result = std::get_if<NormalMutationResponse>(&response))
+            if (const auto* failure = std::get_if<MutationFailure>(&result->result))
+              cause = &failure->error;
+          if (cause) {
+            for (auto effect = completion.effects.rbegin(); effect != completion.effects.rend();
+                 ++effect) {
+              if (effect->move_publication && effect->evidence.entry_id == move->second) {
+                auto error = *cause;
+                response = NormalMutationResponse{
+                    move->first,
+                    MutationFailure{std::move(error), effect->status, effect->evidence}};
+                break;
+              }
+            }
+          }
+        }
+        return encode(std::move(response), mutation);
       });
+}
+
+void RequestCoordinator::start_recovery_poll() {
+  {
+    std::lock_guard lock(mutex_);
+    recovery_poll_enabled_ = true;
+  }
+  changed_.notify_one();
 }
 
 RequestCoordinator::~RequestCoordinator() {
   drain();
 }
 
-std::shared_ptr<RequestCoordinator::Ticket> RequestCoordinator::admit(Action action) {
+std::shared_ptr<RequestCoordinator::Completion> RequestCoordinator::admit(Action action) {
   // Explicit generic actions retain sequential semantics, including test/control callers.
   return admit({}, [action = std::move(action)]() mutable { return std::move(action); });
 }
-std::shared_ptr<RequestCoordinator::Ticket> RequestCoordinator::admit(Plan plan,
-                                                                      Preparation prepare) {
+std::shared_ptr<RequestCoordinator::Completion> RequestCoordinator::admit(Plan plan,
+                                                                          Preparation prepare) {
   return admit_work(std::move(plan), std::move(prepare));
 }
-std::shared_ptr<RequestCoordinator::Ticket>
+std::shared_ptr<RequestCoordinator::Completion>
 RequestCoordinator::admit_work(Plan plan, Preparation prepare,
                                std::shared_ptr<ProcessJob> process) {
   if (!process && plan.resources.empty()) {
@@ -150,10 +185,13 @@ RequestCoordinator::admit_work(Plan plan, Preparation prepare,
   auto grant = std::make_shared<Grant>();
   grant->resources = plan.resources;
   if (process) process->grant = grant;
-  auto ticket = std::make_shared<Ticket>();
+  auto ticket = std::make_shared<Completion>();
   {
     std::lock_guard lock(mutex_);
-    if (!accepting_ || outstanding_ >= capacity_) return {};
+    const bool recovery_admission = plan.purpose == RequestPurpose::Recovery;
+    if (!accepting_ || (recovery_admission ? outstanding_recovery_ != 0
+                                           : outstanding_ - outstanding_recovery_ >= capacity_))
+      return {};
     if (plan.check_scope) {
       if (auto found = checks_.find(*plan.check_scope); found != checks_.end()) {
         if (auto execution = found->second.lock()) {
@@ -175,8 +213,10 @@ RequestCoordinator::admit_work(Plan plan, Preparation prepare,
       }
     }
     auto execution = std::make_shared<Execution>();
+    execution->recovery_admission = recovery_admission;
     execution->subscribers.push_back({ticket, {}});
     queue_.push_back({plan, std::move(prepare), execution, std::move(grant), std::move(process)});
+    if (recovery_admission) ++outstanding_recovery_;
     if (plan.full_refresh) full_refresh_ = execution;
     if (plan.check_scope) checks_.emplace(*plan.check_scope, execution);
     ++outstanding_;
@@ -198,7 +238,7 @@ void RequestCoordinator::drain() {
   mutations_.drain();
 }
 
-std::shared_ptr<RequestCoordinator::Ticket>
+std::shared_ptr<RequestCoordinator::Completion>
 RequestCoordinator::admit_process(Plan plan, std::shared_ptr<ProcessState> state,
                                   std::shared_ptr<void> owner, std::function<void()> resume,
                                   std::function<bool()> done, Action complete) {
@@ -234,6 +274,17 @@ bool RequestCoordinator::eligible(std::size_t index) const {
   const auto& work = queue_[index];
   const auto& plan = work.plan;
   const auto lane = plan.lane;
+  if (work.process && fatal_state_) return true;
+  const bool recovery_pending = std::any_of(queue_.begin(), queue_.end(), [](const Work& pending) {
+    return pending.plan.purpose == RequestPurpose::Recovery;
+  });
+  if (recovery_pending && plan.purpose != RequestPurpose::Recovery) return false;
+  // Recovery runs one quiescent segment using existing scoped Reservations. This
+  // conservative barrier also excludes Control and empty-resource Catalog reads.
+  if (active_recovery_) return false;
+  if (plan.purpose == RequestPurpose::Recovery &&
+      std::any_of(active_.begin(), active_.end(), [](auto count) { return count != 0; }))
+    return false;
   if (lane == Lane::Control) return true;
   const bool access = lane == Lane::Query || lane == Lane::Load || lane == Lane::Maintenance;
   if (access) {
@@ -265,6 +316,7 @@ bool RequestCoordinator::eligible(std::size_t index) const {
 }
 void RequestCoordinator::reserve(const Work& work) {
   ++active_[lane_index(work.plan.lane)];
+  if (work.plan.purpose == RequestPurpose::Recovery) ++active_recovery_;
   if (work.process && fatal_state_) {
     work.process->state->fatal = fatal_state_;
     work.process->state->slot = ProcessState::Slot::None;
@@ -292,6 +344,7 @@ void RequestCoordinator::release_grant(const std::shared_ptr<Grant>& grant) {
 }
 void RequestCoordinator::release(const Work& work) {
   --active_[lane_index(work.plan.lane)];
+  if (work.plan.purpose == RequestPurpose::Recovery) --active_recovery_;
   release_grant(work.grant);
   if (work.process) release_grant(work.process->conflict_grant);
 }
@@ -337,17 +390,41 @@ void RequestCoordinator::execute(Work work, Action action) {
   changed_.notify_one();
 }
 void RequestCoordinator::coordinate() {
+  auto next_recovery = std::chrono::steady_clock::now();
   for (;;) {
     Work work;
-    std::vector<std::shared_ptr<Ticket>> started;
+    std::vector<std::shared_ptr<Completion>> started;
     {
       std::unique_lock lock(mutex_);
-      changed_.wait(lock, [&] {
+      if (recovery_poll_ && recovery_poll_enabled_ && accepting_ && !fatal_state_ &&
+          std::chrono::steady_clock::now() >= next_recovery) {
+        next_recovery = std::chrono::steady_clock::now() + std::chrono::seconds{1};
+        lock.unlock();
+        try {
+          recovery_poll_(*this);
+        } catch (...) {
+          auto error = std::current_exception();
+          if (fatal_error_) fatal_error_(error);
+          lock.lock();
+          if (!fatal_state_) fatal_state_ = error;
+          lock.unlock();
+        }
+        lock.lock();
+      }
+      auto ready = [&] {
+        if (recovery_poll_ && recovery_poll_enabled_ && accepting_ && !fatal_state_ &&
+            std::chrono::steady_clock::now() >= next_recovery)
+          return true;
         if (!completed_.empty() || (!accepting_ && outstanding_ == 0)) return true;
         for (std::size_t i = 0; i < queue_.size(); ++i)
           if (eligible(i)) return true;
         return false;
-      });
+      };
+      if (recovery_poll_ && recovery_poll_enabled_ && accepting_ && !fatal_state_) {
+        if (!changed_.wait_until(lock, next_recovery, ready)) continue;
+      } else {
+        changed_.wait(lock, ready);
+      }
       while (!completed_.empty()) {
         auto finished = std::move(completed_.back());
         completed_.pop_back();
@@ -358,7 +435,9 @@ void RequestCoordinator::coordinate() {
           finished.plan.purpose = state.purpose;
           finished.plan.refresh = state.purpose == RequestPurpose::Refresh;
           finished.plan.lane =
-              state.purpose == RequestPurpose::Mutation ? Lane::Mutation
+              (state.purpose == RequestPurpose::Mutation ||
+               state.purpose == RequestPurpose::Recovery)
+                  ? Lane::Mutation
               : state.purpose == RequestPurpose::Refresh || state.purpose == RequestPurpose::Check
                   ? Lane::Maintenance
                   : Lane::Load;
@@ -372,10 +451,14 @@ void RequestCoordinator::coordinate() {
         }
         auto execution = std::move(finished.execution);
         std::shared_ptr<const std::vector<AuthoritativeEffect>> effects;
-        if (finished.process)
+        std::shared_ptr<const std::vector<JournalEffect>> journal_effects;
+        if (finished.process) {
           effects = {finished.process->state, &finished.process->state->effects};
+          journal_effects = {finished.process->state, &finished.process->state->journal_effects};
+        }
         if (finished.plan.full_refresh) full_refresh_.reset();
         outstanding_ -= execution->subscribers.size();
+        if (execution->recovery_admission) --outstanding_recovery_;
         if (finished.plan.check_scope) checks_.erase(*finished.plan.check_scope);
         // One execution completes its own request tickets through the common path.
         // No worker reads the association, so admission can join a running execution.
@@ -392,6 +475,7 @@ void RequestCoordinator::coordinate() {
               subscriber.ticket->result = *execution->result;
             subscriber.ticket->exception = execution->exception;
             subscriber.ticket->effects = effects;
+            subscriber.ticket->journal_effects = journal_effects;
             subscriber.ticket->stage = ExecutionStage::Finished;
           }
           subscriber.ticket->completed.request_stop();

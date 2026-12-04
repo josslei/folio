@@ -1,5 +1,6 @@
+#include <folio/persistence/persistence.hpp>
 #include "instruction_test_access.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/access_instructions.hpp"
 #include "storage/catalog_coordinator.hpp"
 #include <gtest/gtest.h>
 #include <fstream>
@@ -23,7 +24,7 @@ protected:
   storage::MetadataCatalog catalog;
   storage::NormalRepository repository{paths.normal_root};
   storage::CatalogCoordinator coordinator{paths, catalog};
-  access::TestAccessOrchestrator reader{catalog, repository, coordinator};
+  access::TestAccessInstructions reader{catalog, repository, coordinator};
   core::Directory directory{core::DirectoryKind::Document, "Projects"};
   core::Document root{"Alpha", "root-body", time};
   core::Document member{"Beta", "member-body", time};
@@ -207,7 +208,8 @@ TEST_F(MetadataAccess, TargetedReadsIgnoreUnrelatedMalformedFilesAndDoNotWriteIn
 TEST_F(MetadataAccess, InconsistentCatalogProducesWarningAndUnavailableIsAnError) {
   storage::RepositoryMutationError failure{
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
-      folio::io::FileError{folio::io::FileErrorCode::IoError, {}, "synthetic failure", {}, true}};
+      folio::persistence::FileError{
+          folio::persistence::FileErrorCode::IoError, {}, "synthetic failure", {}, true}};
   coordinator.document_update_callback()(std::cref(failure));
   auto result =
       value<app::Annotated<std::vector<core::RecordMetadata>>>(access::QueryRecordsRequest{{}});
@@ -215,7 +217,7 @@ TEST_F(MetadataAccess, InconsistentCatalogProducesWarningAndUnavailableIsAnError
   EXPECT_EQ(result.annotation[0].reason, app::WarningReason::CatalogInconsistent);
   storage::MetadataCatalog unloaded;
   storage::CatalogCoordinator not_started{paths, unloaded};
-  auto unavailable = access::TestAccessOrchestrator{unloaded, repository, not_started}.handle(
+  auto unavailable = access::TestAccessInstructions{unloaded, repository, not_started}.handle(
       access::QueryRecordsRequest{{}});
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(unavailable));
   EXPECT_EQ(std::get<app::ApplicationError>(unavailable).reason,

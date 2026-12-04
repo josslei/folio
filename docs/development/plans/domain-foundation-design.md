@@ -54,7 +54,7 @@ template<class Metadata> struct Written {
 
 // Backend-private logical instructions; none carries a trusted caller locator.
 struct InspectPlacement { core::Id id; };
-struct RelocateRecord {
+struct PublishRecordDestination {
   core::Id id;
   core::RecordType type;
   std::optional<core::Id> source, destination;
@@ -66,7 +66,7 @@ using Command = std::variant<Browse, QueryRecords, ListDirectories,
   CreateLog, CreateDocument, CreateTodo, SaveLog, SaveDocument, SaveTodo,
   MoveRecord, CreateDirectory, RenameDirectory, SetTodoStatus,
   AcquireEdit, ReleaseEdit, CheckConsistency, Refresh,
-  InspectPlacement, RelocateRecord>;
+  InspectPlacement, PublishRecordDestination, RemoveMovedSource, SynchronizeMovedRecord>;
 
 template<class C> struct CommandTraits; // result type + minimum resource function
 ```
@@ -75,7 +75,7 @@ Types omitted from sketches follow existing field semantics. `LoadDirectory`
 exposes an existing Repository read for revision-safe directory editing; it is
 not a new domain capability. Shared business value structs are not a second IR
 or a runtime hierarchy. Wire decoders admit only supported public alternatives;
-private instructions such as RelocateRecord cannot be submitted through a generic
+private instructions such as PublishRecordDestination cannot be submitted through a generic
 wire tag. There is no dynamic registration, virtual Command base or generic
 executable closure accepted from clients. Commands are owning values; requests
 cannot retain spans into decoded transient buffers.
@@ -84,7 +84,7 @@ A top-level public Command that needs composition normalizes to a Composite
 `CommandProgram`; a single instruction normalizes to a one-node program. Internal
 leaf instructions belong to the same variant/traits/checked execution path; do not
 add separate public handlers duplicating business meaning. The initial instruction
-inventory follows existing requests plus the two Move decomposition steps above,
+inventory follows existing requests and the implemented Move capabilities below,
 not a hypothetical complete instruction set. Normalized Backend Create values
 include a Backend-allocated UUID generated once by the request/process factory
 before their Lock Request (external Root Create arguments do not supply it).
@@ -104,8 +104,8 @@ implementations under existing targets; no additional library/target is required
 | `server/include/execution/process.hpp` | Generic IR interpreter, ExecutionContext, checked Instruction execution, Reservation and retained Process state |
 | RequestCoordinator, same files | Evolve into the single Process admission/scheduling owner; keep its name through DF to limit churn. Replace lane/one-Entry Plan with Process state and resource requests. Do not add a second Planner or Coordinator |
 | ExecutionPool | Retain bounded worker plumbing. Dispatch ready continuation segments rather than whole request callbacks |
-| AccessOrchestrator | Retain name and read/query implementations as checked leaf instruction handlers borrowing Storage; remove request-wide preparation/scheduling ownership |
-| MutationOrchestrator | Retain name and existing business/persistence handlers; replace active-mutation map with Reservations, separate editing ownership methods from write authorization. Keep weak edit registry here in DF; no new EditingService needed |
+| Typed access Instructions | D35 removes the AccessOrchestrator object; typed Results use an explicit immutable Catalog capture and reserved authoritative reads |
+| Typed mutation Instructions and EditLocks | D35 removes MutationOrchestrator dispatch; typed write/move helpers enforce contracts, while Backend-owned EditLocks owns weak Session authorization |
 | `server/include/operations/record_processes.hpp` | Built-in typed Instruction Contracts and structured Move/Save/Create Command definitions in the existing operations responsibility group |
 | Repository/Coordinator/Maintenance | Retain actual persistence, synchronized publication/readiness and construction/rebuild ownership respectively; extend results/scan inputs for revisions and ownership |
 | `lib/include/folio/content/semantic_parser.hpp` | Shared side-effect-free parsing values/API; implementation hides Markdown library |
@@ -191,57 +191,97 @@ or fatal unwind, independent of Frontend disconnect.
 
 ### Meaningful Composite: existing Record Move
 
-A Move needs the current Type and source before it knows its source placement
-resource. Use one read Reservation for discovery, then one complete write
-Reservation and revalidation. The existing Repository Move still owns durable
-copy/remove ordering; do not split it into independently scheduled physical writes.
+Move's production composition is implemented in
+[`record_processes.cpp`](../../../server/src/operations/record_processes.cpp), with
+trusted types in [`command.hpp`](../../../server/include/execution/command.hpp).
+The former `RelocateRecord` and native `move_document`/`move_todo` compound APIs
+are removed. Public Move arguments, responses and IPC are unchanged.
 
-```cpp
-auto program = builder.bounded_loop<std::monostate, OperationResponse>(
-    3, builder.constant(std::monostate{}),
-    [&](auto& loop, auto attempt) {
-      auto observed = loop.scope_for<InspectPlacement, Placement>(
-          inspection, std::nullopt,
-          [&](auto& read) {
-            return read.require_success(read.execute(inspection));
-          });
-      auto planned_relocation = loop.compute<RelocateRecord>(
-          relocation_from_observed, observed);
-      return loop.scope_for<RelocateRecord, LoopSignal>(
-          planned_relocation, std::nullopt,
-          [&](auto& write) {
-            auto current =
-                write.require_success(write.execute(inspection));
-            auto changed = write.compute<bool>(
-                placement_changed, observed, current);
-            return write.if_<LoopSignal>(
-                changed,
-                [&](auto& again) { return again.loop_continue(attempt); },
-                [&](auto& finish) {
-                  finish.require(valid_expected_revision(current));
-                  auto relocation =
-                      finish.compute<RelocateRecord>(
-                          relocation_from_current, current);
-                  return finish.loop_break(
-                      finish.execute(relocation));
-                });
-          });
-    },
-    dependencies_changed());
+```text
+MoveCommand Composite
+  InspectPlacement under Entry Read
+  acquire full Move Reservation
+    InspectPlacement again; rediscover changed placement (maximum three attempts)
+    check optional caller Revision
+    InspectMoveProtection; nontrivial Move: OpenJournalTicket (required success)
+    PublishRecordDestination with durable Ticket association -> PublishedMove
+    RemoveMovedSource(PublishedMove)
+    SynchronizeMovedRecord(PublishedMove) -> NormalMutationResponse
+    business success: CloseJournalTicket (required success)
+  release Reservation
 ```
 
-`Placement` uses a concrete existing Record Type and owning values; `RelocateRecord`
-returns `OperationResponse` through its typed `NormalMutationResponse`. Reinspection
-under a larger Reservation can use Write to satisfy Read. A changed
-placement triggers at most two rediscoveries, all **before** authoritative work;
-it is not automatic retry of a Mutation, uncertain result or failed physical Move.
-A changed content Revision alone is accepted for current-state Move, using the
-new Snapshot; caller-supplied `expected` instead requires strict equality. Validate
-Directory existence/kind and the current source/destination under the final grant.
-Same-location Move remains the existing no-op, including Modified semantics.
+All three mutation instructions require Entry Write, source/destination Placement
+Write, applicable Directory Entry Read, Ownership Read and WriterPermit Write.
+Each is planned and checked immediately before execution. Reinspection may use
+Write to satisfy Read. Rediscovery occurs only before publication; no failed or
+uncertain persistence step is retried. Current-state Move accepts the revalidated
+content Revision; caller `expected` requires strict equality. These instructions
+retain existing non-editor authorization semantics: an Edit Lock is not universally
+required. No additional authorization token or resource system is introduced.
 
-This adds no new business capability. It replaces implicit global sequencing with
-explicit dependencies and preserves existing partial/unknown Move outcomes. A
+`PublishRecordDestination` independently checks Ready, Catalog existence/type,
+read-only state, destination kind/existence, current locator, authoritative metadata,
+source membership and exact inspected Revision. Candidate context validation is
+preserved even for no-op Move. NormalRepository independently enforces source
+identity, write eligibility/unknown-field protection, encoding, path safety and
+no-overwrite publication. Same-location Move preserves modified and performs no
+Entry write. Inspect/Composite validation cannot waive these native checks.
+
+`typed publish_move helper` owns business validation, not compound
+ordering. NormalRepository exposes `publish_document_destination`,
+`publish_todo_destination`, `remove_published_source` and
+`synchronize_published_record`. Publication returns a copyable `PublishedRecord`
+receipt sharing private runtime progress, source/destination paths, the saved
+Snapshot, Revision and cumulative persistence observations. It is evidence of
+actual publication (or a verified no-op), not preparation or authorization.
+No raw path mutation instruction is exposed. The receipt is Repository-bound;
+removal/synchronization enforce ordering, reject consumed/failed receipts and
+share progress across copies. Callers must exclude external filesystem mutation
+through the complete sequence, as before. There are no durable actions on cleanup.
+
+`PublishedMove` adds a private runtime identity for checked continuation. It is
+created by the trusted adapter; IR constants cannot contain it or its dependent
+instructions. The Process records one authoritative effect before publication.
+Remove/synchronize find and update that same effect only in the originating
+Process and original Reservation generation. Reacquisition, another Process or
+insufficient resources cannot authorize continuation. Receipt references may
+survive runtime scopes but confer no later execution permission. Separate Move
+executions create independent receipts/effects; there is no general registry or
+effect framework.
+
+Destination durability is confirmed before removal. Destination failure ends
+composition with the original cause and publication/durability observations;
+source failure retains durable destination and NotCompleted/Published/Unknown
+source evidence. Only synchronization publishes metadata through the existing
+Coordinator callback, after source removal. Both durable steps with a Catalog
+failure remain Applied; a durable destination alone is PartiallyApplied; published
+but unconfirmed effects remain Unknown. Windows retains its published-but-unconfirmed
+source-removal limitation. No-op callback failure still reports no new write.
+
+If a scope ends between instructions (ordinary IR failure, budget exhaustion or
+fatal service signal), its runtime cleanup notifies the existing Coordinator
+before releasing the Reservation. It never removes files, retries, rolls back or
+performs Journal actions. Incomplete changed work marks Catalog Inconsistent;
+original causes and retained effects survive. Fatal native failures preserve the
+existing InvariantError/persistence evidence path. Move final delivery uses the
+one retained Move effect if IR failure bypassed normal result construction.
+Authoritative effects remain separate from Journal evidence; IPC is unchanged.
+
+Repository still owns native source loading/identity and compatibility checks,
+Entry encoding, safe locator resolution, atomic publication, durable source removal,
+metadata projection and callback error classification, plus existing Save/Create,
+Directory, discovery and scan capabilities. It no longer owns compound Move business
+ordering. D35 resolves REC-REPOSITORY-01 by retaining Repository; this refactor
+does not authorize broader restructuring.
+
+The [Move Recovery integration](../../architecture/recovery/record-move.md) now
+composes durable intent before publication and explicit closure after authoritative
+and Catalog completion, with business-owned continuation and automatic dispatch.
+It reconstructs a receipt from validated persistent state; the vanished runtime
+receipt is never reused. Other REC-BUSINESS-01 workflows remain deferred. The
+capability decomposition and its tests alone do not establish RC satisfaction.
+
 The production Save IR parses the candidate before exclusive protection, then loads
 current content and Ownership facts under its final Resource Scope, revalidates the
 expected Revision and authoritative owner declaration, applies the shared Ownership
@@ -308,7 +348,7 @@ a coherent relation set. Finer ownership scopes wait for concrete DO needs.
 | Root Record Create | Allocated Entry Write, destination Placement Write, destination Directory Entry Read if applicable, Ownership Write, WriterPermit Write |
 | Directory Create | Allocated Directory Entry Write, Type-root Placement Write, WriterPermit Write; Directory is not an ownership node |
 | Full Save existing Record | Entry Write, owning Record Entry Read when non-root, Ownership Read, WriterPermit Write; supported Save cannot alter membership or established ownership edges |
-| RelocateRecord | Record Entry Write, source/destination Placement Write, source/destination Directory Entry Read when present, Ownership Read, WriterPermit Write |
+| PublishRecordDestination / RemoveMovedSource / SynchronizeMovedRecord (one scope) | Record Entry Write, source/destination Placement Write, source/destination Directory Entry Read when present, Ownership Read, WriterPermit Write |
 | SetTodoStatus | TODO Entry Write, WriterPermit Write; current-state patch, no ownership change |
 | RenameDirectory | Directory Entry Write, WriterPermit Write; no member-entry locks for a display-name-only rename |
 | Acquire/Release Edit | Short registry mutex and real Session policy checks; no long-lived execution resource grant |
@@ -854,3 +894,14 @@ Root/non-root authority is projected together with saved metadata and extracted
 ownership declarations in one immutable Catalog state. Root-only creation and
 unchanged-relation edits use persistent-index updates; full reconstruction performs
 whole-tree validation once. This avoids a whole-Dataset scan per ordinary save.
+
+### Record Move durable continuation
+
+The [canonical Move Recovery design](../../architecture/recovery/record-move.md)
+supersedes the capability-decomposition checkpoint's absence of production Journal
+usage. Both normal and Recovery sequencing use Composite IR, reusing the same
+publication/removal/projection capabilities and one logical effect per attempt.
+Recovery reconstructs its receipt from exact durable intent and validated current
+authoritative state; it never reuses a vanished Process receipt. Repository retains
+encoding, safe layout/identity/compatibility checks, individual persistence, receipt
+validation and scans. D35 resolves REC-REPOSITORY-01; Directory Recovery remains separate.

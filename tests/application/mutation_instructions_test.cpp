@@ -1,7 +1,10 @@
+#include <folio/persistence/persistence.hpp>
+#include "recovery/system.hpp"
+#include "codec/move_recovery.hpp"
 #include "instruction_test_access.hpp"
 #include "push_fixture.hpp"
-#include "operations/mutation_orchestrator.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/write_instructions.hpp"
+#include "operations/access_instructions.hpp"
 #include "operations/record_processes.hpp"
 #include "runtime/invariant_error.hpp"
 #include "storage/normal_repository_test_hooks.hpp"
@@ -24,7 +27,7 @@ namespace content = folio::content;
 namespace storage = core::storage;
 namespace fs = std::filesystem;
 
-class MutationOrchestrator : public testing::Test {
+class MutationInstructions : public testing::Test {
 protected:
 #ifdef __APPLE__
   fs::path base =
@@ -39,14 +42,22 @@ protected:
                               base / "vault",
                               {base / "config", base / "data", base / "state", base / "cache",
                                base / "logs", std::nullopt}};
+  std::unique_ptr<folio::recovery::RecoverySystem> recovery_system;
   storage::MetadataCatalog catalog;
   storage::NormalRepository repository{paths.normal_root};
   storage::CatalogCoordinator coordinator{paths, catalog};
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
-  ipc::TestMutationOrchestrator mutations{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
+  ipc::TestMutationInstructions mutations{catalog, repository, coordinator};
   ipc::Session first = std::make_shared<ipc::ConnectionSession>();
   ipc::Session second = std::make_shared<ipc::ConnectionSession>();
 
+  std::vector<std::shared_ptr<void>> synthetic_claims;
+  std::vector<ipc::AuthoritativeEffect> last_effects;
+  std::vector<std::string> move_instructions;
+  std::function<void(const ipc::Command&)> before_instruction;
+  std::function<void(const ipc::Command&, core::Result<ipc::CommandValue, app::ApplicationError>&)>
+      after_instruction;
+  std::function<std::optional<app::ApplicationError>(const ipc::Command&)> reject_plan;
   std::map<std::string, app::Revision> observed_revisions;
   std::optional<app::Revision> base_revision(const core::Id& id) const {
     auto found = observed_revisions.find(id.to_string());
@@ -54,9 +65,20 @@ protected:
   }
   void SetUp() override {
     fs::create_directories(paths.normal_root);
+#ifndef _WIN32
+    auto acquired = folio::recovery::RecoverySystem::initialize(paths);
+    ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::recovery::RecoverySystem>>(acquired));
+    recovery_system =
+        std::get<std::unique_ptr<folio::recovery::RecoverySystem>>(std::move(acquired));
+#endif
     ASSERT_TRUE(std::holds_alternative<storage::InitializationOutcome>(coordinator.initialize()));
   }
   void TearDown() override {
+    synthetic_claims.clear();
+    if (recovery_system) {
+      EXPECT_TRUE(std::holds_alternative<std::monostate>(recovery_system->finalize()));
+      recovery_system.reset();
+    }
     storage::internal::repository_test_hooks = {};
     std::error_code ignored;
     fs::remove_all(base, ignored);
@@ -65,7 +87,33 @@ protected:
     const auto id = app::MutationId::generate();
     auto submission = ipc::command_submission(ipc::MutationRequest{id, std::move(operation)},
                                               owner ? owner : first);
-    auto contracts = ipc::make_instruction_contracts(access, mutations, repository, coordinator);
+    auto contracts = ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator);
+    auto& mutable_contracts = const_cast<ipc::InstructionContracts&>(*contracts);
+    const auto plan = ipc::HandlerTestAccess::plan(mutable_contracts);
+    ipc::HandlerTestAccess::plan(mutable_contracts) =
+        [&, plan](const ipc::Command& command, const ipc::ExecutionContext& context)
+        -> core::Result<ipc::InstructionPlan, app::ApplicationError> {
+      if (reject_plan)
+        if (auto error = reject_plan(command)) return *error;
+      return plan(command, context);
+    };
+    auto execute = ipc::HandlerTestAccess::execute(mutable_contracts);
+    ipc::HandlerTestAccess::execute(mutable_contracts) =
+        [&, execute](const ipc::Command& command, const ipc::ExecutionContext& context,
+                     ipc::AuthoritativeEffect* effect) {
+          if (std::holds_alternative<ipc::PublishRecordDestination>(command))
+            move_instructions.push_back("publish");
+          if (std::holds_alternative<ipc::RemoveMovedSource>(command))
+            move_instructions.push_back("remove");
+          if (std::holds_alternative<ipc::SynchronizeMovedRecord>(command))
+            move_instructions.push_back("synchronize");
+          if (before_instruction) before_instruction(command);
+          auto result = execute(command, context, effect);
+          if (after_instruction) after_instruction(command, result);
+          return result;
+        };
+    last_effects.clear();
+    move_instructions.clear();
     ipc::TestRequestCoordinator scheduler(1, 1, {}, {}, {}, std::move(contracts));
     std::optional<ipc::OperationResponse> completed;
     auto execution_context = submission.context;
@@ -84,6 +132,7 @@ protected:
         });
     EXPECT_TRUE(ticket);
     scheduler.drain();
+    if (ticket && ticket->effects) last_effects = *ticket->effects;
     if (ticket && ticket->exception) std::rethrow_exception(ticket->exception);
     EXPECT_FALSE(ticket && ticket->exception);
     if (!completed) throw std::runtime_error("Missing Process completion");
@@ -103,6 +152,41 @@ protected:
             *value);
     }
     return result;
+  }
+  ipc::PublishRecordDestination protect(ipc::PublishRecordDestination move) {
+    const auto record = catalog.read_view().find_record(move.id);
+    const auto locator = std::visit([](const auto& value) { return value.relative_path; }, *record);
+    auto described =
+        repository.describe_move(move.type, move.id, move.destination, move.modified, locator);
+    if (!std::holds_alternative<storage::NormalRepository::MoveInformation>(described))
+      throw std::runtime_error("Cannot describe synthetic protected Move");
+    auto information = std::get<storage::NormalRepository::MoveInformation>(std::move(described));
+    information.owner = catalog.read_view().owner(move.id);
+    auto encoded = folio::codec::move_recovery::encode(information);
+    if (!std::holds_alternative<std::string>(encoded))
+      throw std::runtime_error("Cannot encode Move");
+    auto opened = recovery_system->journal().open(folio::codec::move_recovery::dispatch_key,
+                                                  std::get<std::string>(encoded));
+    if (!std::holds_alternative<folio::recovery::Ticket>(opened))
+      throw std::runtime_error("Cannot protect Move");
+    move.protection_ticket = std::get<folio::recovery::Ticket>(opened).identity();
+    synthetic_claims.push_back(recovery_system->claim(*move.protection_ticket));
+    return move;
+  }
+  template <class T> ipc::ProcessCompletion<T> synthetic(ipc::CommandProgram<T> program) {
+    ipc::TestRequestCoordinator scheduler(
+        1, 1, {}, {}, {},
+        ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator));
+    std::optional<ipc::ProcessCompletion<T>> completion;
+    auto ticket = scheduler.submit<T>(
+        {}, {first, app::MutationId::generate(), {}}, std::move(program), [&](auto result) {
+          completion = std::move(result);
+          return ipc::RequestCoordinator::Result{ipc::Message{ipc::MessageKind::Response, {}}};
+        });
+    scheduler.drain();
+    if (ticket->exception) std::rethrow_exception(ticket->exception);
+    if (!completion) throw std::logic_error("Missing synthetic completion");
+    return std::move(*completion);
   }
   template <class Metadata>
   Metadata saved(ipc::MutationPayload operation, ipc::Session owner = {}) {
@@ -158,7 +242,7 @@ protected:
     builder.return_value(outcome);
     ipc::TestRequestCoordinator scheduler(
         1, 1, {}, {}, {},
-        ipc::make_instruction_contracts(access, mutations, repository, coordinator));
+        ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator));
     std::optional<Outcome> completed;
     auto ticket = scheduler.submit<Outcome>(
         {}, {first, app::MutationId::generate(), allocated}, builder.finish(),
@@ -180,7 +264,7 @@ protected:
   }
 };
 
-TEST_F(MutationOrchestrator, StaleEditorSaveIsNotAppliedAndDoesNotReplaceTheObservedBase) {
+TEST_F(MutationInstructions, StaleEditorSaveIsNotAppliedAndDoesNotReplaceTheObservedBase) {
   const auto record = document();
   acquire(record.id);
   const auto editing_base = base_revision(record.id);
@@ -208,7 +292,7 @@ TEST_F(MutationOrchestrator, StaleEditorSaveIsNotAppliedAndDoesNotReplaceTheObse
   EXPECT_EQ(draft.content, "unsaved draft");
 }
 
-TEST_F(MutationOrchestrator, MissingRevisionIsRejectedWithoutChangingAuthoritativeContent) {
+TEST_F(MutationInstructions, MissingRevisionIsRejectedWithoutChangingAuthoritativeContent) {
   const auto record = document();
   const auto before = base_revision(record.id);
   const auto failure = failed(ipc::UpdateDocumentRequest{
@@ -218,7 +302,7 @@ TEST_F(MutationOrchestrator, MissingRevisionIsRejectedWithoutChangingAuthoritati
   EXPECT_EQ(base_revision(record.id), before);
 }
 
-TEST_F(MutationOrchestrator, UnsupportedCreationIntentRejectsWholeDraftWithoutWriting) {
+TEST_F(MutationInstructions, UnsupportedCreationIntentRejectsWholeDraftWithoutWriting) {
   const auto record = document();
   acquire(record.id);
   const auto before = base_revision(record.id);
@@ -249,7 +333,7 @@ TEST_F(MutationOrchestrator, UnsupportedCreationIntentRejectsWholeDraftWithoutWr
   EXPECT_FALSE(catalog.read_view().contains_entry(child));
 }
 
-TEST_F(MutationOrchestrator, InvalidOwnershipSyntaxIsRejectedAsAnOwnershipFailure) {
+TEST_F(MutationInstructions, InvalidOwnershipSyntaxIsRejectedAsAnOwnershipFailure) {
   const auto record = document();
   const auto before = base_revision(record.id);
   const auto failure = failed(ipc::UpdateDocumentRequest{
@@ -269,7 +353,7 @@ TEST_F(MutationOrchestrator, InvalidOwnershipSyntaxIsRejectedAsAnOwnershipFailur
   EXPECT_EQ(base_revision(record.id), before);
 }
 
-TEST_F(MutationOrchestrator, LocalLoadWarnsWhenAuthoritativeOwnershipSyntaxIsInvalid) {
+TEST_F(MutationInstructions, LocalLoadWarnsWhenAuthoritativeOwnershipSyntaxIsInvalid) {
   const auto record = document();
   const auto located =
       std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id));
@@ -286,7 +370,7 @@ TEST_F(MutationOrchestrator, LocalLoadWarnsWhenAuthoritativeOwnershipSyntaxIsInv
   output.close();
   ASSERT_TRUE(output);
 
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   const auto response = access.handle(ipc::LoadDocumentRequest{record.id});
   const auto& annotated = std::get<app::Annotated<core::Document::Snapshot>>(response);
   const auto warning =
@@ -309,15 +393,15 @@ TEST_F(MutationOrchestrator, LocalLoadWarnsWhenAuthoritativeOwnershipSyntaxIsInv
                   .content_diagnostic);
 }
 
-TEST_F(MutationOrchestrator, MoveCompositeUsesOneAdmissionAndPublishesInstructionEffects) {
+TEST_F(MutationInstructions, MoveCompositeUsesOneAdmissionAndPublishesInstructionEffects) {
   const auto record = document();
   const auto destination = directory();
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   auto submission = ipc::command_submission(
       ipc::MutationRequest{app::MutationId::generate(),
                            ipc::MoveRecordRequest{record.id, destination.id, modified, {}}},
       {});
-  auto contracts = ipc::make_instruction_contracts(access, mutations, repository, coordinator);
+  auto contracts = ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator);
   ipc::TestRequestCoordinator scheduler(1, 1, {}, {}, {}, contracts);
   std::optional<ipc::OperationResponse> response;
   auto execution_context = submission.context;
@@ -346,8 +430,8 @@ TEST_F(MutationOrchestrator, MoveCompositeUsesOneAdmissionAndPublishesInstructio
   EXPECT_EQ(ticket->effects->at(0).evidence.entry_id, record.id);
 }
 
-TEST_F(MutationOrchestrator, BackendCreateHasNoFabricatedSessionAndUsesReservedIdentity) {
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+TEST_F(MutationInstructions, BackendCreateHasNoFabricatedSessionAndUsesReservedIdentity) {
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   auto submission = ipc::command_submission(
       ipc::MutationRequest{
           app::MutationId::generate(),
@@ -356,7 +440,7 @@ TEST_F(MutationOrchestrator, BackendCreateHasNoFabricatedSessionAndUsesReservedI
   const auto allocated = submission.context.allocated_id;
   ASSERT_TRUE(allocated);
   EXPECT_FALSE(submission.context.session);
-  auto contracts = ipc::make_instruction_contracts(access, mutations, repository, coordinator);
+  auto contracts = ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator);
   ipc::TestRequestCoordinator scheduler(1, 1, {}, {}, {}, contracts);
   std::optional<ipc::OperationResponse> response;
   auto execution_context = submission.context;
@@ -381,7 +465,7 @@ TEST_F(MutationOrchestrator, BackendCreateHasNoFabricatedSessionAndUsesReservedI
   EXPECT_EQ(ticket->effects->at(0).evidence.entry_id, *allocated);
 }
 
-TEST_F(MutationOrchestrator, CompatibleReadOnlyEntryReturnsNotAppliedAndEncodesItsReason) {
+TEST_F(MutationInstructions, CompatibleReadOnlyEntryReturnsNotAppliedAndEncodesItsReason) {
   const auto record = document();
   acquire(record.id);
   const auto located =
@@ -400,7 +484,7 @@ TEST_F(MutationOrchestrator, CompatibleReadOnlyEntryReturnsNotAppliedAndEncodesI
   const auto assessed = catalog.read_view().find_record(record.id);
   ASSERT_TRUE(assessed);
   EXPECT_TRUE(std::get<storage::DocumentMetadata>(*assessed).read_only);
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   const auto loaded = access.handle(ipc::LoadDocumentRequest{record.id});
   ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(loaded));
   const auto& warnings = std::get<app::Annotated<core::Document::Snapshot>>(loaded).annotation;
@@ -429,7 +513,7 @@ TEST_F(MutationOrchestrator, CompatibleReadOnlyEntryReturnsNotAppliedAndEncodesI
             bytes);
 }
 
-TEST_F(MutationOrchestrator, CreateAllKindsUsesBackendIdsAndPreservesBothFrontendContexts) {
+TEST_F(MutationInstructions, CreateAllKindsUsesBackendIdsAndPreservesBothFrontendContexts) {
   auto a = document(), b = document();
   EXPECT_NE(a.id, b.id);
   auto log = saved<core::LogMetadata>(app::internal::CreateLogRequest{
@@ -455,7 +539,7 @@ TEST_F(MutationOrchestrator, CreateAllKindsUsesBackendIdsAndPreservesBothFronten
   EXPECT_FALSE(fs::exists(paths.application.state / "index/normal.msgpack"));
 }
 
-TEST_F(MutationOrchestrator, UpdateMoveInEitherOrderPreservesCurrentMembershipAndImmutableFields) {
+TEST_F(MutationInstructions, UpdateMoveInEitherOrderPreservesCurrentMembershipAndImmutableFields) {
   auto record = document();
   auto dir = directory();
   acquire(record.id);
@@ -480,7 +564,7 @@ TEST_F(MutationOrchestrator, UpdateMoveInEitherOrderPreservesCurrentMembershipAn
   EXPECT_EQ(state.common.modified.timezone, modified.timezone);
 }
 
-TEST_F(MutationOrchestrator, LocksCoverRecordsAndDirectoriesAndExpireWithSessionOwnership) {
+TEST_F(MutationInstructions, LocksCoverRecordsAndDirectoriesAndExpireWithSessionOwnership) {
   auto record = document();
   auto dir = directory();
   acquire(record.id);
@@ -512,7 +596,7 @@ TEST_F(MutationOrchestrator, LocksCoverRecordsAndDirectoriesAndExpireWithSession
       mutations.handle(ipc::ReleaseEditRequest{record.id}, second)));
 }
 
-TEST_F(MutationOrchestrator, ImmediateMutationsDoNotRequireLongLivedLocksButContentUpdatesDo) {
+TEST_F(MutationInstructions, ImmediateMutationsDoNotRequireLongLivedLocksButContentUpdatesDo) {
   auto record = document();
   EXPECT_EQ(failed(app::internal::UpdateDocumentRequest{
                        record.id, {"title", "body", {}}, modified, base_revision(record.id), true})
@@ -544,7 +628,7 @@ TEST_F(MutationOrchestrator, ImmediateMutationsDoNotRequireLongLivedLocksButCont
       app::internal::SetTodoStatusRequest{task.id, core::TodoStatus::Pending, modified}, second);
 }
 
-TEST_F(MutationOrchestrator, PrerequisitesRejectBeforeWritingAndAcquisitionDoesNotReadFiles) {
+TEST_F(MutationInstructions, PrerequisitesRejectBeforeWritingAndAcquisitionDoesNotReadFiles) {
   auto record = document();
   EXPECT_EQ(failed(app::internal::UpdateDocumentRequest{core::Id::generate(),
                                                         {"title", "body", {}},
@@ -571,7 +655,7 @@ TEST_F(MutationOrchestrator, PrerequisitesRejectBeforeWritingAndAcquisitionDoesN
   fs::remove(paths.normal_root / locator);
   auto acquired = mutations.handle(ipc::AcquireEditRequest{record.id}, first);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(acquired));
-  auto loaded = ipc::TestAccessOrchestrator{catalog, repository, coordinator}.handle(
+  auto loaded = ipc::TestAccessInstructions{catalog, repository, coordinator}.handle(
       ipc::LoadDocumentRequest{record.id});
   EXPECT_EQ(std::get<app::ApplicationError>(loaded).reason, app::ErrorReason::StaleLocation);
   EXPECT_EQ(
@@ -584,7 +668,7 @@ TEST_F(MutationOrchestrator, PrerequisitesRejectBeforeWritingAndAcquisitionDoesN
   EXPECT_EQ(coordinator.read_state().status, storage::CatalogStatus::Ready);
 }
 
-TEST_F(MutationOrchestrator, AcquisitionChecksCatalogAndOwnershipWithoutAuthoritativeAccess) {
+TEST_F(MutationInstructions, AcquisitionChecksCatalogAndOwnershipWithoutAuthoritativeAccess) {
   auto missing = mutations.handle(ipc::AcquireEditRequest{core::Id::generate()}, first);
   ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(missing));
   EXPECT_EQ(std::get<app::ApplicationError>(missing).reason, app::ErrorReason::NotFound);
@@ -610,12 +694,13 @@ TEST_F(MutationOrchestrator, AcquisitionChecksCatalogAndOwnershipWithoutAuthorit
       mutations.handle(ipc::ReleaseEditRequest{dir.id}, second)));
 }
 
-TEST_F(MutationOrchestrator, BeforePublicationAndPublishedUncertainFailuresRemainDistinct) {
+TEST_F(MutationInstructions, BeforePublicationAndPublishedUncertainFailuresRemainDistinct) {
   auto record = document();
   acquire(record.id);
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view, bool) -> storage::StorageResult<std::monostate> {
-    return folio::io::FileError{folio::io::FileErrorCode::IoError, path, "injected", {}, false};
+    return folio::persistence::FileError{
+        folio::persistence::FileErrorCode::IoError, path, "injected", {}, false};
   };
   auto before = failed(app::internal::UpdateDocumentRequest{
       record.id, {"title", "body", {}}, modified, base_revision(record.id), true});
@@ -625,10 +710,10 @@ TEST_F(MutationOrchestrator, BeforePublicationAndPublishedUncertainFailuresRemai
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view bytes,
          bool) -> storage::StorageResult<std::monostate> {
-    auto written = folio::io::replace_file_atomic(path, bytes);
-    if (auto* failure = std::get_if<folio::io::FileError>(&written)) return *failure;
-    return folio::io::FileError{
-        folio::io::FileErrorCode::DurabilityFailure, path, "injected", {}, true};
+    auto written = folio::persistence::replace_file_atomic(path, bytes);
+    if (auto* failure = std::get_if<folio::persistence::FileError>(&written)) return *failure;
+    return folio::persistence::FileError{
+        folio::persistence::FileErrorCode::DurabilityFailure, path, "injected", {}, true};
   };
   auto after = failed(app::internal::UpdateDocumentRequest{
       record.id, {"title", "written", {}}, modified, base_revision(record.id), true});
@@ -639,7 +724,7 @@ TEST_F(MutationOrchestrator, BeforePublicationAndPublishedUncertainFailuresRemai
   EXPECT_TRUE(fs::exists(paths.application.state / "session.marker"));
 }
 
-TEST_F(MutationOrchestrator, CatalogFailureRetainsAppliedAndPreventsFurtherWrites) {
+TEST_F(MutationInstructions, CatalogFailureRetainsAppliedAndPreventsFurtherWrites) {
   auto record = document();
   acquire(record.id);
   storage::internal::repository_test_hooks.before_projection = [] { throw 7; };
@@ -672,7 +757,304 @@ TEST_F(MutationOrchestrator, CatalogFailureRetainsAppliedAndPreventsFurtherWrite
   EXPECT_TRUE(fs::exists(paths.application.state / "session.marker"));
 }
 
-TEST_F(MutationOrchestrator, MoveFailureRetainsDurableDestinationAndUnremovedSource) {
+TEST_F(MutationInstructions, MoveRediscoveryAfterChangedPlacementPrecedesAllPublication) {
+  const auto record = document();
+  const auto destination = directory();
+  const auto obsolete = directory();
+  unsigned inspections = 0;
+  after_instruction = [&](const ipc::Command& command, auto& result) {
+    if (!std::holds_alternative<ipc::InspectPlacement>(command)) return;
+    // Simulate an observation made before placement changed. Protected current
+    // inspection must reject that observation before any publication.
+    if (++inspections == 1)
+      std::get<ipc::Placement>(std::get<ipc::CommandValue>(result)).directory = obsolete.id;
+  };
+  saved<core::DocumentMetadata>(ipc::MoveDocumentRequest{record.id, destination.id, modified});
+  EXPECT_EQ(inspections, 4u);
+  EXPECT_EQ(move_instructions, (std::vector<std::string>{"publish", "remove", "synchronize"}));
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].evidence.source, app::DirectoryRef{core::RecordType::Document});
+  EXPECT_EQ(last_effects[0].evidence.destination, app::DirectoryRef{destination.id});
+}
+
+TEST_F(MutationInstructions, MoveDeliveryRetainsEffectsWhenIrFailsAfterPublication) {
+  const auto record = document();
+  const auto dir = directory();
+  const auto mutation_id = app::MutationId::generate();
+  auto make = [&](ipc::CommandSubmission submission) {
+    const auto command = std::get<ipc::MoveCommand>(submission.command);
+    ipc::CommandBuilder<ipc::OperationResponse> builder;
+    auto publication =
+        builder.constant(protect(ipc::PublishRecordDestination{command.id,
+                                                               core::RecordType::Document,
+                                                               {},
+                                                               command.directory_id,
+                                                               command.modified,
+                                                               *base_revision(record.id)}));
+    auto result = builder.scope_for<ipc::PublishRecordDestination, ipc::OperationResponse>(
+        publication, std::nullopt, [&](auto& scope) {
+          [[maybe_unused]] auto receipt = scope.execute_required(publication);
+          return scope.template compute<ipc::OperationResponse>(
+              []() -> core::Result<ipc::OperationResponse, app::ApplicationError> {
+                return app::ApplicationError{app::ErrorCategory::InvalidRequest,
+                                             app::ErrorReason::ResourceLimit,
+                                             "synthetic IR interruption",
+                                             {}};
+              });
+        });
+    builder.return_value(result);
+    return builder.finish();
+  };
+  ipc::TestRequestCoordinator scheduler(
+      1, 1, {}, {}, make,
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator));
+  std::optional<ipc::OperationResponse> response;
+  auto ticket = scheduler.admit_operation(
+      ipc::MutationRequest{mutation_id, ipc::MoveDocumentRequest{record.id, dir.id, modified}},
+      first, {}, [&](ipc::OperationResponse value, bool mutation) {
+        EXPECT_TRUE(mutation);
+        response = std::move(value);
+        return ipc::RequestCoordinator::Result{ipc::Message{ipc::MessageKind::Response, {}}};
+      });
+  scheduler.drain();
+  ASSERT_FALSE(ticket->exception);
+  ASSERT_TRUE(response);
+  const auto& result = std::get<ipc::NormalMutationResponse>(*response);
+  EXPECT_EQ(result.mutation_id, mutation_id);
+  const auto& failure = std::get<app::MutationFailure>(result.result);
+  EXPECT_EQ(failure.status, app::AuthoritativeChangeStatus::PartiallyApplied);
+  EXPECT_EQ(failure.error.reason, app::ErrorReason::ResourceLimit);
+  EXPECT_EQ(failure.evidence.steps[0].observation, app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(failure.evidence.steps[1].observation, app::StepObservation::NotAttempted);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+TEST_F(MutationInstructions, MoveReceiptCannotAuthorizeSourceRemovalUnderAnotherReservation) {
+  const auto record = document();
+  const auto dir = directory();
+  const auto source =
+      std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
+          .relative_path;
+  using Outcome = ipc::InstructionResult<std::monostate>;
+  ipc::CommandBuilder<Outcome> builder;
+  auto publication_instruction = builder.constant(protect(ipc::PublishRecordDestination{
+      record.id, core::RecordType::Document, {}, dir.id, modified, *base_revision(record.id)}));
+  auto receipt = builder.scope_for<ipc::PublishRecordDestination, ipc::PublishedMove>(
+      publication_instruction, std::nullopt,
+      [&](auto& scope) { return scope.execute_required(publication_instruction); });
+  auto removal = builder.compute<ipc::RemoveMovedSource>(
+      [](const ipc::PublishedMove& value) { return ipc::RemoveMovedSource{value}; }, receipt);
+  auto outcome = builder.scope_for<ipc::RemoveMovedSource, Outcome>(
+      removal, std::nullopt, [&](auto& scope) { return scope.execute(removal); });
+  builder.return_value(outcome);
+  const auto result = synthetic(builder.finish());
+  const auto& removed = std::get<Outcome>(result.business);
+  ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(removed.result));
+  EXPECT_EQ(std::get<app::ApplicationError>(removed.result).reason,
+            app::ErrorReason::InvalidReservation);
+  ASSERT_EQ(result.effects.size(), 1u);
+  EXPECT_EQ(result.effects[0].status, app::AuthoritativeChangeStatus::PartiallyApplied);
+  EXPECT_TRUE(fs::exists(paths.normal_root / source));
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+TEST_F(MutationInstructions, PublicationInstructionIndependentlyRejectsStaleRevision) {
+  const auto record = document();
+  const auto dir = directory();
+  const auto stale = *base_revision(record.id);
+  saved<core::DocumentMetadata>(
+      ipc::UpdateDocumentRequest{record.id, {"changed", "changed", {}}, modified, stale, false});
+  using Outcome = ipc::InstructionResult<ipc::PublishedMove>;
+  ipc::CommandBuilder<Outcome> builder;
+  auto instruction = builder.constant(ipc::PublishRecordDestination{
+      record.id, core::RecordType::Document, {}, dir.id, modified, stale});
+  auto outcome = builder.scope_for<ipc::PublishRecordDestination, Outcome>(
+      instruction, std::nullopt, [&](auto& scope) { return scope.execute(instruction); });
+  builder.return_value(outcome);
+  const auto result = synthetic(builder.finish());
+  const auto& published = std::get<Outcome>(result.business);
+  ASSERT_TRUE(std::holds_alternative<app::ApplicationError>(published.result));
+  EXPECT_EQ(std::get<app::ApplicationError>(published.result).reason,
+            app::ErrorReason::RevisionConflict);
+  ASSERT_EQ(result.effects.size(), 1u);
+  EXPECT_EQ(result.effects[0].status, app::AuthoritativeChangeStatus::NotApplied);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
+}
+
+TEST_F(MutationInstructions, MovePlanningFailureBetweenStepsKeepsEarlierPublicationEvidence) {
+  const auto record = document();
+  const auto dir = directory();
+  reject_plan = [](const ipc::Command& command) -> std::optional<app::ApplicationError> {
+    if (std::holds_alternative<ipc::RemoveMovedSource>(command))
+      return app::ApplicationError{app::ErrorCategory::InvalidRequest,
+                                   app::ErrorReason::DependenciesChanged,
+                                   "injected planning failure",
+                                   {}};
+    return {};
+  };
+  const auto failure = failed(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+  EXPECT_EQ(failure.error.reason, app::ErrorReason::DependenciesChanged);
+  EXPECT_EQ(failure.status, app::AuthoritativeChangeStatus::PartiallyApplied);
+  EXPECT_EQ(failure.evidence.steps[0].observation, app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(failure.evidence.steps[1].observation, app::StepObservation::NotAttempted);
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+TEST_F(MutationInstructions, UnconfirmedMovePublicationPreservesSourceAndDoesNotContinue) {
+  const auto record = document();
+  const auto dir = directory();
+  const auto source =
+      std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
+          .relative_path;
+  storage::internal::repository_test_hooks.write =
+      [](const fs::path& path, std::string_view bytes,
+         bool create_only) -> storage::StorageResult<std::monostate> {
+    EXPECT_TRUE(create_only);
+    auto written = folio::persistence::create_file_atomic(path, bytes);
+    if (auto* error = std::get_if<folio::persistence::FileError>(&written)) return *error;
+    // Injected loss of confirmation, not proof that the actual sync failed.
+    return folio::persistence::FileError{folio::persistence::FileErrorCode::DurabilityFailure,
+                                         path,
+                                         "injected durability confirmation failure",
+                                         {},
+                                         true};
+  };
+  const auto failure = failed(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+  EXPECT_EQ(failure.status, app::AuthoritativeChangeStatus::Unknown);
+  EXPECT_EQ(failure.evidence.steps[0].observation, app::StepObservation::Published);
+  EXPECT_EQ(failure.evidence.steps[1].observation, app::StepObservation::NotAttempted);
+  EXPECT_EQ(move_instructions, (std::vector<std::string>{"publish"}));
+  EXPECT_TRUE(fs::exists(paths.normal_root / source));
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+#ifndef _WIN32
+TEST_F(MutationInstructions, MoveCatalogFailureRetainsOneAppliedLogicalEffect) {
+  const auto record = document();
+  const auto dir = directory();
+  before_instruction = [&](const ipc::Command& command) {
+    if (std::holds_alternative<ipc::SynchronizeMovedRecord>(command)) {
+      // Deterministic Catalog failure after both authoritative steps.
+      (void)catalog.remove_record(record.id);
+    }
+  };
+  const auto failure = failed(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+  EXPECT_EQ(failure.error.reason, app::ErrorReason::CatalogSynchronizationFailed);
+  EXPECT_EQ(failure.status, app::AuthoritativeChangeStatus::Applied);
+  EXPECT_EQ(failure.evidence.steps[0].observation, app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(failure.evidence.steps[1].observation, app::StepObservation::DurabilityConfirmed);
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].status, app::AuthoritativeChangeStatus::Applied);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+#endif
+
+TEST_F(MutationInstructions, FailedMoveDestinationDoesNotExecuteSourceRemoval) {
+  const auto record = document();
+  const auto dir = directory();
+  storage::internal::repository_test_hooks.write =
+      [](const fs::path& path, std::string_view, bool) -> storage::StorageResult<std::monostate> {
+    return folio::persistence::FileError{folio::persistence::FileErrorCode::IoError, path,
+                                         "publication refused",
+                                         std::make_error_code(std::errc::permission_denied), false};
+  };
+  const auto result = failed(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+  EXPECT_EQ(result.status, app::AuthoritativeChangeStatus::NotApplied);
+  EXPECT_EQ(move_instructions, (std::vector<std::string>{"publish"}));
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].evidence.steps[0].observation, app::StepObservation::NotCompleted);
+  EXPECT_EQ(last_effects[0].evidence.steps[1].observation, app::StepObservation::NotAttempted);
+}
+
+TEST_F(MutationInstructions, MoveComposesPublicationRemovalAndCatalogUnderOneLogicalEffect) {
+  const auto record = document();
+  const auto dir = directory();
+  const auto source =
+      std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
+          .relative_path;
+  const auto destination = fs::path("documents") / dir.id.to_string() / source.filename();
+  before_instruction = [&](const ipc::Command& command) {
+    if (std::holds_alternative<ipc::RemoveMovedSource>(command)) {
+      EXPECT_TRUE(fs::exists(paths.normal_root / source));
+      EXPECT_TRUE(fs::exists(paths.normal_root / destination));
+      EXPECT_EQ(std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
+                    .relative_path,
+                source);
+    }
+    if (std::holds_alternative<ipc::SynchronizeMovedRecord>(command)) {
+      EXPECT_FALSE(fs::exists(paths.normal_root / source));
+      EXPECT_TRUE(fs::exists(paths.normal_root / destination));
+      EXPECT_EQ(std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
+                    .relative_path,
+                source);
+    }
+  };
+  saved<core::DocumentMetadata>(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+  EXPECT_EQ(move_instructions, (std::vector<std::string>{"publish", "remove", "synchronize"}));
+  ASSERT_EQ(last_effects.size(), 1u);
+#ifndef _WIN32
+  EXPECT_EQ(last_effects[0].status, app::AuthoritativeChangeStatus::Applied);
+#endif
+  EXPECT_EQ(last_effects[0].evidence.entry_id, record.id);
+  EXPECT_EQ(last_effects[0].evidence.steps.size(), 2u);
+}
+
+TEST_F(MutationInstructions, FatalBetweenMoveInstructionsRetainsPublicationAndInvalidatesCatalog) {
+  const auto record = document();
+  const auto dir = directory();
+  before_instruction = [](const ipc::Command& command) {
+    if (std::holds_alternative<ipc::RemoveMovedSource>(command))
+      throw ipc::InvariantError("between Move steps");
+  };
+  EXPECT_THROW(call(ipc::MoveDocumentRequest{record.id, dir.id, modified}), ipc::InvariantError);
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].status, app::AuthoritativeChangeStatus::PartiallyApplied);
+  EXPECT_EQ(last_effects[0].evidence.steps[0].observation,
+            app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(last_effects[0].evidence.steps[1].observation, app::StepObservation::NotAttempted);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+TEST_F(MutationInstructions, FatalMoveRemovalRetainsUnknownSourceAndOriginalDefect) {
+  const auto record = document();
+  const auto dir = directory();
+  storage::internal::repository_test_hooks.remove_source = [](const fs::path&,
+                                                              std::error_code&) -> bool {
+    throw ipc::InvariantError("source removal defect");
+  };
+  try {
+    (void)call(ipc::MoveDocumentRequest{record.id, dir.id, modified});
+    FAIL();
+  } catch (const ipc::InvariantError& error) {
+    EXPECT_STREQ(error.what(), "source removal defect");
+    ASSERT_TRUE(error.persistence);
+  }
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].status, app::AuthoritativeChangeStatus::Unknown);
+  EXPECT_EQ(last_effects[0].evidence.steps[0].observation,
+            app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(last_effects[0].evidence.steps[1].observation, app::StepObservation::Unknown);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+
+#ifndef _WIN32
+TEST_F(MutationInstructions, FatalMoveProjectionRetainsBothDurableSteps) {
+  const auto record = document();
+  const auto dir = directory();
+  storage::internal::repository_test_hooks.before_projection = [] {
+    throw ipc::InvariantError("Move projection defect");
+  };
+  EXPECT_THROW(call(ipc::MoveDocumentRequest{record.id, dir.id, modified}), ipc::InvariantError);
+  ASSERT_EQ(last_effects.size(), 1u);
+  EXPECT_EQ(last_effects[0].status, app::AuthoritativeChangeStatus::Applied);
+  EXPECT_EQ(last_effects[0].evidence.steps[1].observation,
+            app::StepObservation::DurabilityConfirmed);
+  EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
+}
+#endif
+
+TEST_F(MutationInstructions, MoveFailureRetainsDurableDestinationAndUnremovedSource) {
   auto record = document();
   auto dir = directory();
   auto source = std::get<storage::DocumentMetadata>(*catalog.read_view().find_record(record.id))
@@ -696,7 +1078,7 @@ TEST_F(MutationOrchestrator, MoveFailureRetainsDurableDestinationAndUnremovedSou
 }
 
 #ifndef _WIN32
-TEST_F(MutationOrchestrator, MoveRemovalSyncFailureIsUnknownRatherThanApplied) {
+TEST_F(MutationInstructions, MoveRemovalSyncFailureIsUnknownRatherThanApplied) {
   auto record = document();
   auto dir = directory();
   storage::internal::repository_test_hooks.sync_source = [](int) {
@@ -709,21 +1091,29 @@ TEST_F(MutationOrchestrator, MoveRemovalSyncFailureIsUnknownRatherThanApplied) {
 }
 #endif
 
-TEST_F(MutationOrchestrator, DirectoryCreationFailureDoesNotCallEmptyFolderAnAppliedEntry) {
+TEST_F(MutationInstructions, DirectoryCreationFailureDoesNotCallEmptyFolderAnAppliedEntry) {
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view, bool) -> storage::StorageResult<std::monostate> {
-    return folio::io::FileError{folio::io::FileErrorCode::IoError, path, "injected", {}, false};
+    return folio::persistence::FileError{
+        folio::persistence::FileErrorCode::IoError, path, "injected", {}, false};
   };
   auto failure =
       failed(app::internal::CreateDirectoryRequest{core::DirectoryKind::Document, "Folder"});
   EXPECT_EQ(failure.status, app::AuthoritativeChangeStatus::NotApplied);
-  EXPECT_TRUE(
-      fs::is_directory(paths.normal_root / "documents" / failure.evidence.entry_id.to_string()));
+  EXPECT_FALSE(fs::exists(paths.normal_root / "documents" / failure.evidence.entry_id.to_string()));
+  // Protected creation leaves only its owned assembly folder, never a bare
+  // canonical UUID folder that could be mistaken for logical completion.
+  if (recovery_system) {
+    bool staged = false;
+    for (const auto& object : fs::directory_iterator(paths.normal_root))
+      staged |= object.path().filename().string().starts_with(".directory-create-");
+    EXPECT_TRUE(staged);
+  }
   EXPECT_FALSE(catalog.read_view().contains_entry(failure.evidence.entry_id));
   EXPECT_TRUE(fs::exists(paths.application.state / "session.marker"));
 }
 
-TEST_F(MutationOrchestrator, MutationAndLockWireTypesRoundTripUsingExistingProtocol) {
+TEST_F(MutationInstructions, MutationAndLockWireTypesRoundTripUsingExistingProtocol) {
   auto record = document();
   auto dir = directory();
   std::vector<ipc::OperationRequest> requests{
@@ -747,7 +1137,7 @@ TEST_F(MutationOrchestrator, MutationAndLockWireTypesRoundTripUsingExistingProto
 }
 } // namespace
 
-TEST_F(MutationOrchestrator,
+TEST_F(MutationInstructions,
        AcceptedActionKeepsOwnershipAfterDisconnectAndCleanupFollowsExecution) {
   auto record = document();
   acquire(record.id);
@@ -784,7 +1174,7 @@ TEST_F(MutationOrchestrator,
   acquire(record.id, second); // Accepted work settled; stale ownership is gone.
 }
 
-TEST_F(MutationOrchestrator,
+TEST_F(MutationInstructions,
        InvalidFieldsAreRejectedBeforePublicationAndSessionFinalizationBlocksWrites) {
   auto bad = failed(app::internal::CreateDocumentRequest{
       {std::string(1, char(0xff)), "body", {}}, time, modified, {}});
@@ -802,18 +1192,18 @@ TEST_F(MutationOrchestrator,
   EXPECT_FALSE(fs::exists(paths.application.state / "session.marker"));
 }
 
-TEST_F(MutationOrchestrator, DurableWriteWithCleanupFailureIsAppliedAndKeepsMarker) {
+TEST_F(MutationInstructions, DurableWriteWithCleanupFailureIsAppliedAndKeepsMarker) {
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view bytes,
          bool) -> storage::StorageResult<std::monostate> {
-    auto written = folio::io::create_file_atomic(path, bytes);
-    if (auto* failure = std::get_if<folio::io::FileError>(&written)) return *failure;
-    return folio::io::FileError{folio::io::FileErrorCode::DurabilityFailure,
-                                path,
-                                "injected cleanup failure",
-                                {},
-                                true,
-                                true};
+    auto written = folio::persistence::create_file_atomic(path, bytes);
+    if (auto* failure = std::get_if<folio::persistence::FileError>(&written)) return *failure;
+    return folio::persistence::FileError{folio::persistence::FileErrorCode::DurabilityFailure,
+                                         path,
+                                         "injected cleanup failure",
+                                         {},
+                                         true,
+                                         true};
   };
   auto failure = failed(
       app::internal::CreateDocumentRequest{{"title", "durable body", {}}, time, modified, {}});
@@ -823,7 +1213,7 @@ TEST_F(MutationOrchestrator, DurableWriteWithCleanupFailureIsAppliedAndKeepsMark
   EXPECT_TRUE(fs::exists(paths.application.state / "session.marker"));
 }
 
-TEST_F(MutationOrchestrator, IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesCompetingEditor) {
+TEST_F(MutationInstructions, IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesCompetingEditor) {
   using Clock = std::chrono::steady_clock;
   using namespace std::chrono_literals;
   auto record = document();
@@ -840,8 +1230,9 @@ TEST_F(MutationOrchestrator, IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesC
   ipc::FatalErrorReporter fatal_errors;
   ipc::RuntimeLimits limits{std::get<folio::config::EffectiveConfig>(
       folio::config::configuration_defaults(paths.application))};
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
-  auto base_contracts = ipc::make_instruction_contracts(access, mutations, repository, coordinator);
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
+  auto base_contracts =
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator);
   auto blocked_contracts = std::make_shared<ipc::InstructionContracts>(*base_contracts);
   folio::application::internal::HandlerTestAccess::execute(*blocked_contracts) =
       [base_contracts, &entered, gate, blocked_id](const ipc::Command& command,
@@ -950,7 +1341,7 @@ TEST_F(MutationOrchestrator, IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesC
       ipc::codec::decode<ipc::OperationResponse>(ipc::payload_text(receive(competitor).payload)))));
 }
 
-TEST_F(MutationOrchestrator, LogAndTodoFullEditableFieldsReplaceOnlyTheirSupportedState) {
+TEST_F(MutationInstructions, LogAndTodoFullEditableFieldsReplaceOnlyTheirSupportedState) {
   auto log = saved<core::LogMetadata>(app::internal::CreateLogRequest{
       {"Log", "old", {std::chrono::year{2027} / 1 / 15, "UTC", {}}, {{"old"}}}, time, time});
   acquire(log.id);
@@ -1002,7 +1393,7 @@ TEST_F(MutationOrchestrator, LogAndTodoFullEditableFieldsReplaceOnlyTheirSupport
   EXPECT_EQ(todo_state.common.modified.location, modified.location);
 }
 
-TEST_F(MutationOrchestrator, AuthoritativeMetadataDisagreementRejectsWithoutImplicitRepair) {
+TEST_F(MutationInstructions, AuthoritativeMetadataDisagreementRejectsWithoutImplicitRepair) {
   auto record = document();
   acquire(record.id);
   const auto located =
@@ -1026,7 +1417,7 @@ TEST_F(MutationOrchestrator, AuthoritativeMetadataDisagreementRejectsWithoutImpl
   EXPECT_EQ(coordinator.read_state().status, storage::CatalogStatus::Ready);
 }
 
-TEST_F(MutationOrchestrator, UnifiedMoveResolvesTypeAndRejectsIncompatibleTargets) {
+TEST_F(MutationInstructions, UnifiedMoveResolvesTypeAndRejectsIncompatibleTargets) {
   auto record = document();
   auto folder = directory();
   auto wrong = directory(core::DirectoryKind::Todo);
@@ -1047,7 +1438,7 @@ TEST_F(MutationOrchestrator, UnifiedMoveResolvesTypeAndRejectsIncompatibleTarget
   EXPECT_EQ(denied.status, app::AuthoritativeChangeStatus::NotApplied);
 }
 
-TEST_F(MutationOrchestrator, DirectPersistenceCannotOmitRevisionOrOwnershipValidation) {
+TEST_F(MutationInstructions, DirectPersistenceCannotOmitRevisionOrOwnershipValidation) {
   auto record = document();
   const auto before = base_revision(record.id);
   const auto locator =
@@ -1081,7 +1472,7 @@ TEST_F(MutationOrchestrator, DirectPersistenceCannotOmitRevisionOrOwnershipValid
   }
 }
 
-TEST_F(MutationOrchestrator, DirectCreateCannotBypassUnsupportedOwnershipResolution) {
+TEST_F(MutationInstructions, DirectCreateCannotBypassUnsupportedOwnershipResolution) {
   const auto allocated = core::Id::generate(), child = core::Id::generate();
   for (const auto* type : {"todo", "event", "habit"}) {
     SCOPED_TRACE(type);
@@ -1105,7 +1496,7 @@ TEST_F(MutationOrchestrator, DirectCreateCannotBypassUnsupportedOwnershipResolut
   }
 }
 
-TEST_F(MutationOrchestrator, ProtectedSaveResolvesEstablishedConflictMissingAndAmbiguousStates) {
+TEST_F(MutationInstructions, ProtectedSaveResolvesEstablishedConflictMissingAndAmbiguousStates) {
   auto owner = document();
   auto child = saved<core::TodoMetadata>(ipc::CreateTodoRequest{
       {"Child", "notes", core::TodoStatus::Pending, core::TodoPriority::None, {}, {}},
@@ -1171,7 +1562,7 @@ TEST_F(MutationOrchestrator, ProtectedSaveResolvesEstablishedConflictMissingAndA
   }
 }
 
-TEST_F(MutationOrchestrator,
+TEST_F(MutationInstructions,
        DirectPersistenceRevalidatesAuthoritativeOwnerAndActualCandidateResources) {
   auto owner = document(), child = document();
   auto owner_path =
@@ -1205,7 +1596,7 @@ TEST_F(MutationOrchestrator,
       before);
 }
 
-TEST_F(MutationOrchestrator, ChangedCandidateCannotReuseWeakerScopeOrAnEarlierRevision) {
+TEST_F(MutationInstructions, ChangedCandidateCannotReuseWeakerScopeOrAnEarlierRevision) {
   auto record = document();
   ipc::UpdateDocumentRequest update{
       record.id, {"Document", "changed", {{"tag"}}}, modified, base_revision(record.id), false};
@@ -1232,7 +1623,7 @@ TEST_F(MutationOrchestrator, ChangedCandidateCannotReuseWeakerScopeOrAnEarlierRe
   builder.return_value(result);
   ipc::TestRequestCoordinator scheduler(
       1, 1, {}, {}, {},
-      ipc::make_instruction_contracts(access, mutations, repository, coordinator));
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, coordinator));
   std::optional<Outcome> completed;
   auto ticket = scheduler.submit<Outcome>({}, {ipc::Session{}, app::MutationId::generate(), {}},
                                           builder.finish(), [&](auto completion) {
@@ -1252,7 +1643,7 @@ TEST_F(MutationOrchestrator, ChangedCandidateCannotReuseWeakerScopeOrAnEarlierRe
       "changed");
 }
 
-TEST_F(MutationOrchestrator, EncodingFailuresRemainFatalWithUnattemptedPersistenceEvidence) {
+TEST_F(MutationInstructions, EncodingFailuresRemainFatalWithUnattemptedPersistenceEvidence) {
   auto record = document();
   const auto before = base_revision(record.id);
   const auto locator =

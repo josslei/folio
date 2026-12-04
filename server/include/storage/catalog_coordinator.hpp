@@ -1,4 +1,5 @@
 #pragma once
+#include <folio/persistence/persistence.hpp>
 
 #include <folio/core/result.hpp>
 
@@ -18,11 +19,8 @@
 #include <utility>
 #include <vector>
 
-namespace folio::application::internal {
-class CatalogMaintenance;
-}
-
 namespace folio::core::storage {
+class CatalogMaintenance;
 
 enum class CoordinatorErrorCode {
   Missing,
@@ -34,7 +32,10 @@ enum class CoordinatorErrorCode {
   CodecError,
   StorageFailure,
   Lifecycle,
-  Unavailable
+  Unavailable,
+  FullRefreshRequired,
+  NotFound,
+  InvalidScope
 };
 
 struct CoordinatorError {
@@ -44,7 +45,7 @@ struct CoordinatorError {
   std::optional<StorageError> storage_error;
   std::optional<index_codec::IndexCodecError> codec_error;
   std::optional<io::ReadError> binary_error;
-  std::optional<io::FileError> file_error;
+  std::optional<persistence::FileError> file_error;
 };
 
 // Successful initialization: without a previous Marker, no index_error means
@@ -131,7 +132,7 @@ public:
   [[nodiscard]] ::folio::core::Result<SaveOutcome, CoordinatorError> finish_session();
   /// Borrow the single maintenance module for independent/reserved operations.
   /// Its lifetime is bounded by this Coordinator; no forwarding of its whole API.
-  application::internal::CatalogMaintenance& maintenance() noexcept;
+  CatalogMaintenance& maintenance() noexcept;
   [[nodiscard]] CatalogStatus status() const noexcept;
   struct ReadState {
     CatalogStatus status;
@@ -283,7 +284,7 @@ private:
   std::function<void()> observer_failed_;
   StoragePaths paths_;
   MetadataCatalog& catalog_;
-  std::unique_ptr<application::internal::CatalogMaintenance> maintenance_;
+  std::unique_ptr<CatalogMaintenance> maintenance_;
   /// Protects managed Catalog publication and read_state capture; never held for
   /// Repository I/O. Single writer owns lifecycle fields; startup/finalization
   /// run only with execution drained; Refresh excludes Mutations. Status is atomic for independent

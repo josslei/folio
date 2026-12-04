@@ -105,3 +105,45 @@ Codex. Root-launched/cross-directory automatic discovery still needs an independ
 session-level check. Static-analysis findings/toolchain compatibility and native
 platform verification remain separate obligations; this review does not rerun or
 certify runtime tests or exhaustively prove all code matches every contract.
+
+## HARNESS-ANALYSIS-01 — Baseline analyzer findings
+
+**Category:** Required functionality. **Status:** investigation pending; review
+before claiming a clean static-analysis baseline. A full macOS clang-tidy sweep
+during Move Recovery integration reproduces eight diagnostics in four units
+against the saved pre-task sources/headers using a VFS overlay:
+
+- `lib/src/ipc/ipc.cpp`: four stop-callback stack-address-escape diagnostics.
+- `server/src/ipc/ipc_server.cpp`, through `messagepack_codec.hpp`: one
+  uninitialized-argument diagnostic.
+- `server/src/storage/codec.cpp`, through `CodecError`: one uninitialized-field
+  diagnostic while propagating a variant error.
+- `tests/application/command_ir_test.cpp`: two callback stack-address-escape
+  diagnostics, already noted at the Move decomposition checkpoint.
+
+These are baseline analyzer findings, not classified here as confirmed runtime
+defects or automatically suppressed. Review lifetime/variant analysis and toolchain
+behavior, resolve actual defects or justify targeted analyzer treatment, and rerun
+the complete configured checks. No unrelated implementation was changed to make
+the current task's analysis appear clean.
+
+The [final Backend audit](../architecture/recovery/backend-verification.md#technical-debt-classification-and-validation)
+reproduces the same checker/file/count identities and reviews the source paths:
+stop_callback destruction unregisters/synchronizes before pipe cleanup, test closures
+copy their owning std::function objects, MessagePack field access follows shape validation,
+and CodecError propagation uses explicitly initialized error constructors. No concrete
+runtime defect was established on these reported paths. Retain the diagnostics as
+unresolved analyzer/tool-model findings; no suppression or unrelated implementation
+change is used to claim a clean baseline.
+
+## HARNESS-FORMAT-01 — Existing whole-tree formatting findings
+
+**Category:** Future improvement. **Status:** confirmed baseline; address in a
+separately scoped mechanical cleanup before claiming repository-wide formatting
+success. Save/Create Recovery's full formatter check finds violations in six
+unchanged files: `app/include/tui/components/loading_status.hpp`,
+`app/include/tui/logic/state/state_preservation.hpp`,
+`app/src/tui/components/drawer.cpp`, `app/src/tui/components/loading_status.cpp`,
+`tests/application/backend_child.cpp` and `tests/application/column_layout_test.cpp`.
+Frontend files match Git and test files match the pre-task snapshot. Task-modified
+files pass. No unrelated formatting changes are included to conceal this baseline.

@@ -350,7 +350,7 @@ TEST_F(MetadataAccessIntegration, MalformedCompleteRequestsKeepApplicationErrorS
 } // namespace
 
 TEST_F(MetadataAccessIntegration,
-       MutationOrchestratorAndEditLocksShareExistingConnectionAndBackend) {
+       MutationInstructionsAndEditLocksShareExistingConnectionAndBackend) {
   {
     auto first_session = connect();
     folio::test::BlockingFrontend first(first_session);

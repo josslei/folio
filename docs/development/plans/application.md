@@ -20,6 +20,21 @@ No unsupported ownership mutation is exposed. Detailed Editor model, contexts,
 close/reconnect behavior and supported workflows remain NA design gates; this
 planning update does not resume implementation.
 
+## Reliability and participant responsibilities
+
+The [Recovery System](../../architecture/recovery/README.md) covers the whole Folio System;
+the [Reliability Contract Model](../../architecture/recovery/reliability-contracts.md) owns
+formal API responsibility semantics. Backend guarantees are independent of optional
+Frontend recovery. NA/NR-Draft plan official Frontend drafts/reconnection without
+making those internals mandatory for every third-party Frontend.
+
+Admission, transmission of Acceptance and receipt are distinct; participants may
+have overlapping obligations and asymmetric information. Existing buffer,
+confirmation, Revision, disconnect and no-blind-replay requirements remain. A
+Command's acceptance commitment is distinct from its Process. Durable execution
+across Backend crashes is unresolved, not implied by current orderly draining.
+Concrete RC entries and the detailed Evidence Model remain design work.
+
 ## Command and Editor integration
 
 The [Command System](../../architecture/command-system.md) is the accepted
@@ -606,3 +621,22 @@ user-selected timezone conversion and configuration are not implemented.
 | --- | --- | --- | --- |
 | TIME-01 | Required functionality | Design needed; before configurable timezone display | Define shared Frontend timezone selection, treatment of stored versus display timezone, and configuration/error behavior; implement agreed conversion policy without changing date-only domain meanings. |
 | TIME-02 | Required functionality | Deferred; before displaying original-context clock times in the Metadata Drawer | Implement shared Frontend timezone-aware timestamp formatting, including supported identifiers, invalid/unknown-zone behavior and original versus display context. Then replace Drawer Time and timestamp-valued Due Date placeholders with correctly contextualized values; retain stored timezone/location. Do not implement this inside TUI or pair OS-local times with unrelated stored zones. |
+
+## Draft-preservation behavior reference
+
+For future Editor and NR-Draft behavior design, Vim's swap-file/recovery behavior
+is a non-normative reference. Editing information may obtain durable protection
+independently of formal Save, without synchronously persisting every edit.
+Previously protected information may survive abnormal termination while remaining
+non-authoritative. Recovering editing information is distinct from saving or
+applying it to the authoritative target.
+
+This is a conceptual reference supplied by the designer, not a compatibility target
+or additional Folio requirement. It selects no swap-file format, checkpoint trigger,
+idle threshold, edit count, interval, editor architecture or recovery interface.
+Different Frontends may satisfy the same responsibilities differently. The
+[Group D Catalog](../../architecture/recovery/catalog/README.md#group-d-consolidation)
+and [D28](../../architecture/decisions.md#d28--frontend-preservation-responsibilities)
+own required behavior. Concrete checkpoint settings and tradeoffs remain future
+Frontend design; current Viewer/navigation/session preservation is not durable
+protection. No NR-Draft implementation has started.

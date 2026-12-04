@@ -1,4 +1,5 @@
-#include "operations/catalog_maintenance.hpp"
+#include <folio/persistence/persistence.hpp>
+#include "storage/catalog_maintenance.hpp"
 #include "storage/catalog_coordinator.hpp"
 #include <folio/logging/logging.hpp>
 #include <tuple>
@@ -10,8 +11,8 @@
 #endif
 #include <windows.h>
 #endif
-namespace folio::application::internal {
-using namespace ::folio::core::storage;
+namespace folio::core::storage {
+using namespace ::folio::application;
 namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t kMaxIndexBytes = 64u * 1024u * 1024u; // IndexCodec v1 limit.
@@ -48,18 +49,18 @@ CoordinatorError storage_error(StorageError source) {
           std::nullopt,
           std::nullopt};
 }
-CoordinatorError storage_error(io::FileError source) {
-  const auto code =
-      source.code == io::FileErrorCode::InvalidPath
-          ? CoordinatorErrorCode::InvalidPath
-          : (source.code == io::FileErrorCode::IoError ? CoordinatorErrorCode::IoError
-                                                       : CoordinatorErrorCode::StorageFailure);
+CoordinatorError storage_error(persistence::FileError source) {
+  const auto code = source.code == persistence::FileErrorCode::InvalidPath
+                        ? CoordinatorErrorCode::InvalidPath
+                        : (source.code == persistence::FileErrorCode::IoError
+                               ? CoordinatorErrorCode::IoError
+                               : CoordinatorErrorCode::StorageFailure);
   return {code,         source.path,  source.message,   std::nullopt,
           std::nullopt, std::nullopt, std::move(source)};
 }
 CoordinatorError io_error(const fs::path& path, std::string message, std::error_code ec) {
-  return storage_error(
-      io::FileError{io::FileErrorCode::IoError, path, std::move(message), ec, false});
+  return storage_error(persistence::FileError{persistence::FileErrorCode::IoError, path,
+                                              std::move(message), ec, false});
 }
 CoordinatorError codec_error(const fs::path& path, index_codec::IndexCodecError source,
                              bool loading) {
@@ -93,7 +94,7 @@ struct Locations {
 ::folio::core::Result<Locations, CoordinatorError> locations(const StoragePaths& paths) {
   auto checked = validate_storage_paths(paths);
   if (auto* problem = std::get_if<StorageError>(&checked)) return storage_error(*problem);
-  if (auto* problem = std::get_if<io::FileError>(&checked)) return storage_error(*problem);
+  if (auto* problem = std::get_if<persistence::FileError>(&checked)) return storage_error(*problem);
   std::error_code ec;
   const auto root = fs::weakly_canonical(paths.application.state, ec);
   if (ec) return io_error(paths.application.state, "Could not resolve state root", ec);
@@ -134,7 +135,8 @@ struct Locations {
 ::folio::core::Result<bool, CoordinatorError> CatalogMaintenance::previous_marker() const {
   auto validated = validate_storage_paths(paths_);
   if (auto* problem = std::get_if<StorageError>(&validated)) return storage_error(*problem);
-  if (auto* problem = std::get_if<io::FileError>(&validated)) return storage_error(*problem);
+  if (auto* problem = std::get_if<persistence::FileError>(&validated))
+    return storage_error(*problem);
   std::error_code ec;
   const auto marker = fs::weakly_canonical(marker_path(paths_), ec);
   if (ec) return io_error(marker_path(paths_), "Could not resolve Session Marker", ec);
@@ -163,14 +165,14 @@ struct Locations {
 CatalogMaintenance::establish_marker() const {
   auto present = previous_marker();
   if (auto* problem = std::get_if<CoordinatorError>(&present)) return *problem;
-  auto parents = io::create_directories_durable(paths_.application.state);
-  if (auto* problem = std::get_if<io::FileError>(&parents)) return storage_error(*problem);
+  auto parents = persistence::create_directories_durable(paths_.application.state);
+  if (auto* problem = std::get_if<persistence::FileError>(&parents)) return storage_error(*problem);
   const auto marker = marker_path(paths_);
   // Never remove/recreate an existing Marker during startup. Sync it and its
   // ancestry, including when a previous process failed during publication sync.
-  auto durable = std::get<bool>(present) ? io::sync_regular_file(marker)
-                                         : io::create_empty_file_durable(marker);
-  if (auto* problem = std::get_if<io::FileError>(&durable)) return storage_error(*problem);
+  auto durable = std::get<bool>(present) ? persistence::sync_regular_file(marker)
+                                         : persistence::create_empty_file_durable(marker);
+  if (auto* problem = std::get_if<persistence::FileError>(&durable)) return storage_error(*problem);
   return std::monostate{};
 }
 
@@ -238,8 +240,8 @@ CatalogMaintenance::save_index(const MetadataCatalog& catalog) const {
     auto found = directory_ready(directory);
     if (auto* problem = std::get_if<CoordinatorError>(&found)) return *problem;
   }
-  auto parents = io::create_directories_durable(path.parent);
-  if (auto* problem = std::get_if<io::FileError>(&parents)) return storage_error(*problem);
+  auto parents = persistence::create_directories_durable(path.parent);
+  if (auto* problem = std::get_if<persistence::FileError>(&parents)) return storage_error(*problem);
   for (const auto& directory : {path.state_root, path.parent}) {
     auto found = directory_ready(directory);
     if (auto* problem = std::get_if<CoordinatorError>(&found)) return *problem;
@@ -250,9 +252,9 @@ CatalogMaintenance::save_index(const MetadataCatalog& catalog) const {
   auto found = file_ready(path.file);
   if (auto* problem = std::get_if<CoordinatorError>(&found)) return *problem;
   const auto& bytes = std::get<std::string>(encoded);
-  auto written = std::get<bool>(found) ? io::replace_file_atomic(path.file, bytes)
-                                       : io::create_file_atomic(path.file, bytes);
-  if (auto* problem = std::get_if<io::FileError>(&written)) return storage_error(*problem);
+  auto written = std::get<bool>(found) ? persistence::replace_file_atomic(path.file, bytes)
+                                       : persistence::create_file_atomic(path.file, bytes);
+  if (auto* problem = std::get_if<persistence::FileError>(&written)) return storage_error(*problem);
   return std::monostate{};
 }
 ::folio::core::Result<std::monostate, CoordinatorError> CatalogMaintenance::sync_index() const {
@@ -266,21 +268,21 @@ CatalogMaintenance::save_index(const MetadataCatalog& catalog) const {
                  "Cannot finalize without a persisted Index");
   // Also establish durability for a loaded, unchanged Index before certifying
   // clean shutdown, without rewriting it. This is shutdown-only work.
-  auto parents = io::create_directories_durable(path.parent);
-  if (auto* problem = std::get_if<io::FileError>(&parents)) return storage_error(*problem);
-  auto synced = io::sync_regular_file(path.file);
-  if (auto* problem = std::get_if<io::FileError>(&synced)) return storage_error(*problem);
+  auto parents = persistence::create_directories_durable(path.parent);
+  if (auto* problem = std::get_if<persistence::FileError>(&parents)) return storage_error(*problem);
+  auto synced = persistence::sync_regular_file(path.file);
+  if (auto* problem = std::get_if<persistence::FileError>(&synced)) return storage_error(*problem);
   return std::monostate{};
 }
 ::folio::core::Result<std::monostate, CoordinatorError> CatalogMaintenance::remove_marker() const {
-  auto removed = io::remove_file_durable(marker_path(paths_));
-  if (auto* problem = std::get_if<io::FileError>(&removed)) return storage_error(*problem);
+  auto removed = persistence::remove_file_durable(marker_path(paths_));
+  if (auto* problem = std::get_if<persistence::FileError>(&removed)) return storage_error(*problem);
   return std::monostate{};
 }
 ::folio::core::Result<std::monostate, CoordinatorError> CatalogMaintenance::validate_paths() const {
   auto checked = validate_storage_paths(paths_);
   if (auto* problem = std::get_if<StorageError>(&checked)) return storage_error(*problem);
-  if (auto* problem = std::get_if<io::FileError>(&checked)) return storage_error(*problem);
+  if (auto* problem = std::get_if<persistence::FileError>(&checked)) return storage_error(*problem);
   return std::monostate{};
 }
 ::folio::core::Result<std::vector<ExcludedObject>, CoordinatorError>
@@ -312,11 +314,12 @@ CatalogMaintenance::reconstruct_full() const {
                             {},
                             {},
                             {}};
-  if (auto* problem = std::get_if<folio::io::FileError>(&scanned)) {
-    const auto code =
-        problem->code == folio::io::FileErrorCode::InvalidPath ? CoordinatorErrorCode::InvalidPath
-        : problem->code == folio::io::FileErrorCode::IoError ? CoordinatorErrorCode::IoError
-                                                             : CoordinatorErrorCode::StorageFailure;
+  if (auto* problem = std::get_if<folio::persistence::FileError>(&scanned)) {
+    const auto code = problem->code == folio::persistence::FileErrorCode::InvalidPath
+                          ? CoordinatorErrorCode::InvalidPath
+                      : problem->code == folio::persistence::FileErrorCode::IoError
+                          ? CoordinatorErrorCode::IoError
+                          : CoordinatorErrorCode::StorageFailure;
     return CoordinatorError{code, problem->path, problem->message, {}, {}, {}, *problem};
   }
   auto inventory = std::get<NormalRepositoryScanResult>(std::move(scanned));
@@ -342,70 +345,44 @@ CatalogMaintenance::reconstruct_full() const {
   return CatalogCandidate{std::move(candidate), std::move(inventory.diagnostics)};
 }
 
-} // namespace folio::application::internal
+} // namespace folio::core::storage
 
-namespace folio::application::internal {
-using namespace ::folio::core::storage;
+namespace folio::core::storage {
 using namespace ::folio::application;
-using namespace ::folio::application::internal;
 namespace storage = core::storage;
 namespace {
 constexpr std::size_t root_overhead = 0;
 constexpr std::size_t directory_overhead = 1; // .folio-dir.toml
-ApplicationError error(ErrorReason reason, const char* message) {
-  return {ErrorCategory::AuthoritativeDataProblem,
-          reason,
-          message,
-          {ErrorAction::Refresh, ErrorAction::Dismiss}};
+CoordinatorError maintenance_error(CoordinatorErrorCode code, std::string message) {
+  return {code, {}, std::move(message), {}, {}, {}, {}};
 }
-ApplicationError unavailable() {
-  return {ErrorCategory::ApplicationUnavailable,
-          ErrorReason::MetadataUnavailable,
-          "Application metadata unavailable",
-          {ErrorAction::Dismiss}};
+CoordinatorError unavailable() {
+  return maintenance_error(CoordinatorErrorCode::Unavailable, "Application metadata unavailable");
 }
-ApplicationError full_required() {
-  return error(ErrorReason::FullRefreshRequired,
-               "Reconciliation requires an explicit Full Refresh");
+CoordinatorError full_required() {
+  return maintenance_error(CoordinatorErrorCode::FullRefreshRequired,
+                           "Reconciliation requires an explicit Full Refresh");
 }
-ApplicationError scan_error(const storage::StorageError& value) {
-  try {
-    SPDLOG_WARN("Catalog maintenance failed (StorageError code={})", static_cast<int>(value.code));
-  } catch (...) {
-    // Diagnostics must not replace the operation's structured failure.
-  }
-  auto result =
-      error(value.code == storage::StorageErrorCode::DuplicateId ? ErrorReason::IdentityConflict
-                                                                 : ErrorReason::InvalidData,
-            "Authoritative metadata could not be reconciled");
-  result.content_diagnostic = value.content_diagnostic;
-  result.ownership_diagnostics = value.ownership_diagnostics;
-  return result;
+CoordinatorError scan_error(const StorageError& value) {
+  return {CoordinatorErrorCode::StorageFailure,
+          value.path,
+          "Authoritative metadata could not be reconciled",
+          value,
+          {},
+          {},
+          {}};
 }
-ApplicationError scan_error(const io::FileError& value) {
-  try {
-    SPDLOG_WARN("Catalog maintenance failed (FileError code={})", static_cast<int>(value.code));
-  } catch (...) {
-    // Diagnostics must not replace the operation's structured failure.
-  }
-  if (value.code == io::FileErrorCode::InvalidPath)
-    return {ErrorCategory::AuthoritativeDataProblem,
-            ErrorReason::UnsafePath,
-            "The selected Repository scope has an unsafe layout",
-            {ErrorAction::ResolveExternally, ErrorAction::Dismiss}};
-  if (value.system_error == std::errc::permission_denied ||
-      value.system_error == std::errc::operation_not_permitted)
-    return {ErrorCategory::FilesystemFailure,
-            ErrorReason::AccessDenied,
-            "Access to the selected Repository scope was denied",
-            {ErrorAction::ResolveExternally, ErrorAction::Retry, ErrorAction::Dismiss}};
-  return {ErrorCategory::FilesystemFailure,
-          ErrorReason::IoFailure,
+CoordinatorError scan_error(const persistence::FileError& value) {
+  return {CoordinatorErrorCode::StorageFailure,
+          value.path,
           "Unable to read the selected Repository scope",
-          {ErrorAction::Retry, ErrorAction::Dismiss}};
+          {},
+          {},
+          {},
+          value};
 }
 using ResolvedDirectory = std::tuple<core::RecordType, std::optional<core::Id>>;
-core::Result<ResolvedDirectory, ApplicationError>
+core::Result<ResolvedDirectory, CoordinatorError>
 resolve(const DirectoryRef& scope, const storage::MetadataCatalogView& view) {
   if (auto* type = std::get_if<core::RecordType>(&scope)) {
     if (static_cast<unsigned>(*type) <= 2) return ResolvedDirectory{*type, {}};
@@ -416,20 +393,14 @@ resolve(const DirectoryRef& scope, const storage::MetadataCatalogView& view) {
                                    ? core::RecordType::Document
                                    : core::RecordType::Todo,
                                id};
-    return ApplicationError{ErrorCategory::TargetUnavailable,
-                            ErrorReason::NotFound,
-                            "Directory not found",
-                            {ErrorAction::ReloadView, ErrorAction::Dismiss}};
+    return maintenance_error(CoordinatorErrorCode::NotFound, "Directory not found");
   }
-  return ApplicationError{ErrorCategory::InvalidRequest,
-                          ErrorReason::InvalidQuery,
-                          "Invalid logical scope",
-                          {ErrorAction::Dismiss}};
+  return maintenance_error(CoordinatorErrorCode::InvalidScope, "Invalid logical scope");
 }
 } // namespace
 
-OperationResponse CatalogMaintenance::check(CatalogCoordinator& coordinator,
-                                            const DirectoryRef& scope) {
+core::Result<ConsistencyCheckResult, CoordinatorError>
+CatalogMaintenance::check(CatalogCoordinator& coordinator, const DirectoryRef& scope) {
   const auto key = std::visit(
       [](const auto& value) -> std::string {
         using T = std::decay_t<decltype(value)>;
@@ -452,14 +423,15 @@ OperationResponse CatalogMaintenance::check(CatalogCoordinator& coordinator,
   return *outcome.result;
 }
 
-OperationResponse CatalogMaintenance::perform_check(CatalogCoordinator& coordinator,
-                                                    const DirectoryRef& scope) const {
+core::Result<ConsistencyCheckResult, CoordinatorError>
+CatalogMaintenance::perform_check(CatalogCoordinator& coordinator,
+                                  const DirectoryRef& scope) const {
   const auto state = coordinator.read_state();
   if (state.status != storage::CatalogStatus::Ready &&
       state.status != storage::CatalogStatus::Inconsistent)
     return unavailable();
   auto selection = resolve(scope, state.view);
-  if (auto* failure = std::get_if<ApplicationError>(&selection)) return *failure;
+  if (auto* failure = std::get_if<CoordinatorError>(&selection)) return *failure;
   const auto [type, directory] = std::get<ResolvedDirectory>(selection);
   auto expected = state.view.record_count(type, directory);
   if (directory)
@@ -473,37 +445,27 @@ OperationResponse CatalogMaintenance::perform_check(CatalogCoordinator& coordina
   }
   auto count = repository_.count_entries(type, directory);
   if (auto* failure = std::get_if<storage::StorageError>(&count)) return scan_error(*failure);
-  if (auto* failure = std::get_if<io::FileError>(&count)) return scan_error(*failure);
+  if (auto* failure = std::get_if<persistence::FileError>(&count)) return scan_error(*failure);
   return std::get<std::size_t>(count) == expected ? ConsistencyCheckResult::NoAnomalyDetected
                                                   : ConsistencyCheckResult::AnomalyDetected;
 }
 
-OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
-                                              const RefreshScope& scope) const {
+core::Result<std::monostate, CoordinatorError>
+CatalogMaintenance::refresh(CatalogCoordinator& coordinator, const RefreshScope& scope) const {
   if (std::holds_alternative<RepositoryScope>(scope)) {
     auto result = refresh_full(coordinator);
-    if (auto* failure = std::get_if<storage::CoordinatorError>(&result)) {
-      if (failure->storage_error) return scan_error(*failure->storage_error);
-      if (failure->file_error) return scan_error(*failure->file_error);
-      if (failure->code == storage::CoordinatorErrorCode::Lifecycle ||
-          failure->code == storage::CoordinatorErrorCode::Unavailable)
-        return unavailable();
-      return error(ErrorReason::InvalidData, "Full Refresh could not rebuild Catalog");
-    }
+    if (auto* failure = std::get_if<CoordinatorError>(&result)) return *failure;
     return std::monostate{};
   }
   const auto& directory_scope = std::get<DirectoryScanScope>(scope);
   if (static_cast<unsigned>(directory_scope.traversal) > 1)
-    return ApplicationError{ErrorCategory::InvalidRequest,
-                            ErrorReason::InvalidQuery,
-                            "Invalid Refresh traversal",
-                            {ErrorAction::Dismiss}};
+    return maintenance_error(CoordinatorErrorCode::InvalidScope, "Invalid Refresh traversal");
   const auto state = coordinator.read_state();
   if (state.status != storage::CatalogStatus::Ready &&
       state.status != storage::CatalogStatus::Inconsistent)
     return unavailable();
   auto selection = resolve(directory_scope.directory, state.view);
-  if (auto* failure = std::get_if<ApplicationError>(&selection)) return *failure;
+  if (auto* failure = std::get_if<CoordinatorError>(&selection)) return *failure;
   const auto [type, directory] = std::get<ResolvedDirectory>(selection);
   const bool recursive = directory_scope.traversal == RefreshTraversal::Recursive;
   auto scanned = repository_.scan(type, directory, recursive);
@@ -511,7 +473,7 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
     coordinator.authoritative_divergence(*failure);
     return scan_error(*failure);
   }
-  if (auto* failure = std::get_if<io::FileError>(&scanned)) return scan_error(*failure);
+  if (auto* failure = std::get_if<persistence::FileError>(&scanned)) return scan_error(*failure);
   auto inventory = std::get<storage::NormalRepositoryScanResult>(std::move(scanned));
   std::vector<storage::LogMetadata> logs;
   std::vector<storage::DocumentMetadata> documents;
@@ -582,4 +544,4 @@ OperationResponse CatalogMaintenance::refresh(CatalogCoordinator& coordinator,
   if (std::holds_alternative<storage::CoordinatorError>(published)) return unavailable();
   return std::monostate{};
 }
-} // namespace folio::application::internal
+} // namespace folio::core::storage

@@ -288,6 +288,15 @@ public:
   }
 
   template <class T> ValueRef<T> constant(T value) {
+    static_assert(!std::is_same_v<T, PublishedMove> && !std::is_same_v<T, RemoveMovedSource> &&
+                      !std::is_same_v<T, SynchronizeMovedRecord> &&
+                      !std::is_same_v<T, RuntimeTicket> && !std::is_same_v<T, ReadJournalHistory> &&
+                      !std::is_same_v<T, AppendJournalInformation> &&
+                      !std::is_same_v<T, CloseJournalTicket> &&
+                      !std::is_same_v<T, ContinueMoveDestination> &&
+                      !std::is_same_v<T, ContinueEntryWrite> &&
+                      !std::is_same_v<T, std::optional<RuntimeTicket>>,
+                  "Native Ticket access belongs in Process values, not IR constants");
     const auto slot = allocate_slot<T>();
     add(ComputeNode{slot, [value = std::move(value)](ValueStore&) {
                       return core::Result<RuntimeValue, ApplicationError>{RuntimeValue{value}};
@@ -346,11 +355,12 @@ public:
         },
         [](const InstructionResult<CommandValue>& broad) {
           if (auto* error = std::get_if<ApplicationError>(&broad.result))
-            return RuntimeValue{InstructionResult<Value>{*error, broad.effect}};
+            return RuntimeValue{
+                InstructionResult<Value>{*error, broad.effect, broad.journal_effect}};
           const auto& command_value = std::get<CommandValue>(broad.result);
           const auto* value = std::get_if<Value>(&command_value);
           if (!value) throw std::logic_error("Instruction returned the wrong typed result");
-          return RuntimeValue{InstructionResult<Value>{*value, broad.effect}};
+          return RuntimeValue{InstructionResult<Value>{*value, broad.effect, broad.journal_effect}};
         }});
     return reference<InstructionResult<Value>>(output);
   }
@@ -360,6 +370,14 @@ public:
   ValueRef<InstructionResult<typename InstructionTraits<std::decay_t<I>>::Value>>
   execute(I instruction) {
     return execute(constant(std::move(instruction)));
+  }
+
+  /// Ordinary persistence-dependent execution; execute() remains inspectable.
+  template <Instruction I> auto execute_required(I instruction) {
+    return require_success(execute(std::move(instruction)));
+  }
+  template <Instruction I> auto execute_required(ValueRef<I> instruction) {
+    return require_success(execute(instruction));
   }
 
   template <class T, class Then, class Else>

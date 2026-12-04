@@ -18,6 +18,12 @@ no autonomous background producer, cancellation or bounded-hang guarantee is add
 Fatal safety constraints cannot be downgraded by Composite failure handling. Review
 future exception adapters against the known-defect contract before new execution.
 
+The [Recovery System](../architecture/recovery/README.md) distinguishes responsibilities
+from their runtime representation. Existing retained-work and orderly-draining
+contracts do not promise execution across Backend crashes. That commitment remains
+an open Reliability Contract question; losing a Process does not itself establish
+that all applicable responsibilities were discharged.
+
 ## Principles and invariants
 
 The lifecycle owner controls termination; modules return errors. Applicable cleanup
@@ -427,3 +433,29 @@ and TOML syntax errors into ordinary invalid-data results. Unexpected exceptions
 including invariant markers, escape to fatal containment with persistence evidence.
 Index codecs retain their explicit bounded-allocation failure result; unrelated
 logic exceptions are not treated as malformed cache data.
+
+
+## Recovery capability provisioning
+
+[D34](../architecture/decisions.md#d34--neutral-persistence-and-backend-recovery-execution)
+adds a BackendContext-owned RecoverySystem after RepositoryOwnership and before
+admission on POSIX. Journal acquisition errors fail Bootstrap and retain their
+typed cause. After draining/closing execution, Finish releases Process resources
+and explicitly finalizes Recovery before Catalog finalization and ownership release.
+Outstanding Ticket handles refuse finalization: retain Marker, Storage and Backend
+ownership for retry. No automatic Ticket closure or Recovery dispatch is implied.
+The [instance contract](../architecture/recovery/backend.md#runtime-instance-and-provisioning)
+owns roots, access validity, exception-cleanup fallback and the Windows activation
+blocker; existing Windows services remain available without Journal-dependent work.
+
+## Record Move Recovery lifecycle integration
+
+[Move Recovery](../architecture/recovery/record-move.md#discovery-coordination-and-progress)
+adds assessment after ownership/Journal acquisition and before ordinary Catalog
+initialization. Unresolved work retains protection and enters restricted Serve with
+bounded automatic attempts on existing workers. Ordinary grants and new Ready
+handshakes are withheld until authoritative/projection conditions permit service.
+This continues a durably authorized Move; it does not replay an unconfirmed runtime
+Process or authorize arbitrary Mutation retry. Shutdown drains attempts and preserves
+unresolved Tickets/Marker instead of certifying a clean Index over them. Existing
+fatal handling, ownership, IPC representation and unpredictable-hang limits remain.

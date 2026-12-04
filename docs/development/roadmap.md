@@ -26,7 +26,14 @@ current capabilities live in [status](status.md), and accepted DF evidence in it
 [completion record](reports/df-completion.md).
 The completed post-DF follow-up is
 [CAT-FACTORY-01 Catalog candidate-construction review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
-Later Work Packages remain separately gated and are not authorized by this roadmap.
+The current Backend **NR-Core implementation stage is formally closed, conditionally
+for macOS, on 2026-12-04**. D31–D35, Record Move/Save/Create and Directory
+Create/Rename Recovery, automatic orchestration, bounded Journal maintenance and
+the obligation-level audit are complete. The [closure record](status.md#backend-reliability-and-recovery-stage-closure)
+retains the 821 regression / 11 serialized resource-test baseline and all evidence,
+platform and cross-role qualifications. The Repository review is resolved by D35.
+This is neither unconditional RC satisfaction nor multi-platform acceptance.
+Later implementation remains separately gated and is not authorized by this roadmap.
 
 The first usable application supports daily Log, Document and TODO use. Event,
 Habit, the full Temporal System, recurrence, Agenda, embedded Commands, advanced
@@ -59,7 +66,7 @@ that every optional improvement in a package is required for that milestone.
 | WP | Responsibility and intended outcome | Principal dependencies | Milestone contribution |
 | --- | --- | --- | --- |
 | **DF — Domain Foundation Refactor** | Corrective implementation of Memo→Document and Subtask→Checkbox migration; composed common Record data/behavior and Tags for Log/Document/TODO; Owner Authority/explicit Root, static Composition Schema and reusable Semantic Parser; structured Command IR, generic interpreter, Instruction Contracts, scoped Reservations and Revision validation; adapted serialization/Storage/Repository/Catalog/Application/IPC and Frontend consumers. Coherent tested Log/Document/TODO workflows remain the foundation for later packages. | Accepted DF baseline; confirmed audit defects closed | A foundation; foundation for B–D |
-| **NR-Core — Normal Recovery Foundation** | Recoverable authoritative mutations; compound planning, durable Journal and multi-Record coordination where actual failure modes require them; partial-application reconciliation, evidence, candidates and fault verification. Extend existing Recovery design incrementally. | DF baseline for adapted operations; concrete operation failure analysis | A safety; extended for DO and later work |
+| **NR-Core — Normal Recovery Foundation** | Initial Normal Repository stage of the broader contract-driven Recovery System; required authoritative-mutation guarantees, partial-application reconciliation, evidence, candidates and fault verification. Compound coordination and durable information mechanisms follow applicable RCs; current Backend implementation stage closed conditionally on macOS: D31–D35, Record and Directory Recovery, orchestration, maintenance and obligation audit complete; retained verification gaps and future operation extensions remain separately gated. | DF baseline for adapted operations; concrete operation failure analysis | A safety; extended for DO and later work |
 | **NR-Lifecycle — Normal Lifecycle Operations** | Safe Delete/Trash/Restore, temporary retention, manual/automatic cleanup policy, identity/placement conflicts, necessary Directory lifecycle, Catalog/Browser integration and applicable recovery. | DF; required NR-Core guarantees | A; expanded with DO |
 | **NA — Basic Normal Application** | Practical Log/Document/TODO creation, updates, moves, Directory/Tags, search/filter/sort, source editing, buffers, Save/Discard, close lifecycle, locks, uncertain-save presentation, maintenance, reconnection and Browser/Navigation follow-ups. | DF; scoped NR-Core guarantees; NR-Lifecycle for Delete/Restore exposure; co-design with NR-Draft | A |
 | **NR-Draft — Draft and Editing Recovery** | Durable unsubmitted edits, pending-operation reconciliation, save uncertainty, connection loss, isolated draft restoration and user-facing recovery controls without unsafe replay. | Relevant NA Editor design/buffer capabilities; required NR-Core outcome/reconciliation support | A editing safety; extended by VR |
@@ -205,7 +212,7 @@ authorization before code.
 | WP | Gate before dependent implementation / exposure |
 | --- | --- |
 | DF | Accepted baseline: common Record behavior, Owner Authority/explicit Root, Composition/Parser foundation, structured Command IR/Instruction Contracts/Reservation runtime, Revision safety, effects/fatal boundaries, structured diagnostics and pre-v1.0 persistence policy. DF is closed. CAT-FACTORY-01 is closed; later work requires separate authorization. |
-| NR-Core | Analyze failures/guarantees of operations planned for early use; select necessary Journal/compound/reconciliation capabilities and fault verification. Extend at later operation gates. |
+| NR-Core | Current Backend implementation stage closed conditionally for macOS; Record/Directory protocols, orchestration, maintenance and audit complete. Retain REC-VERIFY-01, platform delivery gates, external assumptions and cross-role limits; later operation extensions require their own review. |
 | NR-Lifecycle | Delete/Trash/Restore, retention/cleanup, identity/placement conflicts, Directory behavior and recovery. Full ownership cascade waits for DO before exposing non-root lifecycle workflows. |
 | NA | Editor model/contexts, buffer isolation, tabs/external-editor scope, Save/Discard, close vs departure, lock/outcome presentation, reconnect and supported source workflows; existing alert/navigation gates retained. |
 | NR-Draft | Durable unsubmitted edits, pending evidence, restoration vs authoritative Apply, uncertain saves, reconnect reconciliation and safe retry; co-design with Editor, no automatic replay guarantee. |
@@ -238,7 +245,7 @@ implement the missing guarantee.
 | [TIME-01/02](plans/application.md#shared-frontend-time--current-boundary-and-deferred-policy) | NA contextual-display needs, coordinated with TS where shared semantics matter; full TS does not block NA and no TUI-only time infrastructure |
 | VIEWER-COPY-01; UI-RESPONSIVENESS-01 | NA relevant terminal/performance verification; RL broader platform/release evidence |
 | [CONS-02/03/04](plans/catalog-refresh.md#traceable-follow-ups) | NR-Core/NA maintenance scheduling review, extended with DO compound work. Keep Refresh-highest-priority direction; fairness/starvation/scoped readiness unresolved, no priority guarantee inferred from current selection. CONS-02 revisited only for demonstrated need. |
-| CONS-05; CONS-06 | VE/VA checking design; existing count/Refresh limits remain continuous. Separate CONS-06 observer-initialization follow-up reviewed in DF/NR-Core as relevant; existing duplicate ID retained, not renumbered. |
+| CONS-05; CONS-06 | VE/VA checking design; existing count/Refresh limits remain continuous. CONS-07 observer-initialization follow-up (formerly duplicate CONS-06) remains reviewed in NR-Core as relevant. |
 | [MUT-01/02/09](../contracts/mutations.md#traceable-follow-up-work) | NR-Core/NR-Lifecycle evidence, durability and partial Move/Trash handling; extend with DO/VR; native verification RL |
 | MUT-03/04/11 | NR-Core/NR-Draft reconciliation design, later DO/VR as needed; receipts/idempotency only with justified design, no exactly-once or safe automatic replay promise |
 | MUT-05 | Revisit RequestId only with concrete request concurrency/protocol need; affected WP review, not a new prerequisite for A |
@@ -294,3 +301,29 @@ DF and its corrections are implemented. The completed focused follow-up is the
 [CAT-FACTORY-01 review](plans/catalog-concurrency.md#cat-factory-01--catalog-candidate-construction).
 Work Package order and provisional milestones are unchanged. This roadmap
 authorizes no later implementation.
+
+## Backend stage closure and next pending work
+
+The [accepted closure record](status.md#backend-reliability-and-recovery-stage-closure)
+closes D31–D35 and the current Record/Directory Backend Reliability and Recovery
+implementation stage. REC-STORAGE-01, REC-EXEC-01, REC-DISPATCH-01,
+REC-LIFETIME-01, the implemented REC-BUSINESS-01 slice and REC-MAINT-01 are
+complete within that scope; REC-REPOSITORY-01, REC-TERM-01 and
+REC-MAINT-NAME-01 are resolved. No completed Backend implementation task is
+awaiting another general implementation or audit phase.
+
+The audit accounts for **142 obligations: 109 Backend contributions and 33
+Frontend-only exclusions**. Assessments remain **66 source/evidence supported,
+19 platform/assumption dependent, 11 evidence incomplete and 13 cross-role**.
+The macOS baseline is **821 regression and 11 serialized resource-limit tests**.
+REC-VERIFY-01, REC-PLATFORM-01 and all tracked artifact, public-outcome,
+static-analysis and formatting qualifications remain in the
+[Recovery plan](plans/recovery.md#final-backend-obligation-audit) and detailed inventory.
+Implementation closure is not unconditional RC satisfaction or multi-platform acceptance.
+
+The **next pending Work Package in the existing overall sequence is NR-Lifecycle —
+Normal Lifecycle Operations**: Delete/Trash/Restore, retention/cleanup and associated
+identity, placement and Recovery semantics, under its existing gates. NA Editor
+design remains the parallel branch of the critical path. Neither workstream is
+started or authorized by this closure. Frontend implementation and Vault remain
+outside the completed Backend scope; their normative obligations are preserved.

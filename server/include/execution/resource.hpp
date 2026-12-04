@@ -19,7 +19,7 @@ struct ResourceRequirement {
   ResourceAccess access;
 };
 using ResourceSet = std::vector<ResourceRequirement>;
-enum class RequestPurpose { Access, Mutation, Check, Refresh };
+enum class RequestPurpose { Access, Mutation, Check, Refresh, Recovery };
 
 inline bool resource_conflict(const ResourceSet& left, const ResourceSet& right) {
   for (const auto& a : left)

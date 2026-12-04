@@ -49,13 +49,17 @@ module, Archive behavior, descendant effects or visibility policy.
 ## Compound consistency boundary
 
 Coordinated Owner/child updates, propagation, cascade deletion and extraction
-require compound consistency and recovery design. Existing atomic single-file I/O,
+require compound consistency and recovery design. Existing shared Persistence single-file persistence,
 Mutation Evidence, sequential execution, Session Markers and Catalog reconciliation
 are distinct foundations. They do not establish durable Journals, multi-Record
 transactions, persistent receipts or crash-atomic compound operations.
 
 Reuse the existing Access/Mutation, Repository/Coordinator, IPC and lifecycle
-boundaries. Durable preparation for coordinated Normal/Vault operations must cover
-both sides before dependent authoritative changes, without exposing private
-plaintext in recovery state. Recovery Journals are not user-facing Action History,
-and rebuilding an Index cannot repair arbitrary authoritative partial mutations.
+boundaries. Two-sided durable preparation before dependent authoritative changes
+for coordinated Normal/Vault operations is retained provisionally, pending review
+under the [Reliability Contract Model](../architecture/recovery/reliability-contracts.md).
+Its necessity, applicability and precise semantics remain open; it is not a
+finalized RC. Do not expose private plaintext in recovery state. Journal mechanisms
+remain proposals under the [Recovery System](../architecture/recovery/README.md); they
+are not user-facing Action History, and rebuilding an Index cannot repair arbitrary
+authoritative partial mutations.

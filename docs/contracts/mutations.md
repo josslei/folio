@@ -4,8 +4,8 @@ Phase 4.3a implements Normal Create/Update/Move, Directory Create/Rename,
 immediate Todo status changes, and connection-owned Entry Edit Locks through
 `BackendConnectionHandle`. Public inputs live in
 `folio/application/mutation.hpp`; result/evidence contracts and
-`MutationId` retain their Phase 4.2b ownership. The Backend implementation is
-`server/src/operations/mutation_orchestrator.cpp`. Query APIs, protocol version 1, bounded
+`MutationId` retain their Phase 4.2b ownership. The Backend implementation uses `server/src/operations/record_processes.cpp` for Composite ordering and
+`server/src/operations/write_instructions.cpp` for native business validation. Query APIs, protocol version 1, bounded
 complete-message transport and admission remain. One temporary write worker preserves
 sequential writes while queries/Loads execute independently through RequestCoordinator.
 See the [unified IPC protocol](ipc.md).
@@ -56,7 +56,7 @@ current state and ownership before writes, then reuse the existing persistence a
 Catalog synchronization path. Exact contracts and mappings follow below.
 
 Repository replacement paths also enforce [Entry write eligibility](storage.md#entry-compatibility-and-version-domains).
-MutationOrchestrator checks the current Catalog read-only assessment before
+Trusted mutation Instructions check the current Catalog read-only assessment before
 filesystem work; Frontend claims cannot override it. A readable Entry with
 unrecognized properties returns `EntryWriteProtected` with
 `NotApplied` before persistence. Matching schema numbers do not bypass this check.
@@ -134,7 +134,14 @@ states are not encoded as Backend final responses.
 Neither correlation nor content equivalence proves execution. There is no receipt,
 deduplication, automatic retry, or exactly-once guarantee.
 
-Preserve buffers and evidence for failure/unconfirmed results. Applied confirms
+The [Reliability Contract Model](../architecture/recovery/reliability-contracts.md) provides
+the responsibility semantics for future Recovery design; current result/evidence
+contracts remain in force. Actual history, established evidence and participant
+receipt differ. Runtime Process loss does not determine fulfillment, and no
+durable Acceptance commitment across Backend crashes is established here.
+
+For future Editor workflows, preserve buffers and evidence for failure/unconfirmed
+results; current read-only Viewer retention is not durable draft protection. Applied confirms
 persistence of the submitted intention, not necessarily subsequent buffer edits.
 Notification dismissal, Draft deletion, and Recovery resolution are separate.
 No outcome alone grants permission to retry or apply Recovery.
@@ -244,14 +251,16 @@ temporary-link cleanup fails, without changing the atomic algorithm. Unexpected
 writer exceptions remain uncertain. Failure cause and these execution facts are
 independent; error codes alone never determine persistence status.
 
-Directory metadata publication is its WriteEntry step. Empty bootstrap/UUID folders
-left before publication do not count as applied Entry creation; the existing
-Coordinator may nevertheless require reconciliation. A same-location Move remains
+Production Directory Create publishes its complete owned folder as WriteEntry.
+Metadata publication inside staging is not an applied logical Entry. Standalone
+native callers retain their explicit protection policy; canonical partial folders
+without justified context require resolution. A same-location Move remains
 a no-op and does not apply modified; callback failure then reports no new write.
 
 Durability means the existing operation's implemented synchronization boundary,
-not a new whole-filesystem transaction or power-loss proof. Ancestor bootstrap
-links still have existing Recovery TODOs. POSIX Move syncs source removal; Windows
+not a new whole-filesystem transaction or power-loss proof. Protected Directory
+Create now confirms bootstrap ancestor links; standalone legacy native creation
+retains its caller-owned policy. POSIX Move syncs source removal; Windows
 currently does not establish equivalent removal durability. On Windows an otherwise
 completed location-changing Move reports confirmed Unknown with durable destination
 and published source removal, rather than claiming fully durable success. Stronger
@@ -264,6 +273,16 @@ Mutation final encoding closes that exchange without replacing its result with
 an uncorrelated error or asserting NotApplied; it does not terminate the Backend.
 Evidence is historical; it authorizes neither replay nor filesystem repair.
 Session Marker/Index remain derived-state recovery mechanisms, not mutation receipts.
+
+## Record Move composition
+
+The [implemented Move design](../development/plans/domain-foundation-design.md#meaningful-composite-existing-record-move)
+separates destination publication, source removal and Catalog synchronization as
+trusted instructions in one complete Reservation. Execution-time native checks,
+Revision policy, ordered two-step evidence and public results remain unchanged.
+The Process retains one cumulative Move effect, including ordinary/fatal failures
+between instructions. Abandoned changed work notifies CatalogCoordinator before
+protection is released. No Journal Ticket or business Recovery is established.
 
 ## Traceable follow-up work
 
@@ -307,41 +326,33 @@ persistence/evidence rules remain in place. No typed Entry IDs are introduced.
 
 ## Application orchestration boundary — reviewed
 
-`MutationOrchestrator` borrows Repository, Catalog and Coordinator and owns the
-synchronized Edit Lock map. It checks readiness, ownership and membership,
-resolves current locators, prepares authoritative Snapshots and selects matching
-Coordinator callbacks. The executor callback routes Access requests directly to
-AccessOrchestrator::handle in server/src/operations/access_orchestrator.cpp, independently of
-MutationOrchestrator.
+D35 removes the general Access/Mutation Orchestrators. Typed trusted instruction
+implementations borrow Repository and CatalogCoordinator. They enforce readiness,
+Revision, Ownership, editing authorization and current-placement requirements,
+construct authoritative Snapshots and select matching Coordinator callbacks.
+Composite Command IR owns compound business ordering. Native Repository capabilities
+retain layout, compatibility, identity, persistence and receipt invariants.
 
-Repository retains atomic persistence and compound Move sequencing, execution
-evidence and result notification. Coordinator callbacks apply saved metadata or
-mark unsafe failures Inconsistent. The handler does not perform a second Catalog
-update. Backend lifecycle retains startup, draining and explicit finalization.
-ConnectionSession remains a Backend-private shared lifetime token used by IPC
-workers, accepted actions and the weak lock map.
+BackendContext explicitly owns EditLocks. Its synchronized weak Session registry
+provides editing authorization across Processes; Reservations provide execution-time
+resource protection. Session cleanup performs no Storage I/O or durable closure.
+Accepted actions retain Sessions after disconnect. Late cleanup uses a weak registry
+reference and is inert after finalization. Observers enqueue notifications only.
 
-The interaction review found no duplicate synchronization mechanism or need to
-move persistence sequencing into MutationOrchestrator. Existing managed calls
-provide matching creation checks/callbacks and current locators; ordinary
-operations do not initiate scans, automatic repair, retries or shutdown.
-
+Save/Create keep cohesive guarded writes: native validation invokes the existing
+WriteProtection callback before authoritative effects. Operation-specific
+EntryWriteResponsibility owns envelope/Ticket establishment and explicit retirement
+and closure. Move remains composed publication, removal and synchronization in IR.
+The matching Repository/Coordinator callback is the single managed Catalog update
+path; no instruction performs a second projection update.
 
 ## Operation terminology
 
-The implemented API distinguishes read-only **Access Operations** (Browse,
-Metadata Query, Directory Listing and Record Loading) from **Mutation Operations**.
-Metadata Query names a specific Access operation, rather than the whole category.
-Edit Lock acquisition/release are explicit editing-control requests supporting
-the mutation workflow. Shared IPC envelopes are OperationRequest/OperationResponse;
-the Frontend invoke_operation helper serves all operations. The Backend
-AccessOrchestrator class handles only Access operations and is declared in
-access_orchestrator.hpp. These names do not change variant tags or wire data.
-
-Access and Mutation orchestration are concrete peer classes. AccessOrchestrator
-borrows Catalog, Repository and Coordinator without owning Storage or connection
-state. Ownership-only lock acquisition stays in MutationOrchestrator; separate
-Record Loads use AccessOrchestrator. No Vault behavior is implemented.
+Access Operations are Browse, Metadata Query, Directory Listing and Entry Loading.
+Mutation Operations and editing-control requests retain their existing public wire
+representations. Internal access handlers return typed Results rather than passing
+through OperationResponse. Public response construction stays at the Command boundary.
+No Vault behavior or replacement general operation layer is introduced.
 
 ## Concurrent execution and editing control
 
@@ -351,7 +362,7 @@ views; Loads reserve Read access; writes reserve all applicable resources and th
 temporary WriterPermit together. The write worker remains serialized, without
 implying compound atomicity or permanent single-writer architecture.
 
-MutationOrchestrator retains the weak, Session-owned editing registry behind its
+EditLocks retains the weak, Session-owned editing registry behind its
 short mutex. The old active-mutation protection map has been removed; execution
 resources belong to RequestCoordinator. Editing acquisition is independent of a
 write Reservation and retains its existing exclusive-owner policy. Accepted
@@ -366,6 +377,41 @@ instruction independently checks its actual candidate under the final Reservatio
 Its resource plan derives candidate target reads, Entry/Placement/Ownership access
 and the current owner read. Exact-content Revision and authoritative owner/declaration
 resolution are rechecked immediately before persistence. No constructible authorization
-aggregate or reusable proof can waive those checks. Orchestrator handlers and
-Instruction Contract callables are private implementation interfaces; Command authors
+aggregate or reusable proof can waive those checks. Typed native handlers and Instruction Contract callables are trusted implementation interfaces; Command authors
 execute typed IR instructions instead.
+
+## Record Move durable responsibility
+
+[Move Recovery](../architecture/recovery/record-move.md) now establishes required
+durable context before nontrivial production placement changes. Genuine no-op Move
+needs no Ticket. Existing result meanings and IPC are unchanged: NotApplied describes
+that attempt's authoritative publication, and does not discharge an independently
+established durable completion responsibility. Closure failure after authoritative
+and Catalog completion retains Applied/evidence. Recovery confirms current durable
+conditions without rewriting an earlier response or proving historical success.
+No public receipt/deduplication/retry authority is added. Missing Journal protection
+(including current Windows limitations) rejects dependent Move effects.
+
+## Record Save and Create durable responsibilities
+
+[Save/Create Recovery](../architecture/recovery/record-write.md) protects intended
+content and authorized context before dependent authoritative effects. Save
+retains its exact Revision base; Create continues its original allocated identity.
+A self-contained envelope can establish responsibility before Journal association;
+ordinary failure and NotApplied do not discharge it. Explicit closure follows
+confirmed authoritative completion and Catalog reconciliation. Redundant envelopes
+are durably retired before closure, with validated authoritative bytes providing
+continuation protection across that interval. Conflicts remain protected and
+restricted; neither missing confirmation nor current equality proves an earlier
+historical outcome. Frontend draft/submission retention and IPC remain unchanged.
+
+## Backend Directory protection and continuation
+
+[Directory Recovery](../architecture/recovery/directory.md) owns the concrete Create
+activation and owned-folder publication protocol. Production Create requires
+Process-owned Journal evidence and durable exact-metadata envelope protection
+before physical effects. Complete-folder publication is its authoritative
+WriteEntry step; staging metadata alone is NotApplied. Native and automatic
+continuation share Repository validation and the managed Catalog path. Rename
+retains existing Revision, Edit Lock and weak replacement semantics without a
+new durable completion obligation or stale-intent replay.

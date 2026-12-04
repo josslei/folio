@@ -14,6 +14,13 @@ contract owners, code and verification.
 | [System architecture](architecture/system.md) | Human-oriented component diagrams, model and responsibility explanation |
 | [Principles](architecture/principles.md) | Concise contract/evidence navigation; not independent rule definitions |
 | [Decision register](architecture/decisions.md) | Accepted rationale, consequences and unresolved extensions |
+| [Reliability Contract Model](architecture/recovery/reliability-contracts.md) | Formal responsibility, Assumption, activation, satisfaction and refinement semantics; conceptual foundation |
+| [Concrete Reliability Contract Catalog](architecture/recovery/catalog/README.md) | YAML obligations/Assumptions, status conventions and concrete designer-review questions |
+| [Backend Directory Recovery](architecture/recovery/directory.md) | Create activation, owned folder publication, continuation and Rename replacement boundary |
+| [Recovery lifecycle and maintenance](architecture/recovery/lifecycle-maintenance.md) | Bounded reclamation, orchestration, restrictions and internal diagnostics |
+| [Backend RC verification inventory](architecture/recovery/backend-verification.md) | Obligation-by-obligation implementation/evidence pointers and remaining gaps |
+| [Journal foundation](architecture/recovery/journal-implementation.md) | Native Journal API/storage, bounds, concurrency and platform limits; Backend Recovery owns lifecycle/Command integration |
+| [Recovery System](architecture/recovery/README.md) | Shared RC foundation, approved Backend R1 and Journal abstraction, participant boundaries and open design |
 
 The accepted [Command System](architecture/command-system.md) owns Application
 execution. The [DF plan](development/plans/domain-foundation.md) and
@@ -41,6 +48,7 @@ separately to determine implementation coverage and unresolved choices.
 
 | Task involves… | Authoritative detail |
 | --- | --- |
+| Reliability guarantees, abnormal conditions or Recovery design | [Reliability Contract Model](architecture/recovery/reliability-contracts.md), [Recovery System](architecture/recovery/README.md), [Recovery delivery plan](development/plans/recovery.md) |
 | File/module organization, reusable Frontend responsibilities, or component/layout extraction | [Module-boundary conventions](engineering/coding.md#responsibility-and-module-boundaries), [Frontend/TUI architecture](architecture/system.md#frontend-and-tui-organization) |
 | Startup, process/connection ownership, shutdown, errors or draining | [Backend lifecycle](contracts/backend-lifecycle.md), including the [thread/call-flow diagram](contracts/backend-lifecycle.md#backend-lifecycle-call-flow--implemented) |
 | IPC messages, admission, queueing or executor boundaries | [IPC](contracts/ipc.md) |
@@ -51,7 +59,8 @@ separately to determine implementation coverage and unresolved choices.
 | Entry schema compatibility, safe editing or Migration | [Compatibility policy and current audit](contracts/storage.md#entry-compatibility-and-version-domains) |
 | Factory defaults, schema or effective paths | [Configuration](contracts/configuration.md) |
 | Process diagnostics, privacy or logging failures | [Logging](contracts/logging.md) |
-| Generic bytes, paths or atomic publication/durability | [I/O](contracts/io.md) |
+| Generic bytes, paths or native filesystem capabilities | [I/O](contracts/io.md) |
+| Atomic publication, staging and durability protocols | [Shared Persistence](architecture/recovery/persistence.md) |
 
 Runtime contracts describe the current Normal baseline and required engineering
 semantics. Domain concepts have one canonical owner above; coverage, migration,
@@ -111,3 +120,14 @@ and **Historical/Superseded** as appropriate to a document or section. Historica
 verification totals are not live counts or guarantees. Preserve rationale and
 future TODOs when updating current contracts. Additional indexes or reference
 sections should solve a real navigation problem, not create another required hop.
+
+For the first production Recovery workflow, see
+[Record Move Recovery](architecture/recovery/record-move.md): durable context/Codec,
+normal and continuation Composites, startup ordering, staging ownership, automatic
+attempts, service restrictions and qualified verification.
+
+[Record Save and Create Recovery](architecture/recovery/record-write.md) covers
+operation-specific activation, independently discoverable protected content,
+validated continuation and shared automatic orchestration.
+
+- [D35 Backend consolidation](architecture/backend-consolidation.md): typed Instructions, EditLocks and retained Repository/Catalog ownership.

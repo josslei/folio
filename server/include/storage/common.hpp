@@ -1,4 +1,5 @@
 #pragma once
+#include <folio/persistence/persistence.hpp>
 
 #include <folio/core/result.hpp>
 #include <folio/application/error.hpp>
@@ -59,8 +60,8 @@ struct StorageError {
 };
 
 // Repository operations preserve filesystem and Storage diagnostics independently.
-template <class T> using StorageResult = std::variant<T, StorageError, io::FileError>;
-using RepositoryError = std::variant<StorageError, io::FileError>;
+template <class T> using StorageResult = std::variant<T, StorageError, persistence::FileError>;
+using RepositoryError = std::variant<StorageError, persistence::FileError>;
 
 // Validation does not create directories. Existing symlink prefixes are resolved
 // when checking authoritative roots against each other and application paths.

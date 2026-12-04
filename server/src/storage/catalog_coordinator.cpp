@@ -1,5 +1,5 @@
 #include "storage/catalog_coordinator.hpp"
-#include "operations/catalog_maintenance.hpp"
+#include "storage/catalog_maintenance.hpp"
 namespace folio::core::storage {
 namespace {
 CoordinatorError error(CoordinatorErrorCode code, const std::filesystem::path& path,
@@ -9,7 +9,7 @@ CoordinatorError error(CoordinatorErrorCode code, const std::filesystem::path& p
 } // namespace
 CatalogCoordinator::CatalogCoordinator(StoragePaths paths, MetadataCatalog& catalog)
     : paths_(std::move(paths)), catalog_(catalog),
-      maintenance_(std::make_unique<application::internal::CatalogMaintenance>(paths_)),
+      maintenance_(std::make_unique<CatalogMaintenance>(paths_)),
       creation_check_(
           [this](const core::Id& id) -> ::folio::core::Result<std::monostate, StorageError> {
             std::lock_guard lock(publication_mutex_);
@@ -49,7 +49,7 @@ CatalogCoordinator::CatalogCoordinator(StoragePaths paths, MetadataCatalog& cata
           })) {}
 
 CatalogCoordinator::~CatalogCoordinator() = default;
-application::internal::CatalogMaintenance& CatalogCoordinator::maintenance() noexcept {
+CatalogMaintenance& CatalogCoordinator::maintenance() noexcept {
   return *maintenance_;
 }
 
@@ -60,8 +60,7 @@ application::internal::CatalogMaintenance& CatalogCoordinator::maintenance() noe
   status_ = CatalogStatus::Unavailable;
   auto prepared = maintenance_->prepare_initialization();
   if (auto* problem = std::get_if<CoordinatorError>(&prepared)) return *problem;
-  auto candidate = std::get<application::internal::CatalogMaintenance::PreparedInitialization>(
-      std::move(prepared));
+  auto candidate = std::get<CatalogMaintenance::PreparedInitialization>(std::move(prepared));
   if (candidate.outcome.previous_session_incomplete || candidate.outcome.index_error) {
     auto published = publish_full_refresh(std::move(candidate.catalog));
     if (auto* problem = std::get_if<CoordinatorError>(&published)) return *problem;

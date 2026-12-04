@@ -1,9 +1,9 @@
 #pragma once
+#include "recovery/system.hpp"
 
 #include "runtime/backend_state_machine.hpp"
 #include "ipc/ipc_server.hpp"
-#include "operations/mutation_orchestrator.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/edit_locks.hpp"
 #include <folio/ipc/ipc.hpp>
 #include "runtime/repository_ownership.hpp"
 #include "storage/catalog_coordinator.hpp"
@@ -26,7 +26,7 @@ namespace storage = core::storage;
 struct BackendDiagnostic {
   BackendStateMachine::State phase;
   std::variant<folio::config::ConfigurationError, ProcessError, IpcError, storage::CoordinatorError,
-               std::exception_ptr>
+               recovery::JournalError, std::exception_ptr>
       error;
   std::chrono::steady_clock::time_point occurred_at = std::chrono::steady_clock::now();
 };
@@ -41,12 +41,17 @@ struct BackendContext {
   std::optional<config::StoragePaths> startup_paths;
   std::optional<storage::StoragePaths> paths;
   std::optional<RepositoryOwnership> ownership;
+  std::unique_ptr<recovery::RecoverySystem> recovery_system;
   storage::MetadataCatalog catalog;
   std::unique_ptr<storage::NormalRepository> repository;
   std::unique_ptr<storage::CatalogCoordinator> coordinator;
-  std::unique_ptr<AccessOrchestrator> access;
-  std::unique_ptr<MutationOrchestrator> mutations;
+  std::unique_ptr<EditLocks> edit_locks;
   std::unique_ptr<RequestCoordinator> request_coordinator;
+  /// Most recent bounded Recovery attempt/evidence, retained through fatal drain.
+  /// Workers publish completion; lifecycle reads only after draining execution.
+  std::shared_ptr<RequestCoordinator::Completion> recovery_attempt;
+  std::shared_ptr<ProcessCompletion<std::monostate>> recovery_completion;
+  std::optional<recovery::JournalError> recovery_discovery_error;
   std::unique_ptr<IpcServer> runtime;
   // Historical obligation: initialize succeeded. Current consistency remains
   // Coordinator-owned; finish_session itself rejects unsafe Catalog states.

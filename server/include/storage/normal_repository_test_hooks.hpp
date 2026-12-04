@@ -14,6 +14,8 @@ struct RepositoryTestHooks {
   bool (*sync_source)(int) = nullptr;
   void (*before_encode)() = nullptr;
   void (*before_projection)() = nullptr;
+  /// Directory protocol interruption seam; no production callback or policy.
+  void (*directory_checkpoint)(std::string_view) = nullptr;
 };
 // Process-wide because managed mutations execute on dedicated worker threads.
 // Tests remain isolated by running the test executable as its own process.

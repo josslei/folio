@@ -61,7 +61,7 @@ Classifications describe evolution, not implementation authorization.
 | Delete/Trash/Restore | Planned in Recovery | Extend / Deferred | No implementation; target representation removal and temporary retention need compound rules |
 | Archive | No implementation or finalized contract | Deferred | Separate lifecycle; similarity to Trash does not select shared module |
 | Extract Subtree/cascade | No ownership or compound backend support | Extend / Deferred | Accepted extraction invariants; no arbitrary transfer authority; previous representation and removal details open |
-| Recovery/Batch | Atomic I/O, Evidence, Marker, scheduling, Refresh | Preserve / Extend / Deferred | Foundations exist; durable Journal, recovery service, compound planning and Trash absent |
+| Recovery/Batch | Basic persistence, Evidence, Marker, scheduling, Refresh | Preserve / Extend / Deferred | Shared Recovery persistence and standalone Journal foundations exist; business integration, recovery service, compound planning and Trash absent |
 | Navigation/Viewer | Semantic forest, History, Exact/Resume, preservation, RecordPad | Preserve / Extend | Read-only Viewer/Drawer implemented; Editor, Save/Discard and close lifecycle unfinished |
 | Semantic Editing | Future edit workflow and async typed IPC foundations | Extend / Deferred | Concept only; analysis/interaction protocol not selected |
 
@@ -165,5 +165,5 @@ changes, compatibility safeguards and verification are recorded in the DF design
 status. The implemented Command foundation includes structured immutable IR,
 runtime Process interpretation,
 hybrid Reservations, optional context and replacement lost-update validation; parallel
-writers and full ownership Save/compound Recovery remain deferred. This document
+writers and expanded Ownership compounds remain deferred; [Record Save/Create Recovery](../../architecture/recovery/record-write.md) is implemented separately. This document
 authorizes no later implementation.

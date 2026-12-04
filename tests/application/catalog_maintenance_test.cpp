@@ -1,7 +1,7 @@
 #include "instruction_test_access.hpp"
-#include "operations/catalog_maintenance.hpp"
+#include "storage/catalog_maintenance.hpp"
 #include "storage/catalog_coordinator.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/access_instructions.hpp"
 #include <folio/ipc/application_codec.hpp>
 #include <gtest/gtest.h>
 #include <fstream>
@@ -26,7 +26,7 @@ protected:
   storage::MetadataCatalog catalog;
   storage::NormalRepository repository{paths.normal_root};
   storage::CatalogCoordinator coordinator{paths, catalog};
-  folio::application::internal::CatalogMaintenance& maintenance = coordinator.maintenance();
+  folio::core::storage::CatalogMaintenance& maintenance = coordinator.maintenance();
   core::Directory directory{core::DirectoryKind::Document, "Folder"};
   core::Document root{"Root", "body", time}, member{"Member", "body", time};
   void SetUp() override {
@@ -128,7 +128,7 @@ TEST_F(CatalogMaintenance, CountsAllLayoutsWithoutClassifyingFiles) {
   EXPECT_EQ(std::get<app::ConsistencyCheckResult>(ipc::HandlerTestAccess::check(
                 maintenance, coordinator, core::RecordType::Document)),
             app::ConsistencyCheckResult::NoAnomalyDetected);
-  folio::application::internal::CatalogMaintenance next_session(paths);
+  folio::core::storage::CatalogMaintenance next_session(paths);
   EXPECT_EQ(std::get<app::ConsistencyCheckResult>(ipc::HandlerTestAccess::check(
                 next_session, coordinator, core::RecordType::Document)),
             app::ConsistencyCheckResult::AnomalyDetected);
@@ -137,7 +137,7 @@ TEST_F(CatalogMaintenance, CountsAllLayoutsWithoutClassifyingFiles) {
                 ipc::HandlerTestAccess::check(next_session, coordinator, directory.id())),
             app::ConsistencyCheckResult::AnomalyDetected);
   fs::remove_all(paths.normal_root / "documents" / directory.id().to_string());
-  folio::application::internal::CatalogMaintenance missing_session(paths);
+  folio::core::storage::CatalogMaintenance missing_session(paths);
   EXPECT_TRUE(std::holds_alternative<app::ApplicationError>(
       ipc::HandlerTestAccess::check(missing_session, coordinator, directory.id())));
   fs::create_directories(paths.normal_root / "documents" / directory.id().to_string());
@@ -197,7 +197,7 @@ TEST_F(CatalogMaintenance, FailedScanPreservesCatalogAndAccess) {
   EXPECT_TRUE(std::holds_alternative<app::ApplicationError>(response));
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
   EXPECT_TRUE(catalog.read_view().contains_entry(root.id()));
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   EXPECT_TRUE(std::holds_alternative<app::Annotated<app::BrowseResult>>(
       access.handle(ipc::BrowseRequest{core::RecordType::Document, {}})));
 }
@@ -219,7 +219,7 @@ TEST_F(CatalogMaintenance, ScopedRefreshCannotClearInconsistentButFullCan) {
   EXPECT_FALSE(fs::exists(paths.application.state / "index" / "normal.msgpack"));
 }
 TEST_F(CatalogMaintenance, OldPreparedLoadRemainsFailedAfterSuccessfulRefresh) {
-  ipc::TestAccessOrchestrator access{catalog, repository, coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, coordinator};
   auto old_load = access.prepare(ipc::LoadDocumentRequest{root.id()});
   auto original = path(root.id());
   fs::rename(original, original.parent_path() / "renamed.md");

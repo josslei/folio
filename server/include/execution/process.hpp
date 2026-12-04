@@ -1,6 +1,7 @@
 #pragma once
 
 #include "execution/command.hpp"
+#include "execution/journal_instructions.hpp"
 #include "execution/command_ir.hpp"
 #include <folio/application/mutation.hpp>
 #include <coroutine>
@@ -17,6 +18,7 @@ namespace folio::application::internal {
 template <class T> struct ProcessCompletion {
   core::Result<T, ApplicationError> business;
   std::vector<AuthoritativeEffect> effects;
+  std::vector<JournalEffect> journal_effects;
 };
 struct ProcessState {
   enum class Slot { None, Pending, Granted };
@@ -30,7 +32,9 @@ struct ProcessState {
   std::function<std::exception_ptr()> system_failure;
   std::function<void()> release;
   std::vector<AuthoritativeEffect> effects;
+  std::vector<JournalEffect> journal_effects;
   unsigned steps = 0;
+  unsigned reservation_generation = 0;
   unsigned depth = 1;
   bool fatal_reported = false;
 };
@@ -55,18 +59,22 @@ inline ResourceSet instruction_resources(const InstructionPlan& plan) {
 }
 inline bool purpose_covers(RequestPurpose granted, RequestPurpose required) {
   if (required == RequestPurpose::Access) return true;
-  if (granted == required) return true;
+  if (granted == required || granted == RequestPurpose::Recovery) return true;
   return required == RequestPurpose::Check && granted == RequestPurpose::Refresh;
 }
 class Reservation {
 public:
   Reservation(const Reservation&) = delete;
   Reservation& operator=(const Reservation&) = delete;
-  Reservation(Reservation&& other) noexcept : state_(std::exchange(other.state_, nullptr)) {}
+  Reservation(Reservation&& other) noexcept
+      : state_(std::exchange(other.state_, nullptr)), contracts_(std::move(other.contracts_)),
+        generation_(other.generation_) {}
   Reservation& operator=(Reservation&& other) noexcept {
     if (this != &other) {
       end();
       state_ = std::exchange(other.state_, nullptr);
+      contracts_ = std::move(other.contracts_);
+      generation_ = other.generation_;
     }
     return *this;
   }
@@ -77,17 +85,34 @@ private:
   bool belongs_to(const ProcessState* state) const noexcept {
     return state_ && state_ == state && state_->slot == ProcessState::Slot::Granted;
   }
-  explicit Reservation(ProcessState* state) : state_(state) {}
+  explicit Reservation(ProcessState* state, std::shared_ptr<const InstructionContracts> contracts)
+      : state_(state), contracts_(std::move(contracts)),
+        generation_(state->reservation_generation) {}
   void end() noexcept {
     if (!state_) return;
     auto* state = std::exchange(state_, nullptr);
     try {
+      if (contracts_ && contracts_->abandon_move) {
+        for (auto& effect : state->effects) {
+          if (effect.move_publication && !effect.move_finished &&
+              effect.reservation_generation == generation_) {
+            contracts_->abandon_move(effect);
+            effect.move_finished = true;
+          }
+        }
+      }
+    } catch (...) {
+      if (!state->fatal) state->fatal = std::current_exception();
+    }
+    try {
       state->release();
     } catch (...) {
-      state->fatal = std::current_exception();
+      if (!state->fatal) state->fatal = std::current_exception();
     }
   }
   ProcessState* state_ = nullptr;
+  std::shared_ptr<const InstructionContracts> contracts_;
+  unsigned generation_ = 0;
 };
 
 template <class T> class Process {
@@ -167,6 +192,7 @@ public:
     ResourceSet requirements;
     RequestPurpose purpose;
     std::optional<ApplicationError> error;
+    std::shared_ptr<const InstructionContracts> contracts;
     bool await_ready() {
       check_process_safety(*state);
       if (error) return true;
@@ -194,7 +220,8 @@ public:
       if (state->grant_error) return std::exchange(state->grant_error, std::nullopt).value();
       if (state->slot != ProcessState::Slot::Granted)
         throw std::logic_error("Process resumed without grant");
-      return Reservation{state};
+      ++state->reservation_generation;
+      return Reservation{state, contracts};
     }
   };
   [[nodiscard]] const ExecutionContext& context() const noexcept { return context_; }
@@ -210,23 +237,24 @@ public:
   ReserveAwaiter reserve(ResourceSet requirements,
                          RequestPurpose purpose = RequestPurpose::Access) {
     if (purpose != RequestPurpose::Access) requirements.push_back(writer_permit());
-    return {&state_, std::move(requirements), purpose, {}};
+    return {&state_, std::move(requirements), purpose, {}, contracts_};
   }
   ReserveAwaiter reserve_for(const Command& command, ResourceSet additional = {}) {
     auto planned = plan(command);
     if (auto* error = std::get_if<ApplicationError>(&planned))
-      return {&state_, {}, RequestPurpose::Access, std::move(*error)};
+      return {&state_, {}, RequestPurpose::Access, std::move(*error), contracts_};
     auto contract = std::get<InstructionPlan>(std::move(planned));
     if (contract.composite_only)
       return {&state_,
               {},
               RequestPurpose::Access,
               process_error(ErrorReason::InvalidReservation,
-                            "Composite-only Command cannot execute as a leaf instruction")};
+                            "Composite-only Command cannot execute as a leaf instruction"),
+              contracts_};
     auto requirements = instruction_resources(contract);
     requirements.insert(requirements.end(), std::make_move_iterator(additional.begin()),
                         std::make_move_iterator(additional.end()));
-    return {&state_, std::move(requirements), contract.purpose, {}};
+    return {&state_, std::move(requirements), contract.purpose, {}, contracts_};
   }
   template <class T> auto invoke(Process<T>& child) {
     return typename Process<T>::Awaiter{child.frame(), &state_};
@@ -237,12 +265,12 @@ public:
     auto broad = execute_command(Command{instruction}, reservation);
     using Value = typename InstructionTraits<std::decay_t<I>>::Value;
     if (auto* error = std::get_if<ApplicationError>(&broad.result))
-      return {std::move(*error), broad.effect};
+      return {std::move(*error), broad.effect, broad.journal_effect};
     auto* command_value = std::get_if<CommandValue>(&broad.result);
     if (!command_value) throw std::logic_error("Instruction returned no typed Command value");
     auto* value = std::get_if<Value>(command_value);
     if (!value) throw std::logic_error("Instruction returned the wrong typed result");
-    return {std::move(*value), broad.effect};
+    return {std::move(*value), broad.effect, broad.journal_effect};
   }
   InstructionResult<CommandValue> execute(const Command& command, const Reservation& reservation) {
     return execute_command(command, reservation);
@@ -253,12 +281,12 @@ public:
     auto broad = execute_free_command(Command{instruction});
     using Value = typename InstructionTraits<std::decay_t<I>>::Value;
     if (auto* error = std::get_if<ApplicationError>(&broad.result))
-      return {std::move(*error), broad.effect};
+      return {std::move(*error), broad.effect, broad.journal_effect};
     auto* command_value = std::get_if<CommandValue>(&broad.result);
     if (!command_value) throw std::logic_error("Instruction returned no typed Command value");
     auto* value = std::get_if<Value>(command_value);
     if (!value) throw std::logic_error("Instruction returned the wrong typed result");
-    return {std::move(*value), broad.effect};
+    return {std::move(*value), broad.effect, broad.journal_effect};
   }
   InstructionResult<CommandValue> execute_free(const Command& command) {
     return execute_free_command(command);
@@ -291,20 +319,53 @@ private:
       return {
           process_error(ErrorReason::ResourceLimit, "Process authoritative-effect limit exceeded"),
           std::nullopt};
+    if ((std::holds_alternative<PersistMutation>(command) ||
+         std::holds_alternative<CreateDirectoryRequest>(command)) &&
+        state_.journal_effects.size() >= 64)
+      return {process_error(ErrorReason::ResourceLimit, "Process Journal-evidence limit exceeded"),
+              std::nullopt};
     AuthoritativeEffect* recorded = nullptr;
+    if (contract.move_continuation) {
+      for (auto& effect : state_.effects) {
+        if (effect.move_publication == contract.move_continuation &&
+            effect.reservation_generation == state_.reservation_generation) {
+          recorded = &effect;
+          break;
+        }
+      }
+      if (!recorded)
+        return {process_error(ErrorReason::InvalidReservation,
+                              "Move continuation requires its original Process Reservation"),
+                std::nullopt};
+    }
     if (contract.initial_effect) {
       state_.effects.push_back(
           {state_.steps, AuthoritativeChangeStatus::Unknown, std::move(*contract.initial_effect)});
       recorded = &state_.effects.back();
+      recorded->reservation_generation = state_.reservation_generation;
     }
+    if (JournalInstructions::accepts(command)) return execute_journal(command);
+    JournalEffect* protection = nullptr;
+    if ((std::holds_alternative<PersistMutation>(command) ||
+         std::holds_alternative<CreateDirectoryRequest>(command)) &&
+        contracts_ && contracts_->execute) {
+      state_.journal_effects.push_back(
+          {state_.steps, {{}, {}, recovery::Persistence::NotPublished}, {}});
+      protection = &state_.journal_effects.back();
+      protection->evidence.ticket_id.reserve(36);
+    }
+    auto invocation = context_;
+    invocation.journal = protection;
     try {
       auto result =
           contracts_ && contracts_->execute
-              ? contracts_->execute(command, context_, recorded)
+              ? contracts_->execute(command, invocation, recorded)
               : core::Result<CommandValue, ApplicationError>{process_error(
                     ErrorReason::InvalidReservation, "Instruction contracts are unavailable")};
       check_process_safety(state_);
-      if (recorded) return {std::move(result), *recorded};
+      if (recorded)
+        return {std::move(result), *recorded,
+                protection ? std::optional<JournalEffect>{*protection} : std::nullopt};
       return {std::move(result), std::nullopt};
     } catch (...) {
       if (!state_.fatal) state_.fatal = std::current_exception();
@@ -324,6 +385,7 @@ private:
     if (++state_.steps > 256)
       return {process_error(ErrorReason::ResourceLimit, "Process step limit exceeded"),
               std::nullopt};
+    if (JournalInstructions::accepts(command)) return execute_journal(command);
     if (!contracts_ || !contracts_->execute)
       return {
           process_error(ErrorReason::InvalidReservation, "Instruction contracts are unavailable"),
@@ -337,7 +399,44 @@ private:
       throw;
     }
   }
+  InstructionResult<CommandValue> execute_journal(const Command& command) {
+    if (state_.journal_effects.size() >= 64)
+      return {process_error(ErrorReason::ResourceLimit, "Process Journal-evidence limit exceeded"),
+              std::nullopt, std::nullopt};
+    state_.journal_effects.push_back(
+        {state_.steps, JournalInstructions::initial_evidence(command), {}});
+    auto& retained = state_.journal_effects.back();
+    retained.evidence.ticket_id.reserve(36);
+    try {
+      if (std::holds_alternative<OpenJournalTicket>(command))
+        retained.evidence.persistence = recovery::Persistence::NotPublished;
+      const bool guarded = JournalInstructions::requires_business_contract(command) && contracts_ &&
+                           static_cast<bool>(contracts_->validate_journal);
+      if (guarded) {
+        auto checked = contracts_->validate_journal(command, context_);
+        check_process_safety(state_);
+        if (auto* error = std::get_if<ApplicationError>(&checked))
+          return {*error, std::nullopt, retained};
+      }
+      auto result = JournalInstructions::execute(command, retained, guarded);
+      check_process_safety(state_);
+      return {std::move(result), std::nullopt, retained};
+    } catch (...) {
+      if (!state_.fatal) state_.fatal = std::current_exception();
+      throw;
+    }
+  }
   core::Result<InstructionPlan, ApplicationError> plan(const Command& command) const {
+    if (std::holds_alternative<DiscoverRecoveryTicket>(command)) {
+      InstructionPlan plan;
+      plan.purpose = RequestPurpose::Recovery;
+      plan.resources.push_back({{ResourceKind::Ownership, {}}, ResourceAccess::Write});
+      return plan;
+    }
+    if (JournalInstructions::accepts(command) &&
+        (!JournalInstructions::requires_business_contract(command) || !contracts_ ||
+         !contracts_->plan))
+      return InstructionPlan{};
     if (!contracts_ || !contracts_->plan)
       return process_error(ErrorReason::InvalidReservation,
                            "Instruction contracts are unavailable");

@@ -1,10 +1,11 @@
 #include "instruction_test_access.hpp"
+#include "recovery/system.hpp"
 #include "execution/request_coordinator.hpp"
 #include "ipc/ipc_server.hpp"
 #include "blocking_frontend.hpp"
 #include "frontend/connection/connection_session.hpp"
-#include "operations/access_orchestrator.hpp"
-#include "operations/mutation_orchestrator.hpp"
+#include "operations/access_instructions.hpp"
+#include "operations/write_instructions.hpp"
 #include "operations/record_processes.hpp"
 #include "storage/normal_repository_test_hooks.hpp"
 #include <gtest/gtest.h>
@@ -20,7 +21,7 @@ namespace storage = core::storage;
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 using Lane = ipc::TestRequestCoordinator::Lane;
-using Ticket = std::shared_ptr<ipc::TestRequestCoordinator::Ticket>;
+using Completion = std::shared_ptr<ipc::TestRequestCoordinator::Completion>;
 
 // Release even after an early assertion, before the coordinator is destroyed.
 struct Gate {
@@ -38,7 +39,7 @@ struct Gate {
 ipc::TestRequestCoordinator::Result empty_result() {
   return ipc::Message{ipc::MessageKind::Response, {}};
 }
-bool finished(const Ticket& ticket) {
+bool finished(const Completion& ticket) {
   std::promise<void> ready;
   auto future = ready.get_future();
   std::stop_callback signal(ticket->completed.get_token(), [&] { ready.set_value(); });
@@ -142,7 +143,7 @@ TEST(ConcurrentExecution, ConfiguredLoadCapacityIsBoundedWhileQueryAndControlPro
     Gate hold;
     std::atomic<std::size_t> started = 0;
     std::promise<void> full;
-    std::vector<Ticket> tickets;
+    std::vector<Completion> tickets;
     for (std::size_t i = 0; i < workers + 1; ++i) {
       tickets.push_back(coordinator.admit({Lane::Load, std::to_string(i)}, [&] {
         return [&, wait = hold.ready] {
@@ -260,11 +261,12 @@ protected:
                               base / "vault",
                               {base / "config", base / "data", base / "state", base / "cache",
                                base / "logs", base / "runtime"}};
+  std::unique_ptr<folio::recovery::RecoverySystem> recovery_system;
   storage::MetadataCatalog catalog;
   storage::NormalRepository repository{paths.normal_root};
   storage::CatalogCoordinator catalog_coordinator{paths, catalog};
-  ipc::TestAccessOrchestrator access{catalog, repository, catalog_coordinator};
-  ipc::TestMutationOrchestrator mutations{catalog, repository, catalog_coordinator};
+  ipc::TestAccessInstructions access{catalog, repository, catalog_coordinator};
+  ipc::TestMutationInstructions mutations{catalog, repository, catalog_coordinator};
   ipc::Session owner = std::make_shared<ipc::ConnectionSession>();
   ipc::Session other = std::make_shared<ipc::ConnectionSession>();
   core::TimestampContext time{core::Timestamp{std::chrono::seconds{1800000000}}, "UTC", {}};
@@ -272,6 +274,12 @@ protected:
   std::optional<app::Revision> initial_revision;
   void SetUp() override {
     fs::create_directories(paths.normal_root);
+#ifndef _WIN32
+    auto acquired = folio::recovery::RecoverySystem::initialize(paths);
+    ASSERT_TRUE(std::holds_alternative<std::unique_ptr<folio::recovery::RecoverySystem>>(acquired));
+    recovery_system =
+        std::get<std::unique_ptr<folio::recovery::RecoverySystem>>(std::move(acquired));
+#endif
     ASSERT_TRUE(
         std::holds_alternative<storage::InitializationOutcome>(catalog_coordinator.initialize()));
     ASSERT_TRUE(std::holds_alternative<std::monostate>(
@@ -282,6 +290,10 @@ protected:
     initial_revision = std::get<app::Annotated<core::Document::Snapshot>>(loaded).revision;
   }
   void TearDown() override {
+    if (recovery_system) {
+      EXPECT_TRUE(std::holds_alternative<std::monostate>(recovery_system->finalize()));
+      recovery_system.reset();
+    }
     std::error_code ignored;
     fs::remove_all(base, ignored);
   }
@@ -289,24 +301,32 @@ protected:
     return mutations.handle(ipc::MutationRequest{app::MutationId::generate(), std::move(payload)},
                             owner);
   }
-  Ticket submit(ipc::TestRequestCoordinator& coordinator, ipc::OperationRequest request,
-                ipc::OperationResponse& result, ipc::Session session = {}) {
+  Completion submit(ipc::TestRequestCoordinator& coordinator, ipc::OperationRequest request,
+                    ipc::OperationResponse& result, ipc::Session session = {}) {
     auto plan = ipc::TestRequestCoordinator::plan(request);
     return coordinator.admit(
-        plan, [&, request = std::move(request), session = session ? session : owner]() mutable {
-          auto run = std::holds_alternative<ipc::MutationRequest>(request) ||
-                             std::holds_alternative<ipc::AcquireEditRequest>(request) ||
-                             std::holds_alternative<ipc::ReleaseEditRequest>(request)
-                         ? mutations.prepare(std::move(request), session)
-                         : access.prepare(std::move(request));
+        plan,
+        [&, request = std::move(request),
+         session = session ? session : owner]() mutable -> ipc::RequestCoordinator::Action {
+          if (std::holds_alternative<ipc::MutationRequest>(request) ||
+              std::holds_alternative<ipc::AcquireEditRequest>(request) ||
+              std::holds_alternative<ipc::ReleaseEditRequest>(request)) {
+            auto run = mutations.prepare(std::move(request), session);
+            return [&, run = std::move(run)] {
+              result = run();
+              return empty_result();
+            };
+          }
+          auto run = access.prepare(std::move(request));
           return [&, run = std::move(run)] {
             result = run();
             return empty_result();
           };
         });
   }
-  Ticket submit_command(ipc::TestRequestCoordinator& coordinator, ipc::OperationRequest request,
-                        ipc::OperationResponse& result, ipc::Session session = {}) {
+
+  Completion submit_command(ipc::TestRequestCoordinator& coordinator, ipc::OperationRequest request,
+                            ipc::OperationResponse& result, ipc::Session session = {}) {
     const auto plan = ipc::TestRequestCoordinator::plan(request);
     auto submission =
         ipc::command_submission(std::move(request), session ? std::move(session) : owner);
@@ -334,7 +354,7 @@ TEST_F(ConcurrentOperations, PreparedQueryUsesOneOldViewWhileNewQuerySeesPublish
   auto old = coordinator.admit({Lane::Query, {}}, [&] {
     auto query = access.prepare(ipc::BrowseRequest{core::RecordType::Document, {}});
     captured.set_value();
-    return [&, query, wait = hold.ready] {
+    return [&, query = std::move(query), wait = hold.ready] {
       wait.wait();
       old_result = query();
       return empty_result();
@@ -373,7 +393,7 @@ TEST_F(ConcurrentOperations, LoadMoveLoadUsesFreshLocatorWithoutDiscoveryOrBusy)
   Gate hold;
   std::promise<void> loaded;
   auto base_contracts =
-      ipc::make_instruction_contracts(access, mutations, repository, catalog_coordinator);
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, catalog_coordinator);
   auto held_contracts = std::make_shared<ipc::InstructionContracts>(*base_contracts);
   std::atomic<bool> first_load = true;
   folio::application::internal::HandlerTestAccess::execute(
@@ -472,7 +492,7 @@ TEST_F(ConcurrentOperations, EditingOwnershipIsIndependentOfAnActiveMutationRese
                              ipc::MoveDocumentRequest{document.common.id, {}, time}},
         owner);
     protected_entry.set_value();
-    return [&, run, wait = hold.ready] {
+    return [&, run = std::move(run), wait = hold.ready] {
       wait.wait();
       mutated = run();
       return empty_result();
@@ -497,7 +517,7 @@ TEST_F(ConcurrentOperations,
       mutations.handle(ipc::AcquireEditRequest{document.common.id}, owner)));
   const auto old = catalog_coordinator.read_state().view;
   auto contracts =
-      ipc::make_instruction_contracts(access, mutations, repository, catalog_coordinator);
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, catalog_coordinator);
   ipc::TestRequestCoordinator coordinator(
       8, 2, {}, {},
       [](ipc::CommandSubmission submission) { return ipc::make_command(std::move(submission)); },
@@ -541,7 +561,7 @@ TEST_F(ConcurrentOperations, IpcControlBrowseAndUnrelatedLoadProgressWhileAccept
   ipc::RuntimeLimits limits{std::get<folio::config::EffectiveConfig>(
       folio::config::configuration_defaults(paths.application))};
   auto base_contracts =
-      ipc::make_instruction_contracts(access, mutations, repository, catalog_coordinator);
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, catalog_coordinator);
   auto held_contracts = std::make_shared<ipc::InstructionContracts>(*base_contracts);
   folio::application::internal::HandlerTestAccess::execute(*held_contracts) =
       [base_contracts, &entered, wait = hold.ready](const ipc::Command& command,
@@ -639,12 +659,24 @@ TEST_F(ConcurrentOperations, RepeatedReadStartsObserveAtomicMetadataAndMembershi
   auto created = std::get<ipc::NormalMutationResponse>(
       mutate(ipc::CreateDirectoryRequest{core::DirectoryKind::Document, "destination"}));
   auto directory = std::get<core::DirectoryMetadata>(std::get<ipc::MutationValue>(created.result));
+  ipc::TestRequestCoordinator execution(
+      4, 1, {}, {}, {},
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, catalog_coordinator));
   std::promise<void> started;
   auto writer = std::async(std::launch::async, [&] {
     started.set_value();
     for (unsigned i = 0; i < 64; ++i) {
-      auto result = std::get<ipc::NormalMutationResponse>(mutate(ipc::MoveDocumentRequest{
-          document.common.id, i % 2 ? std::optional<core::Id>{} : directory.id, time}));
+      ipc::OperationResponse response;
+      auto ticket = submit_command(
+          execution,
+          ipc::MutationRequest{
+              app::MutationId::generate(),
+              ipc::MoveDocumentRequest{document.common.id,
+                                       i % 2 ? std::optional<core::Id>{} : directory.id, time}},
+          response);
+      ASSERT_TRUE(finished(ticket));
+      ASSERT_FALSE(ticket->exception);
+      auto result = std::get<ipc::NormalMutationResponse>(response);
 #ifndef _WIN32
       EXPECT_TRUE(std::holds_alternative<ipc::MutationValue>(result.result));
 #endif
@@ -690,7 +722,7 @@ TEST_F(ConcurrentOperations, AcceptedQueuedMutationRetainsDisconnectedOwnerUntil
                                                             initial_revision,
                                                             true}},
             session);
-        return [&, run] {
+        return [&, run = std::move(run)] {
           saved = run();
           return empty_result();
         };
@@ -939,7 +971,7 @@ TEST_F(ConcurrentOperations, AcquireAndReleaseEditStayResponsiveWhileAccessWorke
   std::promise<void> entered;
   ipc::FatalErrorReporter fatal_errors;
   auto contracts =
-      ipc::make_instruction_contracts(access, mutations, repository, catalog_coordinator);
+      ipc::make_instruction_contracts(mutations.edit_locks, repository, catalog_coordinator);
   auto held = std::make_shared<ipc::InstructionContracts>(*contracts);
   folio::application::internal::HandlerTestAccess::execute(
       *held) = [contracts, &entered, wait = hold.ready](const ipc::Command& command,
@@ -978,3 +1010,70 @@ TEST_F(ConcurrentOperations, AcquireAndReleaseEditStayResponsiveWhileAccessWorke
   EXPECT_TRUE(finished(load));
 }
 } // namespace
+
+TEST(ConcurrentExecution, RecoveryBarrierDrainsAccessAndExcludesControlWithoutNewWorkers) {
+  ipc::TestRequestCoordinator execution(8, 2);
+  Gate access_gate, recovery_gate;
+  std::promise<void> access_entered, recovery_entered, control_entered;
+  auto access = execution.admit({Lane::Query, {}}, [&] {
+    return [&] {
+      access_entered.set_value();
+      access_gate.ready.wait();
+      return empty_result();
+    };
+  });
+  ASSERT_EQ(access_entered.get_future().wait_for(2s), std::future_status::ready);
+  ipc::TestRequestCoordinator::Plan plan;
+  plan.purpose = ipc::RequestPurpose::Recovery;
+  plan.resources = {ipc::writer_permit()};
+  plan.refresh = true;
+  auto recovery_started = recovery_entered.get_future();
+  auto recovering = execution.admit(plan, [&] {
+    return [&] {
+      recovery_entered.set_value();
+      recovery_gate.ready.wait();
+      return empty_result();
+    };
+  });
+  auto control_started = control_entered.get_future();
+  auto control = execution.admit({Lane::Control, {}}, [&] {
+    return [&] {
+      control_entered.set_value();
+      return empty_result();
+    };
+  });
+  EXPECT_EQ(recovery_started.wait_for(30ms), std::future_status::timeout);
+  EXPECT_EQ(control_started.wait_for(30ms), std::future_status::timeout);
+  access_gate.open();
+  ASSERT_EQ(recovery_started.wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(control_started.wait_for(30ms), std::future_status::timeout);
+  recovery_gate.open();
+  ASSERT_TRUE(finished(recovering));
+  ASSERT_TRUE(finished(control));
+  execution.drain();
+}
+
+TEST(ConcurrentExecution, RecoveryHasOneReservedAdmissionWhenOrdinaryCapacityIsSaturated) {
+  ipc::TestRequestCoordinator execution(1, 1);
+  Gate query_gate;
+  std::promise<void> entered;
+  auto query = execution.admit({Lane::Query, {}}, [&] {
+    return [&] {
+      entered.set_value();
+      query_gate.ready.wait();
+      return empty_result();
+    };
+  });
+  ASSERT_EQ(entered.get_future().wait_for(2s), std::future_status::ready);
+  EXPECT_FALSE(execution.admit([] { return empty_result(); }));
+  ipc::TestRequestCoordinator::Plan recovery_plan;
+  recovery_plan.purpose = ipc::RequestPurpose::Recovery;
+  recovery_plan.resources = {ipc::writer_permit()};
+  recovery_plan.refresh = true;
+  auto recovering = execution.admit(recovery_plan, [] { return [] { return empty_result(); }; });
+  ASSERT_TRUE(recovering);
+  EXPECT_FALSE(execution.admit(recovery_plan, [] { return [] { return empty_result(); }; }));
+  query_gate.open();
+  EXPECT_TRUE(finished(recovering));
+  execution.drain();
+}

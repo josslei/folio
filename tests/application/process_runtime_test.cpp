@@ -29,7 +29,7 @@ runtime::TestRequestCoordinator::Result response() {
   return runtime::Message{runtime::MessageKind::Response, {}};
 }
 
-bool finished(const std::shared_ptr<runtime::TestRequestCoordinator::Ticket>& ticket) {
+bool finished(const std::shared_ptr<runtime::TestRequestCoordinator::Completion>& ticket) {
   if (!ticket) return false;
   std::promise<void> done;
   auto ready = done.get_future();

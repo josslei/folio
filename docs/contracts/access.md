@@ -103,7 +103,7 @@ with collections limited to 100,000 elements. Exceeding limits returns an explic
 error rather than partial results. No public pagination is introduced. See the
 [unified IPC protocol](ipc.md) for limits and transfer handling.
 RequestCoordinator dispatches queries and Loads to the same bounded Access pool.
-AccessOrchestrator on the worker captures the query view or resolves a current
+Typed access Instructions on the worker capture the query view or resolves a current
 locator; Load reservations are established before dispatch and cover the read. One
 temporary writer remains during DF; conflicting Loads wait in scheduling,
 not in filesystem workers. IPC workers do not access live Storage. See

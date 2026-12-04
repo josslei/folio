@@ -1,3 +1,4 @@
+#include <folio/persistence/persistence.hpp>
 #include "error_test_helpers.hpp"
 #include "storage/index_codec.hpp"
 #include "storage/codec.hpp"
@@ -331,8 +332,8 @@ TEST_F(CatalogRebuildTest, MalformedFormalAndMissingDirectoryMetadataAreFatal) {
   const auto metadata = root / "documents" / md.id.to_string() / ".folio-dir.toml";
   ASSERT_TRUE(fs::remove(metadata));
   const auto failure = repository.scan();
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(failure));
-  EXPECT_EQ(std::get<folio::io::FileError>(failure).system_error,
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(failure));
+  EXPECT_EQ(std::get<folio::persistence::FileError>(failure).system_error,
             std::errc::no_such_file_or_directory);
   EXPECT_FALSE(fs::exists(metadata));
 }
@@ -401,7 +402,7 @@ TEST_F(CatalogRebuildTest, ModuleRootRegularFileCannotBeEnumeratedAsDirectory) {
   ASSERT_TRUE(fs::create_directory(root));
   ASSERT_NO_FATAL_FAILURE(write(root / "logs", "blocking module"));
   storage::NormalRepository repository{root};
-  error_code(repository.scan(), folio::io::FileErrorCode::InvalidPath);
+  error_code(repository.scan(), folio::persistence::FileErrorCode::InvalidPath);
   EXPECT_EQ(bytes(root / "logs"), "blocking module");
 }
 
@@ -420,7 +421,7 @@ TEST_F(CatalogRebuildTest, NestedAndSymlinkedFormalStructuresAreFatal) {
   std::error_code ec;
   fs::create_symlink(outside, root / "logs" / "linked.md", ec);
   if (ec) GTEST_SKIP() << "Cannot create file symlink: " << ec.message();
-  error_code(repository.scan(), folio::io::FileErrorCode::InvalidPath);
+  error_code(repository.scan(), folio::persistence::FileErrorCode::InvalidPath);
   EXPECT_TRUE(fs::is_regular_file(outside));
 }
 
@@ -440,7 +441,7 @@ TEST_F(CatalogRebuildTest, NestedDocumentEntryAndSymlinkedUuidDirectoryAreFatal)
   std::error_code ec;
   fs::create_directory_symlink(outside, root / "documents" / linked_id.to_string(), ec);
   if (ec) GTEST_SKIP() << "Cannot create directory symlink: " << ec.message();
-  error_code(repository.scan(), folio::io::FileErrorCode::InvalidPath);
+  error_code(repository.scan(), folio::persistence::FileErrorCode::InvalidPath);
   EXPECT_TRUE(fs::is_empty(outside));
 }
 

@@ -1,3 +1,4 @@
+#include <folio/persistence/persistence.hpp>
 #include "instruction_test_access.hpp"
 #include "runtime/backend_states.hpp"
 #include <folio/ipc/application_codec.hpp>
@@ -95,6 +96,62 @@ TEST_F(BackendStates, PartialStartupPreservesMarkerAndReleasesOwnership) {
   EXPECT_FALSE(fs::exists(paths.application.state / "index/normal.msgpack"));
   expect_released();
 }
+
+#ifndef _WIN32
+TEST_F(BackendStates, RecoveryProvisionedUnderOwnershipAndFinalizedAfterDraining) {
+  ASSERT_EQ(bootstrap(), BackendActionOutcome::Success);
+  ASSERT_TRUE(context.recovery_system);
+  EXPECT_EQ(&recovery::RecoverySystem::instance(), context.recovery_system.get());
+  EXPECT_TRUE(fs::is_directory(paths.application.state / "recovery/backend"));
+  auto opened = context.recovery_system->journal().open("synthetic", "protected");
+  ASSERT_TRUE(std::holds_alternative<recovery::Ticket>(opened));
+  EXPECT_EQ(Finish(context), BackendActionOutcome::Failure);
+  EXPECT_TRUE(context.ownership);
+  EXPECT_TRUE(fs::exists(marker()));
+  ASSERT_TRUE(std::holds_alternative<recovery::JournalError>(context.diagnostics.back().error));
+  opened =
+      recovery::JournalError{recovery::JournalErrorCode::Busy, "release runtime handle", {}, {}};
+  EXPECT_EQ(Finish(context), BackendActionOutcome::Success);
+  EXPECT_FALSE(context.recovery_system);
+  EXPECT_EQ(recovery::RecoverySystem::current(), nullptr);
+  expect_released();
+}
+
+TEST_F(BackendStates, ServeAutomaticallyRunsBoundedClosedTicketMaintenance) {
+  using namespace std::chrono_literals;
+  ASSERT_EQ(bootstrap(), BackendActionOutcome::Success);
+  for (int i = 0; i < 11; ++i) {
+    auto opened = context.recovery_system->journal().open("synthetic", "opaque");
+    ASSERT_TRUE(std::holds_alternative<recovery::Ticket>(opened));
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(std::get<recovery::Ticket>(opened).close()));
+  }
+  std::jthread lifecycle([&] { (void)Serve(context); });
+  const auto deadline = std::chrono::steady_clock::now() + 4s;
+  while (context.recovery_system->diagnostics().reclaimed == 0 &&
+         std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(10ms);
+  const auto observation = context.recovery_system->diagnostics();
+  context.fatal_errors.report(IpcError{IpcErrorCode::IoError, "synthetic maintenance test stop"});
+  lifecycle.join();
+  EXPECT_EQ(observation.reclaimed, 4u);
+  EXPECT_FALSE(context.recovery_system->restricted());
+  EXPECT_EQ(Stopping(context), BackendActionOutcome::Success);
+  EXPECT_EQ(Finish(context), BackendActionOutcome::Success);
+}
+
+TEST_F(BackendStates, RecoveryAcquisitionFailureIsTypedAndDoesNotStartService) {
+  fs::create_directories(paths.application.state);
+  std::ofstream(paths.application.state / "recovery") << "blocks provisioning";
+  EXPECT_EQ(bootstrap(), BackendActionOutcome::Failure);
+  EXPECT_FALSE(context.initialized);
+  EXPECT_FALSE(context.recovery_system);
+  ASSERT_TRUE(context.ownership);
+  ASSERT_FALSE(context.diagnostics.empty());
+  EXPECT_TRUE(std::holds_alternative<recovery::JournalError>(context.diagnostics.front().error));
+  EXPECT_EQ(Finish(context), BackendActionOutcome::Success);
+  expect_released();
+}
+#endif
 
 TEST_F(BackendStates, NormalFinishPersistsAndReleasesResources) {
   ASSERT_EQ(bootstrap(), BackendActionOutcome::Success);
@@ -234,8 +291,11 @@ TEST_F(BackendStates, InconsistentCatalogCannotBeFinalizedAsClean) {
   ASSERT_EQ(bootstrap(), BackendActionOutcome::Success);
   storage::RepositoryMutationError uncertain{
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
-      folio::io::FileError{
-          folio::io::FileErrorCode::IoError, paths.normal_root, "partial mutation", {}, true}};
+      folio::persistence::FileError{folio::persistence::FileErrorCode::IoError,
+                                    paths.normal_root,
+                                    "partial mutation",
+                                    {},
+                                    true}};
   context.coordinator->document_update_callback()(std::cref(uncertain));
   ASSERT_EQ(context.coordinator->status(), storage::CatalogStatus::Inconsistent);
   EXPECT_EQ(Finish(context), BackendActionOutcome::Failure);

@@ -1,80 +1,86 @@
-# Internal File I/O — Implemented
+# Cross-platform I/O — Implemented
 
-`lib/src/io/` implements data-format-independent file operations in
-`folio_shared`. Cross-module filesystem/path interfaces live under
-`lib/include/folio/io/`, consumed by Config, Logging and Backend Storage without
-exposing `lib/src/`. Atomic-write implementation seams and test hooks remain
-private. I/O has no dependency on Core models, Config, Storage or Application.
+Shared `lib/io/` provides platform-independent abstractions over filesystem and
+OS capabilities. It is byte-oriented and domain-independent. Useful conveniences
+are permitted; an algorithm does not belong to I/O merely because it uses files.
+[D32](../architecture/decisions.md#d32--io-capabilities-and-recovery-owned-persistence)
+separates these capabilities from higher-level protocols.
+[D34](../architecture/decisions.md#d34--neutral-persistence-and-backend-recovery-execution)
+assigns those protocols to neutral shared [Persistence](../architecture/recovery/persistence.md).
 
 ## Files and interfaces
 
-- `filesystem.hpp/.cpp`: bounded `read_file`, atomic creation/replacement, durable
-  directory and empty-file creation, regular-file synchronization and removal.
-- `path.hpp/.cpp`: generic NUL checking, native path-component comparison,
-  containment and overlap predicates.
-- `atomic_write.hpp`: internal atomic-write implementation declaration and sync
-  injection seam used by existing fault tests.
-- `filesystem_test_hooks.hpp`: scoped-by-caller lifecycle synchronization injection
-  for deterministic durability tests; no production override is installed.
+- [`filesystem.hpp`](../../lib/include/folio/io/filesystem.hpp) and
+  [`filesystem.cpp`](../../lib/src/io/filesystem.cpp): bounded opaque `read_file`.
+- [`handle.hpp`](../../lib/include/folio/io/handle.hpp) and
+  [`handle.cpp`](../../lib/src/io/handle.cpp): move-only `FileHandle` access,
+  exclusive creation, direct append access and explicit truncation, complete byte
+  writes, explicit synchronization/close,
+  directory-relative inspection and namespace operations, cooperating directory locks.
+- `path.hpp/.cpp`: NUL checking, native component comparison, containment/overlap.
 
-Write inputs use `std::span<const std::byte>`. Thin `std::string_view` overloads
-use `std::as_bytes` with no copy, allocation, encoding or endian conversion.
-Reads return an owning `std::string` containing opaque bytes, preserving existing
-codec integration without another allocation or a separate text-reading path.
-Embedded NUL and arbitrary byte values are preserved. Parsing, encoding and
-cryptography belong to callers. Read callers supply the size cap and confinement
-policy; the read primitive does not impose Repository locator rules.
+`FileHandle::directory`, `regular`, `appendable`, `create_file` and `child_directory` return a
+handle or original normalized `std::error_code`. Other operations return an error
+code (empty on success). Handles own native resources, with no persistent work
+lifecycle. Destruction closes access and releases locks; it does not synchronize,
+remove paths, resolve staging information or establish business completion.
+Moved-from handles may only be destroyed or assigned. Native-handle access borrows
+without transferring ownership, including for deterministic protocol fault tests.
+Windows directory mutexes must be acquired/released on the same thread.
+
+Single child names reject empty/NUL, absolute, dot and parent traversal. POSIX child
+access uses descriptor-relative operations. No-follow directory/regular access
+rejects the final symlink (Windows reparse target); callers supply ancestor
+confinement and exclude external namespace replacement. Raw rename may replace a
+destination; publication without replacement uses POSIX hard link or Windows move.
+Neither implies a complete durability protocol. Windows publication preserves
+`MOVEFILE_WRITE_THROUGH`. `FileHandle::sync` wraps POSIX `fsync` or Windows file
+flush, with unsupported directory sync explicit. Directory locks use POSIX `flock`
+or the existing Windows identity-keyed named mutex, with nonblocking contention.
+These are advisory/cooperating capabilities, not protection against hostile writers.
+
+Reads return owning `std::string` bytes without parsing or text conversion, capped
+by the caller. Embedded NUL/arbitrary byte values survive. `ReadError` distinguishes
+I/O and size-limit errors; confinement/symlink policy remains the caller's job.
 
 ## Atomic and durability contracts
 
-`create_file_atomic` requires an absent target and must not overwrite one.
-`replace_file_atomic` requires an existing regular target. Both retain the
-existing staging, directory locking, reserved temporary-name convention, symlink
-checks and publication/synchronization order. Staging uses a random UUIDv4-shaped
-suffix, not a Folio Entry identity. No multi-file transaction is introduced.
-
-`FileError` preserves InvalidPath, IoError, DurabilityFailure and RecoveryRequired
-and the original system diagnostic. `replacement_completed` means publication or
-removal occurred, not that crash durability was established. Failures after
-publication do not roll back the published file. `ReadError` distinguishes I/O
-failures and size-limit failures.
-
-Durable lifecycle helpers preserve their existing POSIX parent-directory sync
-ordering and Windows limitations. Windows file flushing does not establish the
-same parent-directory metadata guarantees as POSIX. This refactor adds no stronger
-power-loss claim, repair mechanism or Recovery workflow.
+Atomic create/replace, staged publication, pending-artifact refusal, safe path-based
+durability barriers and durable lifecycle helpers now belong to shared
+[`folio::persistence`](../architecture/recovery/persistence.md). There are no duplicate
+I/O forwarding APIs. `FileHandle::sync` is the low-level synchronization capability;
+Persistence's path-based `sync_regular_file`/`sync_directory` additionally enforce the
+existing lifecycle path policy and return persistence-protocol diagnostics.
 
 ## Ownership and adapters
 
-Config owns TOML/default interpretation and effective-root constraints. Storage
-continues to own Entry filenames, locators, discovery, layout and mutation safety.
-Generic filesystem operations are called directly through I/O; Storage provides
-neither duplicate operation wrappers nor FileError-to-StorageError conversion.
-`storage/common.hpp` owns shared Storage types and declares the path-validation
-adapter. Config owns effective-path policy; Storage delegates to
-`config::validate_effective_paths()` before enforcing Repository layout rules.
-Normal Entry filename generation lives with NormalRepository.
+Config owns TOML/default/effective-path policy; Storage owns Entry filenames,
+locators, discovery, authoritative data and Catalog consistency. They use I/O for
+ordinary reads/inspection and Persistence for persistence protocols. Storage retains
+distinct `StorageError` and `persistence::FileError` alternatives; the latter's cause
+and publication/durability flags survive unchanged through callbacks and mutation
+evidence. The Application/IPC contracts are unchanged. Journal publication is not
+a business authoritative effect. [Error ownership](../architecture/recovery/persistence.md#errors-and-evidence)
+details the migration.
 
-Repository loads, discovery and scans use `StorageResult<T>` with distinct success,
-`StorageError` and original `io::FileError` alternatives. Mutation failures retain
-their stage and a variant of those two error types. Coordinator diagnostics retain
-filesystem failures in `file_error` separately from `storage_error`. Publication
-flags survive unchanged and still drive inconsistency notification.
+Dependency direction is consumers → shared Persistence → I/O. Consumers
+may also use I/O directly. I/O depends on neither Recovery nor runtime roles;
+shared Persistence depends on neither Backend Journal nor business modules. Physical
+placement in `folio_shared` does not turn Persistence protocols into I/O ownership.
 
-Storage errors describe domain/persistence semantics: for example `InvalidLayout`,
-`CatalogUnavailable`, `MetadataNotFound` and `PostPersistFailure`. Generic path,
-I/O, durability and pending-file recovery errors belong to I/O. Atomic-write tests
-inject failures directly into the I/O seam. Reads use `io::read_file`; Repository
-reads perform their path checks first.
+## Explicit directory lifecycle capabilities
 
-Dependency direction: Application → Config/Storage; Config → I/O;
-Storage → Config/I/O. I/O has no dependency back on these modules. No generic
-Infrastructure directory or filesystem interface hierarchy exists.
+Low-level directory access, creation, rename, removal and synchronization live in
+I/O. Recovery composes them into ancestor-link establishment, durable directory
+transition and retryable durable removal. [Protocol ordering and platform limits](../architecture/recovery/persistence.md#persistence-protocols)
+remain unchanged: existing Windows lifecycle helpers retain weaker metadata
+semantics, explicit durable directory transition/removal remain unsupported, and
+Journal acquisition remains unsupported there. No universal power-loss guarantee,
+stronger macOS flush, network-filesystem guarantee or Entry repair is added.
 
-Phase 4.3a adds `FileError::durability_confirmed` for atomic destination publication
-whose required synchronization completed before a later temporary-artifact cleanup
-failure. `replacement_completed` remains publication only. Repository errors retain
-per-step observations for single-file writes and compound Move; these facts do not
-change the atomic publication algorithm or promise durability of unsynchronized
-bootstrap ancestors. Application maps evidence rather than inferring outcomes from
-error codes. See [mutation evidence](mutations.md).
+
+`FileHandle::appendable` opens an existing no-follow regular file without creation;
+POSIX writes use O_APPEND, Windows positions access at EOF under caller
+serialization. `truncate(length)` changes file length without synchronization.
+Callers supply coordination and decide whether truncation is legitimate; I/O does
+not recognize incomplete Journal Frames or reclaim protected information.

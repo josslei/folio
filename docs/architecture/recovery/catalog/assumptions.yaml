@@ -1,0 +1,187 @@
+---
+assumptions:
+- id: assumption.environment.storage.conforming-semantics
+  title: Conforming Storage Semantics
+  status: established
+  parameter_space:
+    name: StorageInteractionInstance
+    symbol: x
+    domain: A specified storage interaction or group of storage interactions, including
+      the applicable storage environment and interaction interval.
+  definition:
+    predicate: The storage environment behaves according to the documented semantics
+      of the storage interfaces involved in the specified interaction, including their
+      applicable failure and durability semantics.
+  rationale: Folio relies on the documented behavior of external storage interfaces.
+    Documented failures, insufficient disk space, omitted synchronization and incorrect
+    interpretation by Folio do not violate this Assumption.
+  review_questions:
+  - fault-scope
+- id: assumption.environment.storage.no-external-irreversible-loss
+  title: No External Irreversible Storage Loss
+  status: established
+  parameter_space:
+    name: StorageProtectionScope
+    symbol: x
+    domain: The specified information instance, its relevant protection interval,
+      and the storage failure domains on which its protection is permitted to depend.
+  definition:
+    predicate: No external physical destruction or permanent storage failure beyond
+      the applicable storage fault coverage occurs within the specified protection
+      scope.
+  rationale: Folio does not inherently provide protection against arbitrary physical
+    destruction of its storage infrastructure. Folio-caused loss through writes, cleanup,
+    recovery decisions or defects is not external loss. This does not assume recoverability.
+  review_questions:
+  - fault-scope
+- id: assumption.external-interaction.storage.coordinated-access
+  title: Coordinated Authoritative Storage Access
+  status: established
+  parameter_space:
+    name: AuthoritativeAccessContext
+    symbol: x
+    domain: A specified authoritative storage scope and the applicable interval of
+      managed access.
+  definition:
+    predicate: External actors do not modify authoritative information or its authoritative
+      placement within the specified access context outside the applicable Folio coordination
+      boundary.
+  rationale: Folio does not provide general coordination with arbitrary external storage
+    writers. Folio concurrency and valid third-party Frontend requests remain internal
+    coordinated work. Existing out-of-session editing treatment and detected-conflict
+    duties remain; the interval is not automatically extended across termination.
+  review_questions:
+  - fault-scope
+- id: assumption.execution.runtime-survival
+  title: Runtime Survival
+  status: established
+  parameter_space:
+    name: RuntimeExecutionContext
+    symbol: x
+    domain: A specified runtime instance and a specified interval during which its
+      continued execution is required.
+  definition:
+    predicate: The specified runtime instance is not forcibly terminated or destroyed
+      by external circumstances during the specified interval.
+  rationale: Certain runtime responsibilities require the responsible execution instance
+    to remain alive. This excludes neither Folio defects nor deadlock; never assign
+    it to durable preservation or cross-interruption completion.
+  review_questions:
+  - progress-scope
+- id: assumption.execution.progress
+  title: External Execution Progress
+  status: established
+  parameter_space:
+    name: ExecutionProgressContext
+    symbol: x
+    domain: A specified execution context, the relevant runtime participants, and
+      the interval in which external execution opportunities are required.
+  definition:
+    predicate: The external execution environment provides continued execution opportunities
+      to the specified participants whenever they are externally eligible to execute.
+  rationale: Folio cannot guarantee computational progress without external execution
+    opportunities. Eligibility must not hide Folio scheduling defects, deadlock, starvation,
+    failure to select work or incorrect resource coordination. Arbitrary Command termination
+    is not assumed.
+  review_questions:
+  - progress-scope
+- id: assumption.execution.eventual-service-resumption
+  title: Eventual Service Resumption
+  status: established
+  parameter_space:
+    name: ServiceInterruptionInstance
+    symbol: x
+    domain: A specified service interruption together with the participants required
+      for subsequent service execution.
+  definition:
+    all_of:
+    - predicate: Subsequent execution of the required participants is eventually requested
+        or initiated by the relevant external actors.
+    - predicate: The external environment eventually permits their continued execution
+        without further forced interruption.
+  rationale: Recovery cannot perform future computation unless the required system
+    participants are eventually given an opportunity to execute. Repeated interruption
+    may precede an eventual stable opportunity; initialization, Recovery, Catalog
+    readiness and operation success are not assumed. Do not assign to independent
+    durable preservation.
+  review_questions:
+  - progress-scope
+- id: assumption.communication.path-availability
+  title: Communication Path Availability
+  status: established
+  parameter_space:
+    name: CommunicationExchangeContext
+    symbol: x
+    domain: A specified communication exchange, its external communication path and
+      the applicable transmission conditions.
+  definition:
+    predicate: The external communication path provides the transmission and delivery
+      behavior specified for messages correctly submitted to it under the specified
+      conditions.
+  rationale: Message delivery may depend on external facilities. Conditions describe
+    external behavior, not Folio protocol success. Do not assign merely for IPC, truthful
+    responses, invalid-message handling, disconnect retention, submitted-information
+    preservation or missing-confirmation interpretation. No universal delivery guarantee
+    is selected; this Assumption may remain unused.
+  review_questions:
+  - communication-scope
+- id: assumption.trust.cooperative-native-code
+  title: Cooperative Native Code
+  status: established
+  parameter_space:
+    name: TrustedExecutionContext
+    symbol: x
+    domain: A specified execution context involving native code operating within a
+      declared trust boundary.
+  definition:
+    predicate: Native code operating within the specified trust boundary does not
+      deliberately circumvent that boundary as an adversarial actor.
+  rationale: The trusted native execution environment is not a security sandbox against
+    arbitrary adversarial native code. Ordinary defects, supported accidental misuse,
+    incorrect Builder usage, resource declarations and missing validation remain covered.
+    Native involvement alone does not justify assignment to checked execution; this
+    Assumption may remain unused.
+  review_questions:
+  - trust-scope
+- id: assumption.environment.resource.eventual-availability
+  title: Eventual External Resource Availability
+  status: established
+  parameter_space:
+    name: ExternalResourceRequirement
+    symbol: x
+    domain: A specified set of external resources and capabilities required by an
+      operation, together with their relevant availability conditions.
+  definition:
+    predicate: The specified external resources and capabilities eventually become
+      available and remain available under the specified conditions.
+  rationale: Certain liveness guarantees depend on externally controlled capacity,
+    storage accessibility or permissions. Exclude neither Folio-owned Reservation,
+    lock, scheduling or Recovery-selection failures nor business identity or Ownership
+    conflicts. Folio-caused exhaustion is not excluded where Folio owes its prevention.
+    Requirements must be independent external prerequisites, not everything needed
+    for success. Unavailability does not discharge independent safety or preservation.
+  review_questions:
+  - progress-scope
+- id: assumption.external-interaction.operation.completion-prerequisites
+  title: No External Invalidation of Completion Prerequisites
+  status: established
+  parameter_space:
+    name: OperationCompletionContext
+    symbol: x
+    domain: An individual operation instance together with its established durable
+      completion responsibility, applicable authorization, and authoritative prerequisites
+      required for its authorized fulfillment.
+  definition:
+    predicate: No external action invalidates an authorization or authoritative prerequisite
+      necessary for fulfillment of the operation associated with x, while its durable
+      completion responsibility remains outstanding.
+  rationale: Folio cannot unconditionally guarantee fulfillment of a previously authorized
+    operation when external actions invalidate the basis on which its fulfillment
+    is permitted. Policy A is a complete-history no-invalidation condition, not eventual
+    prerequisite stability. External action excludes Folio-owned defects, admission,
+    concurrency and supported API mutation; unrelated changes and changes after legitimate
+    resolution do not invalidate this context. The established coordinated-access
+    misuse boundary remains separate. Assumption failure never authorizes discharge
+    or removes independent preservation, containment, authorization, non-abandonment
+    or truthful-reporting duties.
+  review_questions: []

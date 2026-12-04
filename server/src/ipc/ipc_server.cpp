@@ -40,10 +40,10 @@ ApplicationError capacity_error() {
 
 IpcServer::IpcServer(RequestCoordinator& request_coordinator, FatalErrorReporter& fatal_errors,
                      RepositoryOwnership& ownership, std::string startup_failure,
-                     RuntimeLimits limits)
+                     RuntimeLimits limits, std::function<bool()> service_ready)
     : fatal_error_reporter_(fatal_errors), ownership_(ownership),
-      startup_failure_(std::move(startup_failure)), limits_(limits),
-      request_coordinator_(request_coordinator) {}
+      startup_failure_(std::move(startup_failure)), service_ready_(std::move(service_ready)),
+      limits_(limits), request_coordinator_(request_coordinator) {}
 
 IpcServer::~IpcServer() {
   stop_admission();
@@ -122,6 +122,10 @@ void IpcServer::serve_connection(Connection& connection, IpcStream& stream, std:
     }
     connection.delivery = delivery;
     serve_push_notification_connection(stream, std::move(delivery), stop);
+    return;
+  }
+  if (service_ready_ && !service_ready_()) {
+    reject_protocol("Backend Recovery is pending; service is restricted");
     return;
   }
   if (!startup_failure_.empty()) {
@@ -270,7 +274,7 @@ void IpcServer::serve_request_connection(Connection& connection, IpcStream& stre
     request_message.payload.shrink_to_fit();
     // Connection worker: admission atomically checks server stopping state and
     // enqueues into the shared coordinator. The lambda is stored, not run inline.
-    std::shared_ptr<RequestCoordinator::Ticket> ticket;
+    std::shared_ptr<RequestCoordinator::Completion> ticket;
     {
       std::lock_guard lock(connection_state_mutex_);
       if (!stopping_) {

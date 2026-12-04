@@ -39,7 +39,7 @@ Snapshot fields.
 
 Shared `folio::core::Result<T, E>` from `lib/include/folio/core/result.hpp` is
 `std::variant<T, E>`. StorageResult and RepositoryMutationError retain distinct
-Storage/I/O error alternatives; see [I/O ownership and adapters](io.md#ownership-and-adapters).
+Storage/Recovery persistence error alternatives; see [I/O ownership and adapters](io.md#ownership-and-adapters).
 The public Application contracts do not expose these private Storage results.
 
 - Folio uses independent file-based persistence; there is no database.
@@ -123,7 +123,7 @@ shadow the body and makes rewriting ineligible.
 [Codec tests](../../tests/storage/codec_test.cpp) exercise version differences,
 known-field failures and nested extensions. [Repository tests](../../tests/storage/normal_repository_test.cpp)
 verify readable extensions cannot be rewritten and authoritative bytes remain
-unchanged. [Application tests](../../tests/application/mutation_orchestrator_test.cpp)
+unchanged. [Application tests](../../tests/application/mutation_instructions_test.cpp)
 cover `EntryWriteProtected`, NotApplied and IPC error encoding.
 [Scan tests](../../tests/storage/catalog_rebuild_test.cpp) verify readable extended
 Entries still supply validated Catalog metadata.
@@ -149,16 +149,17 @@ schema 1; its cache representation now requires `read_only` for every Entry.
 Public Record Loads return `Annotated<Snapshot>` with an
 `EntryReadOnly` warning when the captured Catalog assessment prohibits editing.
 Core Snapshots remain unchanged. Frontends use the warning to disable editing;
-Mutation requests contain no compatibility assertion. MutationOrchestrator checks
+Mutation requests contain no compatibility assertion. Typed mutation Instructions check
 the current Backend-owned Catalog assessment before filesystem work. Standalone
 Repository rewriting retains its source-document safeguard, using its existing
 read rather than performing a separate compatibility read.
 
-Runtime external modification is severe unsupported misuse, not ordinary
-concurrency Folio attempts to accommodate. Cached compatibility assumes Entry
-files are not externally changed during the Backend session. Explicit Refresh
-re-establishes the projection; no per-request scan, filesystem watch or freshness
-probe is added. Historical binaries were not tested, and matching structure does
+External editing is an exceptional out-of-session workflow, not supported
+concurrency with an active Backend. Runtime external modification during a Backend
+session remains severe unsupported misuse. Cached compatibility assumes Entry
+files are not externally changed during that session. Successful explicit Refresh
+can re-establish the projection after changes; it does not make concurrent external
+editing safe. No per-request scan, filesystem watch or freshness probe is added. Historical binaries were not tested, and matching structure does
 not prove unchanged semantics across arbitrary future formats. Partial-file
 reading remains future Storage optimization work, not part of this change.
 
@@ -227,7 +228,7 @@ New Normal Log, Document, and Todo Entries receive filenames `YYYY-MM-DD_HHMMSS_
 
 ### Normal repository
 
-The Normal repository stores only `Normal` privacy snapshots. Logs live directly in `normal_root/logs/`. Documents and Todos live directly in their module root or in a single `<directory-uuid>/` child. Each child has `.folio-dir.toml` metadata whose ID must match the physical UUID directory name. The UUID stored in an entry is its identity; a path or filename is only a locator and cannot establish that two files are the same entry. A filename whose UUID or timestamp differs from the stored values is valid and is preserved during updates and moves. The official entry scan reads `.md` files for Logs and Documents and `.toml` files for Todos; `.folio-dir.toml` is read separately as Directory metadata. Other extensions are outside this scan. Across Entry and Directory enumeration, parse only recognized formal Entry files and Directory metadata. Exclude reserved atomic temporary files; unrelated objects may produce nonfatal diagnostics. During discovery, two formal entry files with the same stored UUID are reported as an error even when discovery requested a different UUID. Atomic-write temporary files are outside the official entry scan, so their staged copy may contain the same UUID as the destination. Inspecting and resolving pending temporary files belongs to the planned recovery service; the entry scan does not parse, delete, or repair them. Recovery artifacts will likewise remain separate from formal entries when their format and location are defined. The repository still validates module placement, Directory references, and safe paths. Directory display names never determine physical paths. The implemented Index is only a rebuildable lookup cache that projects stored metadata, locators and derived relations; entry files remain authoritative.
+The Normal repository stores only `Normal` privacy snapshots. Logs live directly in `normal_root/logs/`. Documents and Todos live directly in their module root or in a single `<directory-uuid>/` child. Each child has `.folio-dir.toml` metadata whose ID must match the physical UUID directory name. The UUID stored in an entry is its identity; a path or filename is only a locator and cannot establish that two files are the same entry. A filename whose UUID or timestamp differs from the stored values is valid and is preserved during updates and moves. The official entry scan reads `.md` files for Logs and Documents and `.toml` files for Todos; `.folio-dir.toml` is read separately as Directory metadata. Other extensions are outside this scan. Across Entry and Directory enumeration, parse only recognized formal Entry files and Directory metadata. Exclude reserved atomic temporary files; unrelated objects may produce nonfatal diagnostics. During discovery, two formal entry files with the same stored UUID are reported as an error even when discovery requested a different UUID. Atomic-write temporary files are outside the official entry scan, so their staged copy may contain the same UUID as the destination. Inspecting and resolving pending temporary files belongs to future Recovery workflows; the entry scan does not parse, delete, or repair them. Recovery artifacts will likewise remain separate from formal entries when their format and location are defined. The repository still validates module placement, Directory references, and safe paths. Directory display names never determine physical paths. The implemented Index is only a rebuildable lookup cache that projects stored metadata, locators and derived relations; entry files remain authoritative.
 
 Record load, update, and move methods accept an optional `relative_path` supplied from Catalog metadata. Move places this optional source locator after the existing mutation callback parameter, preserving existing call sites. With no path, the repository discovers the entry by its stored UUID using the full formal-file scan. With a path, it validates the relative path and module layout, reads that exact file, and checks its stored UUID against the requested ID or Snapshot ID without a full scan. A missing target or a different stored UUID returns `StaleLocator`; an unsafe path, malformed document, or other filesystem failure retains its own error. The repository does not automatically fall back from a supplied path to discovery. The caller can request discovery and refresh its cache after a stale result. Supplied-path operations validate their target but do not detect duplicates elsewhere; explicit discovery and authoritative full reconstruction provide that global check. Directory load and rename directly read `<module>/<uuid>/.folio-dir.toml`, validating its internal UUID, DirectoryKind, and safe physical path. They do not scan unrelated Records or detect identities duplicated elsewhere. Directory paths remain fixed by kind and UUID under the single-level layout.
 
@@ -237,7 +238,7 @@ A supplied creation check replaces the filesystem UUID uniqueness scan; a succes
 
 The creation check only checks availability; it does not reserve IDs or provide synchronization. Managed Backend execution provides single-writer execution across the creation check, persistence, and Catalog update, use the same initialized Catalog/Repository root, supply both creation hooks, and supply known source locators for normal load/update/move. Callbacks remain separate by purpose: creation check authorizes UUID availability before mutation, while the existing single typed mutation callback handles saved metadata or classified failure afterward. A custom creation check must uphold this contract; an empty creation check intentionally selects standalone discovery. Repository never depends on a concrete Catalog.
 
-An update atomically replaces the existing file found by its stored UUID and preserves its actual filename. A move serializes the entry with its new Directory ID and modification timestamp, atomically creates that payload at the destination using the same filename, then removes the source and syncs its parent on POSIX. If destination publication fails, the source remains; a post-publication failure may leave both paths, while a source removal sync failure leaves uncertain crash durability. Creation may first make the Normal root and module folder; a later failure can leave empty folders, and their directory entries are not separately synced. Directory creation may leave a UUID folder without valid metadata if its metadata write fails. These states require explicit reconciliation. **TODO:** journal and recover multi-file moves and Directory creation, including interrupted root/module/folder creation. The repository does not implement a transaction or silently resolve partial states.
+An update atomically replaces the existing file found by its stored UUID and preserves its actual filename. A move serializes the entry with its new Directory ID and modification timestamp, atomically creates that payload at the destination using the same filename, then removes the source and syncs its parent on POSIX. If destination publication fails, the source remains; a post-publication failure may leave both paths, while a source removal sync failure leaves uncertain crash durability. Creation may first make the Normal root and module folder; a later failure can leave empty folders, and their directory entries are not separately synced. Directory creation may leave a UUID folder without valid metadata if its metadata write fails. These states require explicit reconciliation. [Record Move Recovery](../architecture/recovery/record-move.md) now protects production Moves and implements their validated continuation. Directory creation and general interrupted root/module/folder reconciliation remain deferred. The Repository capabilities do not implement a transaction or silently resolve partial states; their compound Move ordering is owned by the Composite Command.
 
 ## Directory Reconciliation
 
@@ -261,7 +262,7 @@ Canonical Core metadata is locator-free. Private Storage uses Located<Metadata> 
 
 The catalog provides explicit insert, update, and remove operations with separate typed containers sharing one UUID identity namespace across Log, Document, Todo, and Directory. Duplicate insertion across any of these types fails; a locator never establishes identity. Directory references must exist in the correct module. Queries return copies and never consult the filesystem. Module-root listing returns root Records in `RootListing::records` and Directories in `RootListing::directories`, while a Directory listing includes only Records with that Directory ID; child Directories are listed separately by module. Record search spans Directory memberships unless explicitly constrained; its results remain Log/Document/Todo metadata. Direct Ownership relation indexes support Owner, Children, Ancestors and Descendants queries; they are derived from declarations and explicit Root metadata. Queries support indexed fields and deterministic sorting with UUID tie-breaking. Text matching folds ASCII case only; non-ASCII UTF-8 bytes are preserved and compared exactly without Unicode normalization or locale-dependent folding.
 
-The internal interface is server/include/storage/metadata_catalog.hpp. `RecordMetadata` is a `std::variant<LogMetadata, DocumentMetadata, TodoMetadata>`; `record_type()` derives the RecordType from its alternative, preventing inconsistent type/payload pairs. `metadata_from()` overloads extract metadata and ownership declarations from each Snapshot without retaining bodies. `MetadataCatalog` owns `insert_record`, `update_record`, `remove_record`, corresponding Directory mutations, validated bulk `rebuild`, whole-tree Ownership validation, immutable view acquisition and Index bookkeeping. `MetadataCatalogView` owns `find_record`, `contains_entry` across all four types, Directory reads, Owner/Children/Ancestor/Descendant queries, `list_root`, `list_directory`, `list_directories`, and `query`. Explicit Entry updates preserve the registered type but can replace stale projected fields, including creation context and privacy. Updating locator and Directory ID together is the catalog's relocation operation. Occupied locators are reported as metadata conflicts rather than establishing identity. Referenced Directories cannot be removed or moved to another module.
+The internal interface is server/include/storage/metadata_catalog.hpp. `RecordMetadata` is a `std::variant<LogMetadata, DocumentMetadata, TodoMetadata>`; `record_type()` derives the RecordType from its alternative, preventing inconsistent type/payload pairs. `metadata_from()` overloads extract metadata and ownership declarations from each Snapshot without retaining bodies. `MetadataCatalog` owns `insert_record`, `update_record`, `remove_record`, corresponding Directory mutations, validated bulk `replace_metadata()`, whole-tree Ownership validation, immutable view acquisition and Index bookkeeping. `MetadataCatalogView` owns `find_record`, `contains_entry` across all four types, Directory reads, Owner/Children/Ancestor/Descendant queries, `list_root`, `list_directory`, `list_directories`, and `query`. Explicit Entry updates preserve the registered type but can replace stale projected fields, including creation context and privacy. Updating locator and Directory ID together is the catalog's relocation operation. Occupied locators are reported as metadata conflicts rather than establishing identity. Referenced Directories cannot be removed or moved to another module.
 
 `RecordQuery` combines optional type, privacy, Directory membership, text/tag substring, created/modified timestamp ranges, Log-date range, and Todo status, priority, due-presence, due-kind, and due-range constraints. Constraints combine with AND. An absent membership constraint searches every Directory; an engaged empty optional selects roots, and an ID selects that Directory. Ranges are inclusive. Todo-specific constraints exclude other Entry types, and Log-date bounds exclude non-Logs. Due bounds match only the same Date/Datetime alternative; calendar dates and absolute timestamps are not implicitly converted using a timezone. Sorting supports UUID, type, created/modified time, title, Log date, due date, status, priority, and privacy. String sorting uses exact byte order; absent/inapplicable values remain last in both directions, and UUID ties remain ascending. Ascending due sorting puts calendar dates before datetimes. Root/Directory listings sort by UUID.
 
@@ -321,7 +322,19 @@ Decoding never receives a mutable live catalog. It collects typed metadata and i
 
 Persistent indexes are rebuildable projections, rather than authoritative databases. Their potentially expensive rebuild cost warrants persistent State storage instead of disposable Cache. The Normal index is `<application.state>/index/normal.msgpack`, outside authoritative roots, and must not be committed or pushed to Git. The persistence lifecycle is strict: attempt to load the persisted index at most once at application startup, use the in-memory catalog for the entire session, and normally save the complete index during orderly shutdown when necessary. Saving once is a caller policy, not an enforced attempt limit. There are no index disk reads or writes during ordinary application operations. The internal coordinator guards repeated startup loading but permits repeated save calls; Backend lifecycle wiring and Backend Check/Scoped/Full Refresh APIs are implemented. Automatic navigation-triggered Checks and TUI Refresh controls remain deferred. Missing, unsupported, or corrupted indexes must never modify authoritative Entries. Ordinary listing, filtering, and metadata search use the loaded catalog without parsing Entry files again.
 
-External editing, renaming, replacement, or deletion of Entry files is allowed, but is an exceptional workflow rather than ordinary Folio usage. These low-probability external changes and abnormal termination may leave the Index or Catalog stale. Folio deliberately avoids routine overhead to detect every such change: a successfully decoded Index is accepted without additional full filesystem validation, and ordinary Catalog queries perform no filesystem I/O. Explicit full Refresh provides authoritative reconstruction when needed; known-locator reads still validate the requested Entry identity and report stale locators for explicit caller-directed discovery.
+External editing, renaming, replacement or deletion of Entry files is permitted
+as an exceptional workflow while the Backend is not running. Concurrent external
+modification during a Backend session or Repository operation is unsupported;
+Folio's Reservations and filesystem locks do not coordinate arbitrary external
+writers. Out-of-session changes and abnormal termination may leave the persisted
+Index stale. Folio deliberately avoids routine detection overhead: a successfully
+decoded Index is accepted without full authoritative verification, and ordinary
+Catalog queries perform no filesystem I/O. Explicit Full Refresh attempts
+validated authoritative reconstruction when needed, but cannot repair arbitrary
+invalid files or partial mutations. Known-locator reads still validate Entry
+identity and report stale locators for explicit caller-directed discovery.
+Check/Refresh can detect or reconcile changes that have already occurred; this
+is not a guarantee of safe concurrent external editing.
 
 **Implemented Backend contract / deferred UI:** navigation triggers a separate
 generic Consistency Check after Browse/display. Normal counts direct filesystem entries without
@@ -373,7 +386,7 @@ The intended architecture is catalog-centric:
 
 This is a responsibility diagram, not a literal call sequence: the coordinator sequences maintenance and active Catalog changes; Backend CatalogMaintenance invokes IndexCodec and filesystem byte I/O. `Rebuild(metadata)` means reconstructing the catalog's derived structures from primary metadata, without filesystem I/O. Explicit full rebuild delegates authoritative reading to NormalRepository; Caller-supplied Repository callbacks apply saved metadata to the active Catalog. The coordinator tracks availability and known inconsistency separately from Index persistence state.
 
-The Application owner owns MetadataCatalog, CatalogCoordinator, and NormalRepository as separate components. The internal `CatalogCoordinator(StoragePaths, MetadataCatalog&)` borrows that active Catalog and coordinates explicit startup loading and orderly shutdown saving. The Catalog must outlive the coordinator and use of its callbacks; declare the Catalog before the coordinator in the owning object. Its CatalogMaintenance member combines configured paths, IndexCodec, and generic filesystem byte I/O. It does not write authoritative Entries, implement serialization, or perform filesystem discovery. `CatalogMaintenance::prepare_initialization()` owns Index/fallback selection and returns an isolated candidate. `CatalogCoordinator::initialize()` sequences that preparation with durable session establishment and publication. `shutdown_save()` and `finish_session()` enforce readiness and ordering while Maintenance performs Index encoding/writing/sync and Marker removal. `CatalogCoordinator::refresh_all()` coordinates Maintenance reconstruction with safe publication. Coordinator performs no filesystem or codec work. Independent operations need not go through Coordinator; use it when callers would otherwise need to enforce a complex cross-module contract. The owner accesses its Catalog directly, without a coordinator forwarding accessor; `status()` reports Unloaded, Ready, Unavailable, or Inconsistent. Inconsistent blocks Index persistence until a successful full Refresh establishes a complete reconciled Catalog. The coordinator is non-copyable and non-movable so session guards and self-capturing callbacks cannot be duplicated or invalidated. No I/O occurs in its constructor or destructor. Backend Application wiring is implemented; automatic TUI maintenance integration remains deferred.
+The Application owner owns MetadataCatalog, CatalogCoordinator, and NormalRepository as separate components. The internal `CatalogCoordinator(StoragePaths, MetadataCatalog&)` borrows that active Catalog and coordinates explicit startup loading and orderly shutdown saving. The Catalog must outlive the coordinator and use of its callbacks; declare the Catalog before the coordinator in the owning object. Its CatalogMaintenance member combines configured paths, IndexCodec, byte-oriented I/O and shared Persistence protocols. It does not write authoritative Entries, implement serialization, or perform filesystem discovery. `CatalogMaintenance::prepare_initialization()` owns Index/fallback selection and returns an isolated candidate. `CatalogCoordinator::initialize()` sequences that preparation with durable session establishment and publication. `shutdown_save()` and `finish_session()` enforce readiness and ordering while Maintenance performs Index encoding/writing/sync and Marker removal. `CatalogCoordinator::refresh_all()` coordinates Maintenance reconstruction with safe publication. Coordinator performs no filesystem or codec work. Independent operations need not go through Coordinator; use it when callers would otherwise need to enforce a complex cross-module contract. The owner accesses its Catalog directly, without a coordinator forwarding accessor; `status()` reports Unloaded, Ready, Unavailable, or Inconsistent. Inconsistent blocks Index persistence until a successful full Refresh establishes a complete reconciled Catalog. The coordinator is non-copyable and non-movable so session guards and self-capturing callbacks cannot be duplicated or invalidated. No I/O occurs in its constructor or destructor. Backend Application wiring is implemented; automatic TUI maintenance integration remains deferred.
 
 `initialize()` reports an `InitializationOutcome`. Without a previous Session Marker, an absent `index_error` means the persisted Index was adopted; a present error records the missing, corrupt, unsupported-schema, or resource-limit reason that led to a successful authoritative rebuild. Excluded-object diagnostics from rebuilding are returned separately. Path and I/O errors do not trigger fallback. If reconstruction fails, its contextual error is returned and no incomplete candidate is published. Startup initialization shares the existing load-attempt guard, so it cannot reload an already initialized or explicitly rebuilt Catalog. A failed initialization remains distinguishable from an empty successful reconstruction by its result and Unavailable status.
 
@@ -385,7 +398,7 @@ The coordinator permits at most one explicit startup load attempt, including a f
 
 Shutdown skips I/O for an unchanged, successfully restored catalog. Otherwise it encodes the complete ready catalog before creating parents and invokes one existing atomic create or replace operation. Only complete persistence success acknowledges the catalog as persisted. Failed encoding, writing, syncing, or cleanup preserves unpersisted state and diagnostic context, including whether publication occurred. Repeated startup loading returns an explicit error without further index I/O. Saving leaves readiness unchanged: after success a repeated call skips the now-persisted catalog, while a failed save can be retried. Saving before a valid catalog is available returns an error without consuming a save allowance or preventing startup loading. Post-publication errors still require reconciliation according to the existing atomic-write contract before retrying.
 
-Shared `lib/include/folio/io/filesystem.hpp` declares `folio::io::read_file(path, max_bytes)` and atomic create/replace operations. The caller supplies the byte limit and confinement/symlink policy. I/O has no Index, Catalog, Entry or Vault concepts. Reads own opaque bytes in `std::string`, preserving embedded nulls; create/replace accept byte spans with string-view adapters. See the [I/O contract](io.md) for publication, durability and errors. CatalogMaintenance uses these shared operations without an independent binary-I/O module.
+Shared `lib/include/folio/io/filesystem.hpp` declares `folio::io::read_file(path, max_bytes)`; `lib/include/folio/persistence/persistence.hpp` declares Persistence-owned atomic create/replace protocols. The caller supplies the byte limit and confinement/symlink policy. I/O has no Index, Catalog, Entry or Vault concepts. Reads own opaque bytes in `std::string`, preserving embedded nulls; create/replace accept byte spans with string-view adapters. See the [I/O contract](io.md) for publication, durability and errors. CatalogMaintenance uses these shared operations without an independent binary-I/O module.
 
 ```text
 startup -> one initialize() attempt -> filesystem reader -> IndexCodec
@@ -404,7 +417,7 @@ Parent creation is a separate mutation: a later failure can leave empty state/in
 
 ### Authoritative mutations and cached locators
 
-NormalRepository is the mutation interface. Log, Document, and Todo create/update/move operations accept an optional per-call `MutationResultCallback<LogMetadata>`, `MutationResultCallback<DocumentMetadata>`, or `MutationResultCallback<TodoMetadata>`; Directory create/rename accepts `MutationResultCallback<DirectoryMetadata>`. `MutationNotification<Metadata>` is a variant of `reference_wrapper<const Metadata>` and `reference_wrapper<const RepositoryMutationError>`. Both payloads borrow existing objects without copying metadata, errors, or Snapshots. No callback is retained; payloads are valid only during invocation and must not be retained or used to re-enter Repository mutations.
+NormalRepository is the mutation interface. Log, Document, and Todo create/update operations accept an optional per-call `MutationResultCallback<LogMetadata>`, `MutationResultCallback<DocumentMetadata>`, or `MutationResultCallback<TodoMetadata>`; Directory create/rename accepts `MutationResultCallback<DirectoryMetadata>`. `MutationNotification<Metadata>` is a variant of `reference_wrapper<const Metadata>` and `reference_wrapper<const RepositoryMutationError>`. Both payloads borrow existing objects without copying metadata, errors, or Snapshots. No callback is retained; payloads are valid only during invocation and must not be retained or used to re-enter Repository mutations.
 
 ```text
 Caller -> NormalRepository validates and persists Entry/Directory
@@ -418,9 +431,17 @@ Failure before callback invocation
        -> Coordinator marks Inconsistent if authoritative state may differ
 ```
 
-Repository uses its existing Snapshot directly for projection; it does not return or copy a complete Snapshot as a mutation receipt. Empty callbacks skip projection and notifications entirely and provide no Catalog consistency guarantee. Metadata excludes Entry bodies, Todo notes, and Checkbox content. Directory metadata locators name the physical folder, not `.folio-dir.toml`. A successful no-op move still notifies the callback with authoritative metadata, allowing a stale record to be corrected. Identical Catalog updates preserve the current unpersisted state.
+Move's [Composite Command](../development/plans/domain-foundation-design.md#meaningful-composite-existing-record-move)
+orders destination publication, source removal and Catalog synchronization under
+one Reservation. Repository exposes native publication receipts and guarded removal/
+synchronization capabilities; the coarse `move_document`/`move_todo` APIs are removed.
+Successful publication/removal defer the success callback until synchronization;
+each failed capability invokes its failure callback. No callback is retained between
+calls. Scope abandonment notifies the same Coordinator before releasing protection.
 
-Mutation results are `Result<std::monostate, RepositoryMutationError>`. Successful operations return `std::monostate`; mutation failures contain a `MutationFailureStage` and the original `StorageError` as `cause`. Read, discovery, scan, filesystem, and Catalog APIs retain their existing error types. The three mutation failure stages are:
+Repository uses its existing Snapshot directly for projection; ordinary create/update do not return a complete Snapshot. Move publication receipts privately retain the saved Snapshot until synchronization, without copying it into public results. Empty callbacks skip projection and notifications entirely and provide no Catalog consistency guarantee. Metadata excludes Entry bodies, Todo notes, and Checkbox content. Directory metadata locators name the physical folder, not `.folio-dir.toml`. A successful no-op move still notifies the callback with authoritative metadata, allowing a stale record to be corrected. Identical Catalog updates preserve the current unpersisted state.
+
+Ordinary Repository mutation results are `Result<std::monostate, RepositoryMutationError>`; Move destination publication returns `Result<PublishedRecord, RepositoryMutationError>`. Successful operations return `std::monostate`; mutation failures contain a `MutationFailureStage` and the original `RepositoryError` (`StorageError` or Persistence `FileError`) as `cause`. Read, discovery, scan, filesystem, and Catalog APIs retain their existing error types. The three mutation failure stages are:
 
 - `BeforeAuthoritativeChange`: validation or persistence failed before changing an Entry. Empty root/module bootstrap folders do not represent Entries.
 - `AuthoritativeStateMayHaveChanged`: publication or another partial mutation occurred, or an unexpected writer exception prevents certifying non-publication. This includes an incomplete UUID Directory folder, atomic post-publication durability/cleanup errors, and partial moves.
@@ -446,11 +467,14 @@ auto result = repository.update_document(
 
 For each operation with a nonempty callback, Repository invokes it at most once as saved metadata or a classified expected failure. Failure before invocation, including an exception during metadata projection, sends the failure alternative and then rethrows the unexpected implementation failure as fatal invariant evidence. If the callback returns an error while updating Catalog, the Coordinator wrapper marks Inconsistent immediately; Repository represents that expected `CatalogSynchronizationFailed`/`PostPersistFailure`. If the callback throws, it is not called recursively and the exception escapes as a fatal invariant carrying saved-data evidence. Errors or exceptions from failure notification cannot replace the original operation diagnostic. Failure handling changes neither Catalog metadata nor its unpersisted flag and performs no file I/O. Successful mutations never clear an existing inconsistency; `mark_needs_refresh()` remains private.
 
-MutationOrchestrator supplies the matching Coordinator callback for each managed mutation and handles the returned result for reporting. There is no separate result-forwarding method, failure callback, or public consistency setter. Standalone Repository operations can omit callbacks, but do not synchronize Catalog automatically. An arbitrary callback must handle both alternatives and is responsible for its own side effects and consistency handling.
+typed mutation Instructions supplies the matching Coordinator callback for each managed mutation and handles the returned result for reporting. There is no separate result-forwarding method, failure callback, or public consistency setter. Standalone Repository operations can omit callbacks, but do not synchronize Catalog automatically. An arbitrary callback must handle both alternatives and is responsible for its own side effects and consistency handling.
 
 Repository uses an explicit result boundary for expected mutation failures and a separate fatal invariant boundary for unexpected exceptions. There is no destructor-based notification. Unexpected exceptions escape as `InvariantError` with the latest mutation stage/evidence attached; they are not translated into ordinary operational errors. `StorageError::replacement_completed` still means destination publication occurred, independently of crash durability or complete operation success; it is not expanded to describe an incomplete Directory folder. The mutation failure stage provides that Repository-level distinction. A failed move may leave two authoritative paths, or only the destination with uncertain source-removal durability. A partial move with duplicate UUIDs or an incomplete Directory may prevent full Refresh until a future recovery workflow or explicit external reconciliation resolves the authoritative conflict. Returning or notifying an error never rolls back files, runs Refresh, or accesses the persistent Index.
 
-Inconsistent is separate from unpersisted: it blocks Index saving even if the old Catalog is marked persisted. Successful full Refresh restores Ready and leaves the reconciled Catalog unpersisted; failed Refresh preserves Catalog contents, consistency status, and persistence state. Targeted corrections do not automatically clear a previously flagged global inconsistency. MutationOrchestrator owns callback selection and Application error/result mapping; Repository retains persistence sequencing. Ordinary Catalog updates perform no filesystem I/O.
+Inconsistent is separate from unpersisted: it blocks Index saving even if the old Catalog is marked persisted. Successful full Refresh restores Ready and leaves the reconciled Catalog
+unpersisted. Failed Refresh preserves the previous Catalog contents, retained views
+and unpersisted flag, but established authoritative divergence may mark Coordinator
+Inconsistent; failure to inspect alone does not establish divergence. Targeted corrections do not automatically clear a previously flagged global inconsistency. Typed mutation Instructions own callback selection and Application error/result mapping; Repository retains persistence sequencing. Ordinary Catalog updates perform no filesystem I/O.
 
 ```text
 Caller -> Repository(UUID, optional relative locator)
@@ -461,7 +485,12 @@ Caller -> Repository(UUID, optional relative locator)
                                         -> caller updates Catalog locator
 ```
 
-No automatic discovery fallback is introduced. Unsafe paths, malformed documents, and other filesystem failures retain their own errors. Manual Refresh scans authoritative files, rather than reloading or immediately saving the persistent index. Application-level targeted correction policy remains deferred; generic Checks and explicit Scoped/Full Refresh are implemented. Unexpected termination may leave a stale cache; authoritative files remain recoverable.
+No automatic discovery fallback is introduced. Unsafe paths, malformed documents, and other filesystem failures retain their own errors. Manual Refresh scans authoritative files, rather than reloading or immediately saving the persistent index. Application-level targeted correction policy remains deferred; generic Checks and explicit Scoped/Full Refresh are implemented. Unexpected termination may leave a stale projection or partially applied
+authoritative changes. Entry files remain authoritative, subject to the documented
+publication and durability limits; neither their authority nor detected Catalog
+inconsistency establishes recoverability. Refresh reconstructs a projection from
+valid authoritative data and does not guarantee repair of interrupted mutations.
+Recoverability conditions remain part of the Recovery System design.
 
 ### Vault index synchronization policy
 
@@ -488,7 +517,9 @@ Explicit full Refresh request
   -> CatalogCoordinator::publish_full_refresh(candidate)
        establish durable session if needed
        adopt validated state + Ready under publication mutex
-       candidate remains unpersisted; failure preserves active state
+       candidate remains unpersisted
+  failure -> retain previous Catalog contents, views and unpersisted flag
+             established authoritative divergence may mark Inconsistent
 ```
 
 This path performs no Index I/O. Opening an Entry at a known locator remains a direct Repository operation; identity validation and `StaleLocator` handling follow the repository contract above. Public Consistency Check and unified Scoped/Full Refresh use the same CatalogMaintenance module; see [4.3b design and follow-ups](../development/plans/catalog-refresh.md#traceable-follow-ups). Checks do not promise full verification or constant-time enumeration.
@@ -497,21 +528,43 @@ This path performs no Index I/O. Opening an Entry at a known locator remains a d
 
 ### Current single-file writes
 
-The shared I/O module exposes separate `create_file_atomic` and `replace_file_atomic` operations used by Storage. Both write opaque bytes, so Normal repositories can pass encoded plaintext and a future Vault repository can pass an already encrypted binary envelope through the same API. The atomic writer does not parse, encode, or encrypt the payload. Create never overwrites an existing path; replace requires an existing regular file. Callers must exclude external filesystem mutation during an operation. Folio writers acquire exclusive access to the parent directory (an advisory directory lock on POSIX, a named mutex keyed by directory identity on Windows); contention returns an error. Each operation owns at most one temporary pathname. A pending temporary file for the same destination returns `RecoveryRequired` before another is created and is left untouched, so retries do not accumulate multiple temporary files for an entry.
+The shared Persistence module exposes separate `create_file_atomic` and `replace_file_atomic` operations used by Storage. Both write opaque bytes, so Normal repositories can pass encoded plaintext and a future Vault repository can pass an already encrypted binary envelope through the same API. The atomic writer does not parse, encode, or encrypt the payload. Create never overwrites an existing path; replace requires an existing regular file. Callers must exclude external filesystem mutation during an operation. Folio writers acquire exclusive access to the parent directory (an advisory directory lock on POSIX, a named mutex keyed by directory identity on Windows); contention returns an error. Each operation owns at most one temporary pathname. A pending temporary file for the same destination returns `RecoveryRequired` before another is created and is left untouched, so retries do not accumulate multiple temporary files for an entry.
 
 Temporary files are siblings named `.<destination-filename>.tmp-<random-uuid>`, for example `.2026-10-24_093015_47183823-2574-4bfd-b411-99ed177d3e43.md.tmp-550e8400-e29b-41d4-a716-446655440000`. The suffix uses a freshly generated UUIDv4. These names are staging artifacts and must not be treated as entry filenames.
 
 On POSIX, the writer syncs the completed temporary file and then the parent directory before publication. Replace renames the temporary file over the destination and syncs the parent directory again. Rename consumes the temporary name; a later sync failure does not undo the rename. Create instead links the temporary file to the destination without overwriting, syncs the directory, removes the temporary link, and syncs the directory again. This creates only one temporary pathname.
 
-A failed write, file sync, or publication attempt triggers removal of the operation's temporary file before returning. If the staging directory sync fails, the writer removes the temp and attempts to sync that removal; the destination is unchanged. If the publication directory sync fails after create, the writer removes the temporary link and attempts to sync that removal. A failed publication sync after replace leaves the new destination with no temporary name because rename consumed it. Cleanup can also fail, in which case a temporary file may remain and requires recovery. Crashes can leave temporary files as well.
+Under the default Cleanup policy, a failed write, file sync, or publication attempt triggers removal of the operation's temporary file before returning. If the staging directory sync fails, the writer removes the temp and attempts to sync that removal; the destination is unchanged. If the publication directory sync fails after create, the writer removes the temporary link and attempts to sync that removal. A failed publication sync after replace leaves the new destination with no temporary name because rename consumed it. Cleanup can also fail, in which case a temporary file may remain and requires recovery. Crashes can leave temporary files as well. Journal Open explicitly selects Preserve-on-failure staging so possibly established intent survives until Journal-owned reconciliation; this does not change default Entry/configuration behavior.
 
-`io::FileError::replacement_completed` is true after either create or replace publishes, even if a later sync or cleanup fails. A publication sync failure reports uncertain crash durability, not a rollback. Callers must reconcile such failures before further writes; automated recovery and journals are not implemented. Failed cleanup sync after create means publication was synced but temporary-link removal was not confirmed durable. These checks do not guarantee recovery from arbitrary filesystem or hardware failures.
+`persistence::FileError::replacement_completed` is true after either create or replace publishes, even if a later sync or cleanup fails. A publication sync failure reports uncertain crash durability, not a rollback. Callers must reconcile such failures before further writes; [Move Recovery](../architecture/recovery/record-move.md) now provides its operation-specific validated reconciliation; [Save/Create Recovery](../architecture/recovery/record-write.md) adds its protected-envelope and owned-stage protocol; general Entry reconciliation remains deferred. Failed cleanup sync after create means publication was synced but temporary-link removal was not confirmed durable. These checks do not guarantee recovery from arbitrary filesystem or hardware failures.
 
 ### Planned transactions
 
-Use atomic replacement for individual-file writes, with appropriate durability measures. Expand a batch operation into its complete plan before executing it. Normal and Vault each have a recovery journal; corresponding journals share a transaction ID. Both journals must be durably prepared before any data modification. Record each completed sub-operation and recover interrupted or partially completed transactions.
+Use the existing atomic operations for individual-file writes with their documented
+preconditions and durability limits. The [Recovery System](../architecture/recovery/README.md)
+is contract-driven and system-wide; Repository supplies authoritative persistence,
+not the complete Recovery architecture. RC-based design will establish what
+information and mechanisms each operation requires.
 
-Planned Recovery journals live under persistent State, outside Cache and are distinct from any future Audit Log. Trash is one logical feature with separate Normal and Vault physical storage; Vault Trash remains encrypted.
+**Provisional retained requirement:** for future cross-Normal/Vault operations,
+both sides durably prepare required recovery information before dependent data
+modification. This awaits review under the
+[Reliability Contract Model](../architecture/recovery/reliability-contracts.md); it is not a
+finalized RC. Necessity, applicability conditions and precise semantics remain open.
+
+**Prior mechanism proposals, subject to reconsideration:** expand every batch into
+a complete plan, use separate Normal/Vault journals with a shared transaction ID,
+and record completed sub-operations. The rationale was to retain correlated intent
+and progress on both sides before an interruption could leave partial application,
+so later reconciliation would not lose the relationship between effects. That
+rationale is retained without selecting universal complete planning, a journal
+layout, transaction identity scheme or recovery policy. No durable Batch engine is
+implemented.
+
+Required durable recovery information belongs in persistent State, outside Cache,
+and is distinct from any future Audit Log. Any applicable journal must respect
+that boundary. Trash remains one logical feature with separate Normal/Vault
+physical storage; Vault Trash and Vault-sensitive recovery information remain encrypted.
 
 ## Core Model Implications
 
@@ -540,7 +593,7 @@ boundaries and limitations are:
 - `Document` and `Todo` store optional Directory IDs; `Log` has no Directory field. Directory remains an in-memory logical model with no filesystem access or physical path mapping in Core; its v1 TOML metadata codec is in-memory only.
 - Time data is represented by `TimestampContext` and `DateContext`; the in-memory codec serializes them as RFC 3339 UTC timestamp strings and `YYYY-MM-DD` date strings, with timezone and optional location stored separately.
 - `Log`, `Document`, `Todo`, and `Directory` expose typed in-memory snapshots, static restore factories, and v1 in-memory codecs. Log, Document and Todo compose `RecordProperties`; Privacy remains immutable after construction.
-- The private Storage subsystem in folio_backend provides Repository path/layout validation, Normal Entry naming and persistence, reusing shared I/O atomic operations. Storage declarations live under server/include/storage/ with implementations in server/src/storage/, outside the public Core API. It does not load configuration, create Vault storage, or provide journals, migrations, or automated filesystem reconciliation. Binary index encoding and explicit Catalog lifecycle persistence are available internally. Its in-memory Metadata Catalog is a separate projection; explicit full rebuild is coordinated through CatalogMaintenance/NormalRepository, with ordinary mutation coordination supported by optional metadata callbacks on Repository operations. `Checkbox` values are embedded in `Todo`.
+- The private Storage subsystem in folio_backend provides Repository path/layout validation, Normal Entry naming and persistence, reusing shared Persistence atomic persistence protocols. Storage declarations live under server/include/storage/ with implementations in server/src/storage/, outside the public Core API. It does not load configuration, create Vault storage, or provide journals, migrations, or automated filesystem reconciliation. Binary index encoding and explicit Catalog lifecycle persistence are available internally. Its in-memory Metadata Catalog is a separate projection; explicit full rebuild is coordinated through CatalogMaintenance/NormalRepository, with ordinary mutation coordination supported by optional metadata callbacks on Repository operations. `Checkbox` values are embedded in `Todo`.
 - `Tag` is a value type shared by Log, Document and Todo, but there is no tag rename/delete operation that updates those references.
 - `DateContext` includes a calendar date, timezone, and optional location; `TimestampContext` includes an absolute timestamp, timezone, and optional location. Privacy rules for these fields in indexes and public metadata remain defined by the Vault/index design.
 
@@ -554,7 +607,7 @@ are not prerequisites retroactively blocking existing formats:
 - Entry compatibility and Migration follow-ups are tracked in [ENTRY-COMPAT / ENTRY-MIG](#compatibility-follow-up-work); do not infer safe editing from successful decoding.
 - Future Vault directory representation and any new locator rules; current Normal layout and safe-relative-locator checks are implemented.
 - How invalid or duplicate Directory metadata is reconciled during filesystem scanning.
-- The transaction journal record format, sub-operation states, recovery decision rules, and platform-specific durability guarantees for atomic replacement.
+- Recovery information representation (including whether and how to journal), sub-operation states, recovery decision rules, and platform-specific durability guarantees for atomic replacement; see the [Recovery System](../architecture/recovery/README.md).
 - What conditions trigger consistency checks and how callers observe/resolve the explicit recovery state.
 - The complete public-index visibility vocabulary and rules for each privacy level, including Hidden entries and locked/unlocked views.
 - Supported Migration source schemas and conversion policy remain open under ENTRY-MIG-01.
@@ -633,8 +686,11 @@ cannot authorize cleanup. If unlink succeeds but its directory sync fails, the
 Index is already safe; return the original error, disable managed work, and allow
 a cleanup retry (which syncs State even if the Marker is now absent). Alternatively,
 a successful explicit Refresh reestablishes the Marker before restoring Ready.
-A failed Refresh preserves the previous Catalog and state. Runtime Refresh and
-CRUD do not rewrite the Marker or access the Index.
+A failed Refresh preserves previous Catalog contents, retained views and the
+unpersisted flag; established authoritative divergence may mark Coordinator
+Inconsistent. It does not certify a clean session or clear an existing
+inconsistency. Runtime Refresh and CRUD do not rewrite the Marker or access the
+Index, except for the Marker reestablishment required above.
 
 ### Durability scope
 
@@ -794,14 +850,29 @@ Coordinator's `refresh_all()` is a lifecycle-facing compatibility adapter to tha
 workflow; its publication methods alone synchronize active adoption and readiness.
 Candidate preparation never establishes a session or publishes active state.
 
-`CatalogStatus::Inconsistent` continues to mean possible synchronization failure
-between authoritative data and its projection, such as persistence completing
-without successful Catalog synchronization. Invalid authoritative Ownership alone
-is Catalog Inconsistent by itself; no additional local/global inconsistency state is
-introduced. A failed Refresh that establishes divergence from authoritative data
-uses the existing Inconsistent status and blocks new ordinary write grants while
-retaining the previous immutable view. Other authoritative-data failures require
-handling in their concrete operation, Recovery or sync design.
+`CatalogStatus::Inconsistent` continues to mean possible disagreement between
+authoritative data and its projection, including persistence completing without
+successful Catalog synchronization. An isolated Domain Ownership validation error
+or rejection of an in-memory candidate does not itself change Coordinator status.
+`replace_metadata()` rejects invalid Ownership atomically; candidate preparation
+neither publishes data nor changes readiness. With no usable startup candidate,
+initialization fails without establishing a writable Ready session.
+
+During Full Refresh, Maintenance forwards authoritative scan/validation failures
+to `CatalogCoordinator::authoritative_divergence()`. For an active Ready session,
+classified divergence evidence, including `InvalidMetadata` from an invalid
+authoritative Ownership tree, marks the existing Inconsistent status. This does
+not require publishing the rejected candidate: previous Catalog contents,
+retained views and the unpersisted flag survive. Failure to inspect alone, such
+as an unclassified I/O error, does not establish divergence or independently
+change status. No additional local/global inconsistency state is introduced.
+
+Inconsistent blocks new ordinary write grants and Index saving. A retained valid
+view does not certify agreement with current authoritative files or continuing
+write safety. Successful Full Refresh can restore Ready after valid authoritative
+reconstruction; neither dropping invalid Records nor promoting them to Root is a
+permitted repair. Other authoritative-data failures require handling in their
+concrete operation, Recovery or sync design.
 
 ### Structured Ownership diagnostics
 
@@ -811,3 +882,14 @@ this context in Application results and IPC. The validator and result/wire bound
 retain at most 128 structural diagnostics; an invalid candidate remains rejected.
 These values contain no Entry bodies or physical locators. Parser syntax diagnostics
 continue to use the separate source-aware `ContentDiagnostic`.
+
+## Record Move protected continuation
+
+[Move Recovery](../architecture/recovery/record-move.md) adds `describe_move` and
+`continue_move_destination` alongside the granular native capabilities. Continuation
+validates exact persisted identity/placement/content/Revision/Ownership context and
+independent durability before constructing a new Repository-bound receipt. Its
+private assessment scan can omit only an independently validated redundant source;
+ordinary scans still reject duplicate identities. The business Composite owns
+Journal protection, source-removal/projection ordering and legitimate closure;
+Repository does not become a workflow engine. Unassociated staging remains protected.

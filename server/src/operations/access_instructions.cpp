@@ -1,5 +1,6 @@
+#include <folio/persistence/persistence.hpp>
 #include "runtime/invariant_error.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/access_instructions.hpp"
 #include "storage/catalog_coordinator.hpp"
 #include <folio/content/semantic_parser.hpp>
 #include <folio/logging/logging.hpp>
@@ -160,8 +161,9 @@ storage::RecordQuery storage_query(const RecordQuery& query) {
   return result;
 }
 
-OperationResponse query_records(RecordQuery query, const storage::MetadataCatalogView& catalog,
-                                const std::vector<ApplicationWarning>& warnings) {
+core::Result<Annotated<std::vector<core::RecordMetadata>>, ApplicationError>
+query_records(RecordQuery query, const storage::MetadataCatalogView& catalog,
+              const std::vector<ApplicationWarning>& warnings) {
   if (auto invalid = validate_query(query)) return *invalid;
   auto native = storage_query(query);
   if (std::holds_alternative<RootScope>(query.scope)) {
@@ -209,13 +211,13 @@ ApplicationError map_load_error(const storage::StorageError& failure) {
   return result;
 }
 
-ApplicationError map_load_error(const io::FileError& failure) {
+ApplicationError map_load_error(const persistence::FileError& failure) {
   try {
     SPDLOG_ERROR("Normal read failed: FileError code={} system_error={}",
                  static_cast<int>(failure.code), failure.system_error.value());
   } catch (...) {
   }
-  if (failure.code == io::FileErrorCode::InvalidPath) {
+  if (failure.code == persistence::FileErrorCode::InvalidPath) {
     return {ErrorCategory::AuthoritativeDataProblem,
             ErrorReason::UnsafePath,
             "Persisted Record has an unsafe location",
@@ -235,22 +237,22 @@ ApplicationError map_load_error(const io::FileError& failure) {
 }
 
 template <class Request>
-std::function<OperationResponse()> prepare_load(const Request& request,
-                                                const storage::MetadataCatalogView& catalog,
-                                                storage::NormalRepository& repository) {
+core::Result<AccessValue<Request>, ApplicationError>
+load_snapshot(const Request& request, const storage::MetadataCatalogView& catalog,
+              storage::NormalRepository& repository) {
   constexpr auto type = std::is_same_v<Request, LoadLogRequest>        ? core::RecordType::Log
                         : std::is_same_v<Request, LoadDocumentRequest> ? core::RecordType::Document
                                                                        : core::RecordType::Todo;
   const auto metadata = catalog.find_record(request.id);
   if (!metadata) {
-    if (catalog.contains_entry(request.id)) return [] { return OperationResponse{wrong_type()}; };
-    return [] { return OperationResponse{missing_target("Requested Record not found")}; };
+    if (catalog.contains_entry(request.id)) return wrong_type();
+    return missing_target("Requested Record not found");
   }
-  if (storage::record_type(*metadata) != type)
-    return [] { return OperationResponse{wrong_type()}; };
+  if (storage::record_type(*metadata) != type) return wrong_type();
   const auto locator = std::visit([](const auto& value) { return value.relative_path; }, *metadata);
   const bool read_only = std::visit([](const auto& value) { return value.read_only; }, *metadata);
-  return [id = request.id, locator, read_only, &repository]() -> OperationResponse {
+  return [id = request.id, locator, read_only,
+          &repository]() -> core::Result<AccessValue<Request>, ApplicationError> {
     Revision revision{};
     auto loaded = [&] {
       if constexpr (std::is_same_v<Request, LoadLogRequest>)
@@ -261,10 +263,11 @@ std::function<OperationResponse()> prepare_load(const Request& request,
         return repository.load_todo(id, locator, &revision);
     }();
     return std::visit(
-        [read_only, revision](auto&& value) -> OperationResponse {
+        [read_only,
+         revision](auto&& value) -> core::Result<AccessValue<Request>, ApplicationError> {
           using T = std::decay_t<decltype(value)>;
           if constexpr (std::is_same_v<T, storage::StorageError> ||
-                        std::is_same_v<T, io::FileError>) {
+                        std::is_same_v<T, persistence::FileError>) {
             return map_load_error(value);
           } else {
             std::vector<ApplicationWarning> warnings;
@@ -285,12 +288,12 @@ std::function<OperationResponse()> prepare_load(const Request& request,
           }
         },
         std::move(loaded));
-  };
+  }();
 }
 
-OperationResponse browse(RecordQuery query, const storage::MetadataCatalogView& catalog,
-                         const std::vector<ApplicationWarning>& warnings,
-                         std::optional<core::RecordType> root_type) {
+core::Result<Annotated<BrowseResult>, ApplicationError>
+browse(RecordQuery query, const storage::MetadataCatalogView& catalog,
+       const std::vector<ApplicationWarning>& warnings, std::optional<core::RecordType> root_type) {
   auto response = query_records(std::move(query), catalog, warnings);
   if (auto* failure = std::get_if<ApplicationError>(&response)) return *failure;
   BrowseResult result;
@@ -304,95 +307,162 @@ OperationResponse browse(RecordQuery query, const storage::MetadataCatalogView& 
   return Annotated<BrowseResult>{std::move(result), warnings};
 }
 
-OperationResponse dispatch(const OperationRequest& request,
-                           const storage::MetadataCatalogView& catalog,
-                           storage::NormalRepository& repository,
-                           const std::vector<ApplicationWarning>& warnings) {
-  return std::visit(
-      [&](const auto& value) -> OperationResponse {
-        using R = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<R, QueryRecordsRequest>) {
-          return query_records(value.query, catalog, warnings);
-        } else if constexpr (std::is_same_v<R, ListDirectoriesRequest>) {
-          if (static_cast<unsigned>(value.kind) > 1) return invalid_query("Invalid Directory kind");
-          return Annotated<std::vector<core::DirectoryMetadata>>{
-              list_directories(catalog, value.kind), warnings};
-        } else if constexpr (std::is_same_v<R, BrowseRequest>) {
-          RecordQuery query;
-          query.order = value.order;
-          std::optional<core::RecordType> root_type;
-          if (const auto* root = std::get_if<core::RecordType>(&value.dir)) {
-            root_type = *root;
-            query.type = *root;
-            query.scope = RootScope{};
-          } else {
-            query.scope = DirectoryScope{std::get<core::Id>(value.dir)};
-          }
-          return browse(query, catalog, warnings, root_type);
-        } else if constexpr (std::is_same_v<R, LoadDirectoryRequest>) {
-          auto metadata = catalog.find_directory(value.id);
-          if (!metadata) return missing_target("Requested Directory not found");
-          if (metadata->metadata.kind != value.kind) return wrong_type();
-          Revision revision{};
-          auto loaded = repository.load_directory(value.kind, value.id, &revision);
-          if (auto* error = std::get_if<storage::StorageError>(&loaded))
-            return map_load_error(*error);
-          if (auto* error = std::get_if<io::FileError>(&loaded)) return map_load_error(*error);
-          return Annotated<core::Directory::Snapshot>{
-              std::get<core::Directory::Snapshot>(std::move(loaded)), warnings, revision};
-        } else if constexpr (std::is_same_v<R, LoadLogRequest> ||
-                             std::is_same_v<R, LoadDocumentRequest> ||
-                             std::is_same_v<R, LoadTodoRequest>) {
-          return prepare_load(value, catalog, repository)();
-        } else {
-          return ApplicationError{ErrorCategory::InvalidRequest,
-                                  ErrorReason::NotImplemented,
-                                  "Not an Access Operation",
-                                  {ErrorAction::Dismiss}};
-        }
-      },
-      request);
-}
-} // namespace
+template <class R>
+core::Result<AccessValue<R>, ApplicationError>
+dispatch(const R& value, const storage::MetadataCatalogView& catalog,
+         storage::NormalRepository& repository, const std::vector<ApplicationWarning>& warnings) {
 
-AccessOrchestrator::AccessOrchestrator(storage::MetadataCatalog& catalog,
-                                       storage::NormalRepository& repository,
-                                       storage::CatalogCoordinator& coordinator)
-    : catalog_(catalog), repository_(repository), coordinator_(coordinator) {}
-
-OperationResponse AccessOrchestrator::handle(const OperationRequest& request) const {
-  return prepare(request)();
-}
-
-std::function<OperationResponse()> AccessOrchestrator::prepare(OperationRequest request) const {
-  const auto state = coordinator_.read_state();
-  if (state.status != storage::CatalogStatus::Ready &&
-      state.status != storage::CatalogStatus::Inconsistent) {
-    return []() -> OperationResponse {
-      return ApplicationError{ErrorCategory::ApplicationUnavailable,
-                              ErrorReason::MetadataUnavailable,
-                              "Application metadata unavailable",
-                              {ErrorAction::Dismiss}};
-    };
+  if constexpr (std::is_same_v<R, QueryRecordsRequest>) {
+    return query_records(value.query, catalog, warnings);
+  } else if constexpr (std::is_same_v<R, ListDirectoriesRequest>) {
+    if (static_cast<unsigned>(value.kind) > 1) return invalid_query("Invalid Directory kind");
+    return Annotated<std::vector<core::DirectoryMetadata>>{list_directories(catalog, value.kind),
+                                                           warnings};
+  } else if constexpr (std::is_same_v<R, BrowseRequest>) {
+    RecordQuery query;
+    query.order = value.order;
+    std::optional<core::RecordType> root_type;
+    if (const auto* root = std::get_if<core::RecordType>(&value.dir)) {
+      root_type = *root;
+      query.type = *root;
+      query.scope = RootScope{};
+    } else {
+      query.scope = DirectoryScope{std::get<core::Id>(value.dir)};
+    }
+    return browse(query, catalog, warnings, root_type);
+  } else if constexpr (std::is_same_v<R, LoadDirectoryRequest>) {
+    auto metadata = catalog.find_directory(value.id);
+    if (!metadata) return missing_target("Requested Directory not found");
+    if (metadata->metadata.kind != value.kind) return wrong_type();
+    Revision revision{};
+    auto loaded = repository.load_directory(value.kind, value.id, &revision);
+    if (auto* error = std::get_if<storage::StorageError>(&loaded)) return map_load_error(*error);
+    if (auto* error = std::get_if<persistence::FileError>(&loaded)) return map_load_error(*error);
+    return Annotated<core::Directory::Snapshot>{
+        std::get<core::Directory::Snapshot>(std::move(loaded)), warnings, revision};
+  } else if constexpr (std::is_same_v<R, LoadLogRequest> ||
+                       std::is_same_v<R, LoadDocumentRequest> ||
+                       std::is_same_v<R, LoadTodoRequest>) {
+    return load_snapshot(value, catalog, repository);
+  } else {
+    return ApplicationError{ErrorCategory::InvalidRequest,
+                            ErrorReason::NotImplemented,
+                            "Not an Access Operation",
+                            {ErrorAction::Dismiss}};
   }
+}
+
+} // namespace
+core::Result<Annotated<std::vector<core::RecordMetadata>>, ApplicationError>
+access_record(const QueryRecordsRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
   std::vector<ApplicationWarning> warnings;
   if (state.status == storage::CatalogStatus::Inconsistent)
     warnings.push_back({WarningReason::CatalogInconsistent,
                         "Metadata may disagree with persisted Entries",
                         {ErrorAction::Dismiss}});
-  auto run = std::visit(
-      [&](const auto& value) -> std::function<OperationResponse()> {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, LoadLogRequest> || std::is_same_v<T, LoadDocumentRequest> ||
-                      std::is_same_v<T, LoadTodoRequest>)
-          return prepare_load(value, state.view, repository_);
-        else
-          return {};
-      },
-      request);
-  if (!run)
-    run = [request = std::move(request), view = state.view, warnings = std::move(warnings),
-           this]() { return dispatch(request, view, repository_, warnings); };
-  return run;
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<std::vector<core::DirectoryMetadata>>, ApplicationError>
+access_record(const ListDirectoriesRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<BrowseResult>, ApplicationError>
+access_record(const BrowseRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<core::Directory::Snapshot>, ApplicationError>
+access_record(const LoadDirectoryRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<core::Log::Snapshot>, ApplicationError>
+access_record(const LoadLogRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<core::Document::Snapshot>, ApplicationError>
+access_record(const LoadDocumentRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
+}
+core::Result<Annotated<core::Todo::Snapshot>, ApplicationError>
+access_record(const LoadTodoRequest& value, core::storage::NormalRepository& repository,
+              const core::storage::CatalogCoordinator::ReadState& state) {
+  if (state.status != storage::CatalogStatus::Ready &&
+      state.status != storage::CatalogStatus::Inconsistent)
+    return ApplicationError{ErrorCategory::ApplicationUnavailable,
+                            ErrorReason::MetadataUnavailable,
+                            "Application metadata unavailable",
+                            {ErrorAction::Dismiss}};
+  std::vector<ApplicationWarning> warnings;
+  if (state.status == storage::CatalogStatus::Inconsistent)
+    warnings.push_back({WarningReason::CatalogInconsistent,
+                        "Metadata may disagree with persisted Entries",
+                        {ErrorAction::Dismiss}});
+  return dispatch(value, state.view, repository, warnings);
 }
 } // namespace folio::application::internal

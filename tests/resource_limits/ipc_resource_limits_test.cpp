@@ -2,8 +2,8 @@
 #include <folio/ipc/message_transport.hpp>
 #include <folio/ipc/application_codec.hpp>
 #include <gtest/gtest.h>
-#include "operations/mutation_orchestrator.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "operations/write_instructions.hpp"
+#include "operations/access_instructions.hpp"
 
 namespace {
 namespace ipc = folio::application::internal;
@@ -58,12 +58,12 @@ TEST(IpcResourceLimits, OwnershipAcquisitionIsIndependentOfOversizedLoad) {
   core::Document record{"Oversized", std::string(ipc::max_application_bytes, 'x'), time};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_document(
       record.snapshot(), coordinator.document_creation_callback(), coordinator.creation_check())));
-  ipc::TestMutationOrchestrator mutations(catalog, repository, coordinator);
+  ipc::TestMutationInstructions mutations(catalog, repository, coordinator);
   auto first = std::make_shared<ipc::ConnectionSession>();
   auto second = std::make_shared<ipc::ConnectionSession>();
   auto acquired = mutations.handle(ipc::AcquireEditRequest{record.id()}, first);
   ASSERT_TRUE(std::holds_alternative<std::monostate>(acquired));
-  auto loaded = ipc::TestAccessOrchestrator{catalog, repository, coordinator}.handle(
+  auto loaded = ipc::TestAccessInstructions{catalog, repository, coordinator}.handle(
       ipc::LoadDocumentRequest{record.id()});
   ASSERT_TRUE(std::holds_alternative<app::Annotated<core::Document::Snapshot>>(loaded));
   EXPECT_TRUE(std::holds_alternative<ipc::IpcError>(ipc::codec::encode(loaded)));

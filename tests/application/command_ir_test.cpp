@@ -661,11 +661,11 @@ concept HasUncheckedRefresh =
     requires(T& maintenance, folio::core::storage::CatalogCoordinator& coordinator) {
       maintenance.refresh(coordinator, app::RefreshScope{});
     };
-static_assert(!HasUncheckedHandle<runtime::AccessOrchestrator>);
-static_assert(!HasUncheckedMutation<runtime::MutationOrchestrator>);
+static_assert(!HasUncheckedHandle<runtime::EditLocks>);
+static_assert(!HasUncheckedMutation<runtime::EditLocks>);
 static_assert(!HasUncheckedAdmission<runtime::RequestCoordinator>);
 static_assert(!HasUncheckedContract<runtime::InstructionContracts>);
-static_assert(!HasUncheckedRefresh<runtime::CatalogMaintenance>);
+
 } // namespace
 
 TEST(CommandIrTest, RecoveryErrorsAndLoopStateCannotEscapeTheirRegions) {

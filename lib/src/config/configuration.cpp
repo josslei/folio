@@ -1,3 +1,4 @@
+#include <folio/persistence/persistence.hpp>
 #include <folio/config/configuration.hpp>
 #include <folio/io/filesystem.hpp>
 #include <folio/io/path.hpp>
@@ -201,13 +202,16 @@ parse_configuration(std::string_view text, const ApplicationPaths& application,
           "performance.access_workers must be a positive integer representable as a worker count");
     auto* tui = table["tui"].as_table();
     if (table["tui"] && !tui) return invalid_value("tui must be a table");
-    if (tui) for (const auto& [key, value] : *tui)
-      if (key != "theme") return invalid_value("Unknown tui setting: " + std::string(key.str()));
+    if (tui)
+      for (const auto& [key, value] : *tui)
+        if (key != "theme") return invalid_value("Unknown tui setting: " + std::string(key.str()));
     const auto* theme = tui ? tui->get("theme") : nullptr;
     if (!theme && defaults) theme = (*defaults)["tui"]["theme"].node();
     auto theme_id = theme ? theme->value<std::string>() : std::nullopt;
-    if (!theme_id || theme_id->empty()) return invalid_value("tui.theme must be a nonempty Theme ID string");
-    EffectiveConfig config{{{}, {}, application}, *log_level, *theme_id, static_cast<std::size_t>(*count)};
+    if (!theme_id || theme_id->empty())
+      return invalid_value("tui.theme must be a nonempty Theme ID string");
+    EffectiveConfig config{
+        {{}, {}, application}, *log_level, *theme_id, static_cast<std::size_t>(*count)};
     auto* ipc = table["ipc"].as_table();
     if (table["ipc"] && !ipc) return invalid_value("ipc must be a table");
     if (ipc) {
@@ -337,13 +341,13 @@ load_configuration(const ApplicationPaths& application, const fs::path& file) {
   if (missing) {
     auto defaults = configuration_defaults(application);
     if (auto* error = std::get_if<ConfigurationError>(&defaults)) return *error;
-    auto created = io::create_directories_durable(file.parent_path());
-    if (auto* error = std::get_if<io::FileError>(&created))
+    auto created = persistence::create_directories_durable(file.parent_path());
+    if (auto* error = std::get_if<persistence::FileError>(&created))
       return ConfigurationError{ConfigurationErrorCode::IoError, file, error->message,
                                 error->system_error, error->replacement_completed};
     for (int attempt = 0;; ++attempt) {
-      auto result = io::create_file_atomic(file, factory_template);
-      auto* error = std::get_if<io::FileError>(&result);
+      auto result = persistence::create_file_atomic(file, factory_template);
+      auto* error = std::get_if<persistence::FileError>(&result);
       if (!error) break;
       if (!error->replacement_completed && error->system_error == std::errc::file_exists)
         return load_configuration(application, file);

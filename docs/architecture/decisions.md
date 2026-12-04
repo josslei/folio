@@ -239,3 +239,475 @@ Status distinguishes implemented contracts from agreed future direction. This re
   generalized compound Recovery, advanced conflict resolution and broader future
   instruction inventory. In-flight Catalog failure boundaries for parallel writers
   remain a later design gate.
+
+## D22 — Contract-driven Recovery and Reliability Contract Model
+
+- **Status:** Agreed conceptual/formal foundation, 2026-11-28. NR-Core is in
+  conceptual design; implementation has not started and final scope is open.
+- **Decision:** Treat the [Recovery System](recovery/README.md) as a major Folio-wide
+  system, modeled as $\mathcal M=(\mathcal C,\mathcal S,\mathcal T,\mathcal E)$,
+  with Contracts first. Recovery maintains applicable responsibilities under
+  abnormal conditions; structural validity alone is insufficient, and neither
+  rollback nor forward completion is universal.
+- **Formal foundation:** The [Reliability Contract Model](recovery/reliability-contracts.md)
+  owns $O=(P,C_{\mathrm{act}},G)$, prefix-based activation, history Guarantees,
+  independently reusable Assumptions and their Extensions, conjunctive many-to-many
+  Assignment, applicability and satisfaction. RC organization does not impose
+  common Assumptions. RCs are API semantics, not Recovery-only properties.
+  D24 extends the initial parameterless foundation: Assignment/applicability now
+  refer to individually identifiable instantiated specifications. The original
+  formulas remain valid for instantiated or singleton-domain specifications,
+  not as the exclusive form of every declaration.
+- **Motivation:** Derive necessary mechanisms from responsibilities and evidence,
+  rather than predetermine a failure taxonomy, journal or storage-state partition.
+- **Consequences:** Backend guarantees cannot depend on optional Frontend recovery;
+  participant information can differ and obligations can overlap. Command,
+  acceptance commitment and runtime Process remain distinct. Existing disconnect,
+  draining, persistence, evidence, privacy and draft requirements retain their scope.
+  Verification evidence is not universal proof of implementation satisfaction.
+- **Reconciliation of prior proposals:** Universal complete planning, separate
+  Normal/Vault journals and shared transaction IDs are subject to reconsideration.
+  Retain two-sided durable preparation for cross-Normal/Vault work provisionally,
+  including its interruption/reconciliation rationale. It is not a finalized RC;
+  necessity, applicability and precise semantics require subsequent review. See
+  [Persistence](../contracts/storage.md#planned-transactions). Existing encrypted
+  recovery and non-Cache durability constraints remain.
+- **Not required:** A runtime RC interpreter, Contract Graph, general participant
+  observation model, general transaction framework or speculative Vault abstractions.
+- **Open/Deferred:** [Concrete RCs and remaining design questions](recovery/README.md#unresolved-design-questions),
+  including durable Acceptance across Backend crashes, Composition, non-conjunctive
+  Assumptions, history/liveness, Correctness/Fault/Evidence, recoverability, policy,
+  architecture/persistence, further tooling and final NR-Core scope. D23 selects
+  the initial structured specification representation.
+  Examples do not establish normative guarantees. D13/D14 retain their planned
+  official-Frontend draft/security scope; they are not requirements for every client.
+
+## D23 — Concrete Reliability Contract specification representation
+
+- **Status:** Selected specification conventions and Recovery principles; concrete
+  drafts require designer review. No NR-Core implementation authorization.
+- **Decision:** [YAML Catalog](recovery/catalog/README.md) owns concrete RC and
+  Assumption predicates, with semantic hierarchical symbolic IDs, recursive
+  natural-language predicate objects and independent conjunctive Assumption lists.
+  This initial bare-ID representation is parameterless; D24 supersedes any
+  implication that bare IDs exhaust Assignment syntax. Parameterized YAML syntax
+  remains pending, with no automatic reinterpretation of existing entries.
+  Markdown owns conceptual rationale and unresolved questions. No duplicate
+  authoritative concrete representation or separate relationship index.
+- **Model retained:** Obligation 3-tuple, prefix activation, history Guarantees,
+  external Assumption Assignment and universal satisfaction remain unchanged.
+  Participant roles/status/evidence are specification metadata, not new modules
+  or mathematical objects.
+- **Recovery direction:** Preserve information and operation intent according to
+  their concrete responsibilities; completion is owed after operation-specific
+  durable activation, not universally at Accepted. Weak Replacement preservation
+  permits an admissible old OR replacement state, without general previous-version
+  retention, and cannot discharge stronger completion. Recovery interruption and
+  overlapping participant duties remain within history semantics.
+- **Implementation freedom:** No universal journal, plan, receipt, replay,
+  transaction engine, RC interpreter, native sandbox or Editor checkpoint mechanism.
+- **Open:** [Concrete decisions](recovery/catalog-review.md), especially fault and
+  progress boundaries, Move/Save activation/discharge, Create/Directory recovery,
+  draft establishment/discharge, lifecycle and real-data compatibility. New YAML
+  drafts do not weaken current contracts or finalize these missing semantics.
+
+## D24 — Parameterized Reliability Contract specifications
+
+- **Status:** Designer-selected model revision, 2026-11-29; documentation only.
+- **Problem:** One whole-History Assumption could exempt unrelated responsibility
+  instances when its condition failed for only one Record or operation.
+- **Decision:** The [model](recovery/reliability-contracts.md) defines independent
+  admissible Parameter Spaces, Obligation families $O(x)$ and Assumption families
+  $a(x)$. Universal satisfaction quantifies over instances outside each instance's
+  applicability implication. Assignment maps identifiable declared instances to
+  instantiated History Predicates; ordinary function application supplies bindings.
+- **Preserved:** Instantiated 3-tuple, prefix-only Activation, State positions,
+  complete-History Guarantees/Assumptions, Extensions as subsets of History Space,
+  conjunctive Assignment, RC organization, refinement and universal satisfaction.
+  Parameterless specifications use a singleton domain, recovering the old model.
+- **Clarification:** Equal responsibility tuples do not merge distinct declared
+  specifications or their Assignments. Parameters are semantic, not runtime IDs;
+  there is no universal parameter domain, extraction mapping or new tuple field.
+- **Supersedes:** Parameterless-only reading of D22's original declarations and
+  D23's bare-ID Assignment representation. Their other decisions remain valid.
+- **Deferred:** Concrete domains/predicates/applications, YAML parameter syntax,
+  remaining [Catalog questions](recovery/catalog-review.md), Fault/Evidence and
+  history/liveness details. No Catalog migration, new tooling, Recovery architecture
+  or NR-Core implementation is authorized by this revision.
+
+## D25 — Parameterized Assumptions and initial Fault Coverage
+
+- **Status:** Designer-selected specification consolidation, 2026-11-30; no
+  Recovery architecture or implementation authorization.
+- **Decision:** The [nine Assumption declarations](recovery/catalog/assumptions.yaml)
+  use `parameter_space.name` and normative `parameter_space.domain`, separately
+  from the predicate-valued `definition`. Their definitions and responsibility
+  boundaries are established; application-specific scopes and assignments remain
+  subject to concrete design. Existing IDs are retained; Eventual External Resource
+  Availability is added. No global parameter registry is required.
+- **Model authority:** D24's parameterized model is the sole normative model;
+  original definitions remain instantiated/singleton special cases or history.
+  This supersedes D24's deferral of Assumption declaration syntax and definitions,
+  while Obligation parameter/application syntax remains open.
+- **Coverage:** The [initial target policy](recovery/README.md#initial-fault-coverage)
+  covers applicable preservation through process/OS failure, power loss subject
+  to storage semantics, disconnect, response loss, resource unavailability and
+  repeated interruption. No general physical-disaster redundancy or unconditional
+  liveness under indefinite external interruption is required. This is target
+  responsibility, not a claim of current implementation satisfaction.
+- **Assignment:** External liveness conditions must not remove independent safety
+  or preservation. Split Obligations where applicability actually differs, without
+  a mandatory decomposition. Folio defects, scheduling failures and business
+  conflicts are not external-resource exclusions.
+- **Transition:** Former bare-ID references to parameterized declarations are
+  explicitly retained as pending declaration references, not valid instantiated
+  assignments. Existing Guarantees and incorporated supported-use limits retain
+  their strength; no default parameter or all-instance application is implied.
+- **Open:** [Concrete RC decisions](recovery/catalog-review.md), particularly
+  Move/Save/Create activation, completion/discharge, changed prerequisites,
+  reconciliation/service readiness and Frontend protection; concrete application
+  validation, storage failure domains/intervals and liveness strength. No new
+  formal Fault Model, Recovery mechanism or permanent tooling is selected.
+
+## D26 — Authoritative Recovery responsibilities
+
+- **Status:** Designer-reviewed Group B consolidation, 2026-11-30. Future
+  requirements; no Recovery architecture or implementation authorization.
+- **Decision:** [Concrete YAML](recovery/catalog/review.yaml) owns operation-scoped
+  Move preparation/preservation/completion, Save preparation/replacement retention/
+  completion, Create preparation/preservation/completion/identity integrity,
+  Directory creation context preservation/logical-completion integrity, and shared
+  discharge and authoritative authorization/conflict integrity. Existing
+  weak Replacement Preservation supplies Save safety without duplication.
+- **Selected boundaries:** Move context is protected from durable establishment,
+  before placement changes; completion resolves Source as well as Destination.
+  Save protects actual replacement information; payload persistence can establish
+  responsibility without a preceding plan. Create binds fulfillment to its
+  determined identity without unintended additional Records. Separate submissions
+  acquire no general deduplication or exactly-once guarantee.
+- **Discharge:** Valid operation-specific abandonment, explicitly authorized
+  supersession or another established contractual condition is required. External
+  liveness failure, missing evidence and interruption do not themselves discharge.
+  Applicability failure is not a discharge fact. Independent preservation,
+  authoritative integrity and truthful outcomes remain constrained.
+- **External boundary:** No automatic-completion requirement despite relevant
+  uncoordinated external prerequisite invalidation; no destructive conflict
+  permission or false success follows. Existing coordinated-access semantics
+  are not extended across downtime. An operation-specific Assumption remains
+  candidate pending application review, alongside the nine established declarations.
+- **Representation:** RC-level operation domains are shorthand for the illustrated
+  Obligation domains, not mandatory common RC parameterization. Application
+  directions are recorded, while nonempty bindings stay explicitly pending.
+  Existing API success semantics remain; authoritative completion, derived-state
+  consistency and confirmation are distinct.
+- **Consolidates:** Earlier Move/Save incomplete directions are now approved future
+  specifications with concrete binding work remaining. Generic incomplete context
+  drafts do not duplicate their normative ownership. Existing symbolic IDs are
+  preserved where responsibilities are refined.
+- **Open:** [Specific residual questions](recovery/catalog-review.md): application
+  syntax/scopes, external-invalidation candidate, permitted abandonment/supersession
+  workflows and exact Directory activation/completion. Group C reconciliation and
+  service semantics, Group D Frontend preservation, NR-Lifecycle and Recovery
+  implementation remain subsequent work.
+
+## D27 — Reconciliation and Service responsibilities
+
+- **Status:** Designer-approved Group C specification consolidation, 2026-11-30;
+  future Recovery requirements, not implementation acceptance.
+- **C-I:** Permit scoped restrictions with established correctness and isolation,
+  including indirect dependencies. Initial implementation may conservatively
+  restrict globally. Existing global Catalog Inconsistent restrictions remain.
+- **C-II:** Evidence-based outcome classification and uncertainty interpretation;
+  no universal historical outcome lookup. Backend and Requesting Frontend each
+  owe their own duties. MutationId, missing confirmation and current equivalence
+  do not prove historical execution or authorize replay.
+- **C-III:** Conditional eventual removal of a Recovery-induced restriction when
+  its justification is resolved and removal prerequisites remain satisfied, under
+  applicable external conditions. Activation remains prefix-only; persistence
+  of prerequisites belongs to the Guarantee. Other justified restrictions remain.
+- **Consolidation:** [YAML](recovery/catalog/review.yaml) adds recognition of actual
+  durable responsibilities, evidence integrity, non-abandonment, blocked handling,
+  derived readiness/resolution independence, admission, restoration, outcome and
+  intervention duties. Existing Catalog projection/publication, Frontend retry,
+  outcome and Group B continuation/discharge guarantees are reused without duplication
+  or weakening. Conservative containment does not depend on retrieving evidence.
+- **Boundaries:** Integrity, resolution, projection consistency and outcome knowledge
+  differ. Structural validity cannot authorize destructive resolution; successful
+  Refresh cannot alone resolve outstanding responsibilities. Service admission is
+  distinct from runtime IPC Acceptance. No scheduler, global Recovery phases,
+  readiness enumeration, receipt service or intervention interface is selected.
+- **Pending:** Individual nonempty Assumption applications, final binding syntax,
+  workflow-specific stronger historical evidence and additional authorization,
+  Group D Frontend preservation, Directory/lifecycle/compatibility specifics and
+  history/liveness verification. The model, nine Assumptions, Fault Coverage and
+  Group B candidate remain unchanged. Architecture and implementation remain separate.
+
+## D28 — Frontend Preservation responsibilities
+
+- **Status:** Designer-approved Group D specification consolidation, 2026-11-30;
+  approved future requirements, not implementation satisfaction.
+- **D-I:** Ordinary editing may have an unprotected window. Meaningful checkpoint
+  progress must not indefinitely neglect pending or quiescent information under
+  applicable conditions. No numerical loss bound, timing or edit-count setting.
+- **D-II:** Official draft-preserving Save, content Create and recovered-content
+  Apply must protect the exact submission and necessary reconciliation context
+  before any transmission to Backend. Failure withholds transmission; optional
+  labeling cannot bypass the gate. Ordinary protocol clients do not inherit these
+  additional preservation duties. Backend contracts remain independent.
+- **D-III:** Sufficient evidence of required authoritative protection may discharge
+  the corresponding information responsibility without proving historical execution.
+  Content equality alone is insufficient. Create requires appropriate identity /
+  creation-instance association. Later edits and independent responsibilities remain.
+- **D-IV:** Actual outstanding durable drafts must eventually become accessible for
+  authorized retrieval/restoration under applicable external conditions, including
+  undiscovered drafts. Restore does not authorize Apply. Legitimate protected
+  supersession is allowed; age alone never abandons unresolved protected information.
+- **Consolidation:** [Catalog](recovery/catalog/README.md#group-d-consolidation)
+  refines existing draft, submission and discharge IDs and separates establishment,
+  retention, status, release and restoration applicability. No universal transfer,
+  historical lookup, permanent Undo History or duplicate physical-copy requirement.
+  Current Viewer/navigation/session preservation does not implement durable drafts.
+- **Reference:** [Vim behavior](../development/plans/application.md#draft-preservation-behavior-reference)
+  is non-normative future Editor/NR-Draft inspiration, not a compatibility target.
+- **Pending:** Concrete evidence, workflow authorization/context and parameter
+  applications; final binding representation and Catalog semantic consolidation
+  follow. A–D responsibility directions are complete; Directory, lifecycle,
+  compatibility/migration and history/liveness refinements remain. No Editor,
+  persistence format, Recovery architecture or implementation is selected.
+
+## D29 — Catalog parameter and application representation
+
+- **Status:** Designer-approved E-I, E-II and E-III, consolidated 2026-12-01;
+  specification engineering, not implementation acceptance.
+- **E-I:** Individual parameterized declarations use `name`, locally bound `symbol`
+  and normative `domain`. Parameterless declarations omit `parameter_space` and
+  retain singleton-domain semantics. No runtime type registry or parameter IDs.
+- **E-II:** Uniform Assumption Application objects contain `assumption` and a
+  semantic `argument` for parameterized declarations; parameterless applications
+  omit the argument. Empty Assignment remains explicit. Distinct arguments can
+  apply the same declaration more than once, conjunctively.
+- **E-III:** Parameter Spaces belong only to individual Assumptions/Obligations.
+  Group B RC shorthand is expanded; no inheritance, shared RC parameters or
+  common Applicability Domain follows from organization.
+- **Migration:** [Catalog conventions](recovery/catalog/README.md) distinguish
+  resolved applications from explicitly pending proposals. Six ordinary/post-
+  interruption liveness pairs bind each actual interruption independently, avoiding
+  undefined resumption arguments and any restart requirement for normal execution.
+  The ordinary case retains its original outcome as an alternative to actual
+  interruption activating the paired duty; interruption never discharges the underlying
+  responsibility. This covers forced and orderly interruption without requiring
+  Runtime Survival. Existing IDs, statuses, implementation evidence and responsibility
+  strength are retained; new counterpart IDs express required interruption coverage.
+- **Residual blocker:** The [external-invalidation candidate](#d30--external-invalidation-and-catalog-closure)
+  remains unassigned and unapproved. Six Move/Save/Create completion declarations
+  retain explicit pending proposals; their approved policy is not silently replaced
+  by an unconditional completion claim or an adopted exclusion. This prevents full
+  closure of those Assignments and the complete normative NR-Core foundation.
+- **Limits:** Groups A–D responsibility decisions and the mathematical model remain
+  in force. Workflow evidence/context, Directory boundaries and deferred lifecycle,
+  compatibility and verification topics retain their gates. No Recovery architecture,
+  persistence mechanism, scheduling or implementation is selected.
+
+## D30 — External invalidation and Catalog closure
+
+- **Status:** Designer-approved final general Catalog closure, 2026-12-01;
+  specification acceptance, not implementation satisfaction.
+- **Decision:** Establish `assumption.external-interaction.operation.completion-prerequisites`
+  as **No External Invalidation of Completion Prerequisites**, with local x over
+  OperationCompletionContext. All ten Assumptions are now established. Bind this
+  declaration to ordinary and `.after-interruption` Move/Save/Create completion only;
+  remove their six pending records. D29's residual blocker is resolved.
+- **Policy A:** No externally caused invalidation of necessary authorization or
+  authoritative prerequisites while the operation's durable completion responsibility
+  is outstanding. Later restoration does not make the complete-history Assumption
+  true again. The stronger Eventual Prerequisite Stability completion policy is not
+  selected. Assumption failure never discharges or erases actual responsibilities;
+  independently applicable non-abandonment requires available authorized progress.
+- **Distinct boundaries:** Coordinated Authoritative Storage Access continues to
+  exclude external writers bypassing the applicable coordination boundary as misuse.
+  Otherwise permitted out-of-session changes need not be misuse but can invalidate
+  operation-specific prerequisites. No all-downtime coordination interval or universal
+  external-editing prohibition is added. Folio-managed API operations, internal
+  admission/concurrency defects, unrelated changes and interruption alone are not
+  external prerequisite invalidation; the interval ends at responsibility resolution.
+- **Continuity:** Focused review of the six ordinary/post-interruption liveness pairs
+  found no substantive contradiction. Normal histories require no restart; each
+  actual relevant interruption has an explicit parameter and repeated interruption
+  retains continuation under the unchanged stable-resumption condition. Preservation
+  and safety assignments are unchanged; Runtime Survival remains limited to ordinary
+  unprotected checkpoint establishment and excludes no Folio-owned defects.
+- **Readiness and gates:** The Catalog is sufficiently established as the normative
+  specification foundation for Recovery System Architecture. Operation authorization/
+  continuation evidence and Directory boundaries remain relevant NR-Core delivery
+  gates; Frontend protection evidence, Create association and abandonment/supersession
+  remain workflow-specific gates. Deferred lifecycle, compatibility, Vault/Git and
+  detailed verification scope is unchanged. No architecture or implementation work
+  begins with this closure.
+
+
+## D31 — Backend Recovery R1 and Journal abstraction
+
+- **Status:** Designer-approved architectural direction, 2026-12-01; documentation
+  consolidation, not implementation or RC satisfaction evidence.
+- **Owners:** [Backend R1](recovery/backend.md), [Journal](recovery/journal.md), and
+  [remaining design work](../development/plans/recovery.md#remaining-r1-design-work).
+  The RC Catalog remains normative; its declarations and mathematical model are unchanged.
+- **Model A:** Independent infrastructure enforces its own contracts; business
+  modules compose capabilities and own business validation, authorization, payload
+  codecs, continuation and discharge. Reusable capabilities remain distinct from
+  orchestration. No universal tokens, Recovery Unit, PreparedOperation, persistent
+  execution plan, centralized business state machine or separate Validation System.
+- **Compatibility:** Durable responsibility is independent of authoritative change
+  status, failure cause, evidence and Process result. Preserve fatal handling and
+  known effects. RAII manages runtime resources; durable resolution is explicit
+  and reportable. Public result/protocol implications remain later design work.
+- **Journal:** Handle-based persistent information infrastructure, with independent
+  Ticket identity, dispatch_key, Journal format version and opaque business payload.
+  Append-only ordered Ticket History and Open → Closed lifecycle are approved;
+  business-authorized durable closure establishes reclamation eligibility. Runtime
+  interruption or handle destruction does not close a Ticket. No Event Sourcing,
+  full data copies, universal progress format or concrete schema/API is mandated.
+- **Boundaries:** Discovery/dispatch orchestration is outside Journal; no named
+  coordinator or scheduling placement is selected. Reclamation/compaction is planned
+  maintenance, not an implicitly expensive ordinary operation. Diagnostic logs
+  remain separate and non-authoritative, without payload copying or a logging
+  prerequisite for reclamation. Future planned continuation is supported as an
+  extensibility direction, without Batch workflow or Vault representation design.
+- **Deferred:** Interface and Persistence Protocol, storage/evidence/integrity and
+  completeness, maintenance, orchestration and Execution/lifecycle integration.
+  Frontend architecture remains separate. Earlier concrete interfaces and journal/
+  complete-plan proposals are historical inputs, not promoted by this decision.
+
+### D31 follow-up — standalone Journal foundation
+
+The reviewed consolidation identifies the Backend Recovery System itself as
+infrastructure, with Journal as one constituent capability and Ticket management
+inside Journal. Logical discovery/dispatch/continuation/service-safety responsibilities
+remain unplaced. Model A and business ownership are unchanged.
+Future Execution integration should reuse typed Results, required-success handling,
+block propagation, scoped resources and fatal boundaries, avoiding repetitive manual
+business IR propagation while retaining inspectable outcomes. Normal/Recovery paths
+reuse business capabilities; no IR integration or universal execution abstraction
+is implemented. Execution is not the sole consumer of Recovery capabilities.
+
+The authorized standalone implementation selects the native Handle API, immutable
+per-Ticket Event files, explicit whole-Ticket retirement/reclamation, bounded access
+and an exclusive root lease. [Implementation design](recovery/journal-implementation.md)
+owns concrete details and platform limits;
+[I/O investigation](../development/reports/journal-io-investigation.md) retains open
+coordination questions. These selections do not modify RCs, establish business
+Recovery satisfaction, or implement automatic dispatch/lifecycle integration.
+
+
+## D32 — I/O capabilities and Recovery-owned persistence
+
+- **Status:** Designer-approved boundary, implemented 2026-12-02.
+- **Owners:** [I/O](../contracts/io.md), [shared persistence](recovery/persistence.md),
+  [Backend Recovery](recovery/backend.md) and the [Recovery plan](../development/plans/recovery.md).
+- **Decision:** Shared I/O abstracts OS/filesystem capabilities and runtime native
+  resources. Basic atomic/staging/durability protocols and their evidence belong
+  to Recovery, independently of Journal. Actual cross-role reuse places them under
+  `lib/recovery`; Journal remains Backend-private. Raw handle synchronization and
+  namespace operations stay I/O. Safe path-based persistence barriers compose them.
+- **Dependencies:** Consumers may use I/O directly; shared Recovery → I/O;
+  Backend Journal → shared Recovery/I/O. Neither foundational path requires Tickets.
+  No separate Persistence System, RecoveryInfrastructureSystem or universal manager.
+- **Preservation:** Existing protocols, temporary refusal/cleanup policy, evidence,
+  role boundaries, file formats, D31 and the normative RC Catalog/model remain in
+  force. No general Entry repair, business Journal/IR/lifecycle integration or new
+  platform durability claim is introduced.
+- **Follow-up:** Journal Storage Redesign evaluates whole storage organization,
+  metadata overhead, persistence/integrity/reconciliation, bounds and maintenance.
+  Repeated full-history validation/sync is one symptom, not an isolated optimization
+  target. No replacement storage representation is selected. RequestCoordinator::Ticket
+  terminology remains a separate TODO.
+
+
+## D33 — Single-file Journal storage
+
+**Status:** approved direction; implemented by REC-STORAGE-01.
+
+Replace provisional directory-per-Ticket/file-per-Event storage with one UUID-named
+append-only Ticket file: versioned Ticket header, sequential integrity-checked
+self-delimiting Frames, direct lookup, whole-file reclamation, no persistent global
+index or compaction engine. D31 logical semantics and D32 dependency boundaries
+remain unchanged. [Implementation design](recovery/journal-implementation.md) owns
+concrete encoding, bounds, storage assumptions, evidence and platform limitations.
+
+Open reuses Recovery atomic no-overwrite publication under the existing root lease.
+Append/Close directly append one Frame then synchronize; complete visible bytes
+alone are not confirmed durable. Shared runtime metadata avoids repeated history
+processing and is invalidated by uncertain/fatal persistence and reclamation.
+Initial/invalidated access validates the bounded prefix and confirms durability.
+Only a recognizable short final Frame may be truncated under the documented stable
+durable-prefix assumptions; corruption and ambiguous information remain protected.
+Incomplete Events have no logical effect. Unlink plus namespace synchronization
+reclaims a durably Closed whole file without a retirement namespace.
+
+The unintegrated pre-release old format is recognized and rejected without
+conversion/deletion. No business Recovery, execution/lifecycle integration,
+scheduling, storage engine or business RC satisfaction is established.
+
+## D34 — Neutral Persistence and Backend Recovery execution
+
+**Status:** approved direction; implemented capability boundaries. Supersedes only
+D32's assignment of generic persistence protocols to Recovery. D31 logical Journal
+semantics, D33 storage, D32 I/O/protocol separation and the normative RC Catalog/model
+remain unchanged. This does not establish business-specific RC satisfaction.
+
+Generic atomic publication/replacement, staging, conservative pending-artifact
+refusal, durability sequencing and protocol errors/evidence belong to neutral shared
+`folio::persistence`, in `lib/include/folio/persistence/` and `lib/src/persistence/`.
+Consumers migrate directly; no forwarding Recovery APIs remain. Persistence depends
+on shared I/O/Core, never Journal, Command IR or a Backend instance. There is no
+Persistence runtime or general Native Operation Layer. Journal remains Backend-private
+Recovery infrastructure and owns its Ticket semantics.
+
+One explicitly lifecycle-owned `recovery::RecoverySystem` provides Journal access.
+Backend Bootstrap provisions it after RepositoryOwnership and before admission;
+Finish drains execution, releases Process handles and finalizes Recovery before
+releasing Backend ownership. No lazy construction or durable destructor actions.
+Windows activation is blocked by missing Journal directory durability; existing
+Windows service paths continue, while Journal instructions report unavailability.
+[Backend architecture](recovery/backend.md#runtime-instance-and-provisioning) owns
+roots, acquisition failure and handle/finalization details.
+
+The existing Command interpreter executes trusted Journal instructions; native
+Journal stays IR-independent. Process-local copyable references share a move-only
+Ticket. Required-success convenience reuses typed Results/block propagation;
+explicit outcomes remain inspectable. Journal observations are separately retained
+through ordinary/fatal completion, never business authoritative effects or IPC.
+No business workflow, automatic dispatch, registry or scheduler is introduced.
+
+Future business recovery should expose justified granular native capabilities and
+compose ordering/protection in Composite Commands. Capability owners retain their
+invariants; neither mechanical decomposition nor universal preparation/execution
+phases are selected. The Recovery plan includes a Repository architecture review
+gate after relevant business integration, without authorizing restructuring now.
+
+## D35 — Backend architecture consolidation
+
+**Status:** approved; implemented after the Repository/Orchestrator review.
+Supersedes earlier assignments of general dispatch and Edit Lock ownership to
+AccessOrchestrator/MutationOrchestrator. Preserves D31–D34 and normative RCs/model.
+
+Retain NormalRepository as the native authoritative Normal-storage boundary,
+including layout/locator, identity/compatibility, encoding/Revision, persistence,
+scan and publication/continuation invariants. No universal Vault Repository is chosen.
+Dissolve general Access/Mutation Orchestrators: Composite Commands own business
+ordering; typed trusted instruction implementations own application enforcement,
+Snapshot construction and result adaptation. Operation-specific Recovery protection
+remains outside Repository. No replacement general Native Operation Layer.
+
+BackendContext explicitly owns EditLocks, separating weak Session editing
+authorization from Process Reservations. Retain CatalogCoordinator's synchronized
+publication, readiness, callbacks and finalization. Retain CatalogMaintenance with
+native implementation alongside Catalog infrastructure; application maintenance
+adaptation stays with typed Instructions. Preserve the single managed publication
+path and existing normal/Recovery evidence and protection semantics.
+
+REC-REPOSITORY-01 is resolved by this retention and boundary consolidation.
+[Implementation and lifecycle](backend-consolidation.md) record concrete APIs and
+migration. Remaining development is Backend Directory Recovery, Recovery/maintenance
+consolidation and Backend-specific RC verification; Frontend implementation is outside
+current scope. Existing naming cleanups and platform verification limits remain.

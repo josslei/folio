@@ -169,9 +169,9 @@ container library or worker machinery through the public Application API.
 The [Backend module boundaries](../../architecture/system.md#backend-module-responsibilities)
 separate business semantics from runtime execution policy:
 
-- `operations/` retains AccessOrchestrator and MutationOrchestrator. They define
-  prerequisites, business sequencing and results; MutationOrchestrator retains
-  editing ownership rules. They do not own worker pools or scheduling policy.
+- `operations/` owns Composite business Commands and typed access/mutation
+  Instructions. Instructions enforce prerequisites and adapt results; Backend-owned
+  EditLocks owns Session editing authorization. Neither owns execution scheduling.
 - `execution/` contains RequestCoordinator and any justified private worker support.
   It owns scheduling, conflict reservations, capacity and completion accounting.
   Moving RequestCoordinator here is implemented without changing execution behavior.
@@ -190,11 +190,11 @@ and authoritative Loads, plus one temporary Mutation stream. These are initial
 execution policies, not permanent business modules. The request coordination thread must not do
 filesystem work or long query evaluation. ExecutionPool provides private worker support: one shared Access pool (default 4 workers, positive worker count) and one temporary Mutation writer.
 
-Coordination reserves access before dispatch. AccessOrchestrator on the Access
+Coordination reserves access before dispatch. typed access Instructions on the Access
 worker then captures a consistent view for a query or resolves the current locator
 for a Load; both preparation and execution run on that same worker. Shared Catalog publication, Coordinator
 status and editing ownership require explicit synchronization before concurrent
-dispatch. Existing orchestrator methods must not simply be called concurrently.
+dispatch. Native capability and publication contracts must be reviewed before enabling parallel writers.
 Business validation stays in operation handling; scheduling requirements and
 reservations must not become a second implementation of those rules.
 

@@ -1,11 +1,12 @@
 #pragma once
+#include <folio/persistence/persistence.hpp>
 
 #include "storage/normal_repository.hpp"
 
 namespace folio::testing {
 // A diagnostic view for assertions; the production result retains its original type.
 struct ErrorCode {
-  std::variant<core::storage::StorageErrorCode, io::FileErrorCode> value;
+  std::variant<core::storage::StorageErrorCode, persistence::FileErrorCode> value;
   template <class Code> bool operator==(Code code) const {
     const auto* actual = std::get_if<Code>(&value);
     return actual && *actual == code;

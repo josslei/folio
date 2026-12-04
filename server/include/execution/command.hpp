@@ -1,6 +1,8 @@
 #pragma once
 
 #include "execution/resource.hpp"
+#include "storage/normal_repository.hpp"
+#include "recovery/journal.hpp"
 #include "ipc/connection_session.hpp"
 #include <folio/core/ownership.hpp>
 #include <folio/ipc/application_protocol.hpp>
@@ -8,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -62,23 +65,102 @@ using PersistedMutation = std::variant<CreateLogRequest, CreateDocumentRequest, 
 struct PersistMutation {
   PersistedMutation mutation;
 };
-struct RelocateRecord {
+struct PublishRecordDestination {
   core::Id id;
   core::RecordType type;
   std::optional<core::Id> source;
   std::optional<core::Id> destination;
   core::TimestampContext modified;
   Revision inspected_revision;
+  std::optional<std::string> protection_ticket;
 };
-using Command =
-    std::variant<BrowseRequest, QueryRecordsRequest, ListDirectoriesRequest, LoadLogRequest,
-                 LoadDocumentRequest, LoadTodoRequest, LoadDirectoryRequest, CreateLogRequest,
-                 CreateDocumentRequest, CreateTodoRequest, UpdateLogRequest, UpdateDocumentRequest,
-                 UpdateTodoRequest, MoveCommand, CreateDirectoryRequest, RenameDirectoryRequest,
-                 SetTodoStatusRequest, AcquireEditRequest, ReleaseEditRequest,
-                 CheckConsistencyRequest, RefreshRequest, InspectPlacement, InspectExistence,
-                 LoadRecordRequest, InspectOwnershipSnapshot, InspectExistenceBatch,
-                 PersistMutation, RelocateRecord>;
+struct InspectMoveProtection {
+  PublishRecordDestination move;
+  std::optional<Revision> expected;
+};
+struct DiscoverRecoveryTicket {};
+struct EnsureRecoveryCatalog {};
+/// Runtime receipt of an actual destination publication, never a prepared plan.
+/// Only trusted publication creates it; subsequent instructions share progress.
+class PublishedMove {
+public:
+  const core::storage::NormalRepository::PublishedRecord& publication() const {
+    return publication_;
+  }
+  std::shared_ptr<const void> identity() const { return identity_; }
+  bool recovery_execution() const { return recovery_; }
+
+private:
+  friend struct InstructionHandlers;
+  explicit PublishedMove(core::storage::NormalRepository::PublishedRecord publication,
+                         std::shared_ptr<const void> identity, bool recovery = false)
+      : publication_(std::move(publication)), identity_(std::move(identity)), recovery_(recovery) {}
+  core::storage::NormalRepository::PublishedRecord publication_;
+  std::shared_ptr<const void> identity_;
+  bool recovery_ = false;
+};
+struct RemoveMovedSource {
+  PublishedMove move;
+};
+struct SynchronizeMovedRecord {
+  PublishedMove move;
+};
+
+/// Copyable Process value sharing one move-only native handle. Construction is
+/// trusted; IR constants contain only references, never native Ticket creation.
+class RuntimeTicket {
+public:
+  const std::string& identity() const {
+    if (!ticket_) throw std::logic_error("Runtime Ticket was moved from");
+    return ticket_->identity();
+  }
+
+private:
+  friend struct JournalInstructions;
+  explicit RuntimeTicket(recovery::Ticket ticket, std::shared_ptr<void> active = {})
+      : ticket_(std::make_shared<recovery::Ticket>(std::move(ticket))), active_(std::move(active)) {
+  }
+  std::shared_ptr<recovery::Ticket> ticket_;
+  std::shared_ptr<void> active_;
+};
+struct OpenJournalTicket {
+  std::string dispatch_key;
+  std::string information;
+};
+struct AccessJournalTicket {
+  std::string identity;
+};
+struct ReadJournalHistory {
+  RuntimeTicket ticket;
+};
+struct AppendJournalInformation {
+  RuntimeTicket ticket;
+  std::string information;
+};
+struct CloseJournalTicket {
+  RuntimeTicket ticket;
+};
+
+struct ContinueEntryWrite {
+  RuntimeTicket ticket;
+  core::storage::NormalRepository::WriteInformation information;
+};
+struct ContinueMoveDestination {
+  RuntimeTicket ticket;
+  core::storage::NormalRepository::MoveInformation information;
+};
+
+using Command = std::variant<
+    BrowseRequest, QueryRecordsRequest, ListDirectoriesRequest, LoadLogRequest, LoadDocumentRequest,
+    LoadTodoRequest, LoadDirectoryRequest, CreateLogRequest, CreateDocumentRequest,
+    CreateTodoRequest, UpdateLogRequest, UpdateDocumentRequest, UpdateTodoRequest, MoveCommand,
+    CreateDirectoryRequest, RenameDirectoryRequest, SetTodoStatusRequest, AcquireEditRequest,
+    ReleaseEditRequest, CheckConsistencyRequest, RefreshRequest, InspectPlacement, InspectExistence,
+    LoadRecordRequest, InspectOwnershipSnapshot, InspectExistenceBatch, PersistMutation,
+    PublishRecordDestination, RemoveMovedSource, SynchronizeMovedRecord, OpenJournalTicket,
+    AccessJournalTicket, ReadJournalHistory, AppendJournalInformation, CloseJournalTicket,
+    InspectMoveProtection, DiscoverRecoveryTicket, ContinueMoveDestination, EnsureRecoveryCatalog,
+    ContinueEntryWrite>;
 enum class InstructionScope { Public, BackendPrivate, CompositeOnly };
 template <class Instruction> struct InstructionTraits;
 
@@ -116,25 +198,56 @@ FOLIO_INSTRUCTION_TRAITS(LoadRecordRequest, LoadedRecord, BackendPrivate);
 FOLIO_INSTRUCTION_TRAITS(InspectOwnershipSnapshot, OwnershipSnapshot, BackendPrivate);
 FOLIO_INSTRUCTION_TRAITS(InspectExistenceBatch, std::vector<bool>, BackendPrivate);
 FOLIO_INSTRUCTION_TRAITS(PersistMutation, NormalMutationResponse, BackendPrivate);
-FOLIO_INSTRUCTION_TRAITS(RelocateRecord, NormalMutationResponse, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(PublishRecordDestination, PublishedMove, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(RemoveMovedSource, std::monostate, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(SynchronizeMovedRecord, NormalMutationResponse, BackendPrivate);
+
+FOLIO_INSTRUCTION_TRAITS(InspectMoveProtection,
+                         std::optional<core::storage::NormalRepository::MoveInformation>,
+                         BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(DiscoverRecoveryTicket, std::optional<RuntimeTicket>, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(ContinueMoveDestination, PublishedMove, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(ContinueEntryWrite, std::monostate, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(EnsureRecoveryCatalog, std::monostate, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(OpenJournalTicket, RuntimeTicket, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(AccessJournalTicket, RuntimeTicket, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(ReadJournalHistory, recovery::TicketHistory, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(AppendJournalInformation, std::monostate, BackendPrivate);
+FOLIO_INSTRUCTION_TRAITS(CloseJournalTicket, std::monostate, BackendPrivate);
 
 #undef FOLIO_INSTRUCTION_TRAITS
 
 template <class T>
 concept Instruction = requires { typename InstructionTraits<std::decay_t<T>>::Value; };
+struct JournalEffect;
 struct ExecutionContext {
   Session session;
   std::optional<MutationId> mutation_id;
   std::optional<core::Id> allocated_id;
+  /// Borrowed only during one trusted instruction invocation. Process owns this
+  /// separate evidence slot; never retained by Commands or native capabilities.
+  JournalEffect* journal = nullptr;
 };
 struct AuthoritativeEffect {
   std::uint32_t instruction_sequence;
   AuthoritativeChangeStatus status;
   MutationEvidence evidence;
+  // Move continuations update this one logical effect under the original Reservation.
+  std::shared_ptr<const void> move_publication;
+  unsigned reservation_generation = 0;
+  bool move_finished = false;
+};
+/// Journal observations are not business authoritative effects. Retained before
+/// dispatch and updated in place, including when a fatal exception escapes.
+struct JournalEffect {
+  std::uint32_t instruction_sequence = 0;
+  recovery::Evidence evidence;
+  std::optional<recovery::JournalError> error;
 };
 template <class T> struct InstructionResult {
   core::Result<T, ApplicationError> result;
   std::optional<AuthoritativeEffect> effect;
+  std::optional<JournalEffect> journal_effect;
 };
 using CommandValue =
     std::variant<Annotated<BrowseResult>, Annotated<std::vector<core::RecordMetadata>>,
@@ -142,12 +255,15 @@ using CommandValue =
                  Annotated<core::Document::Snapshot>, Annotated<core::Todo::Snapshot>,
                  Annotated<core::Directory::Snapshot>, NormalMutationResponse, std::monostate,
                  ConsistencyCheckResult, Placement, bool, LoadedRecord, OwnershipSnapshot,
-                 std::vector<bool>>;
+                 std::vector<bool>, PublishedMove, RuntimeTicket, recovery::TicketHistory,
+                 std::optional<RuntimeTicket>,
+                 std::optional<core::storage::NormalRepository::MoveInformation>>;
 struct InstructionPlan {
   ResourceSet resources;
   RequestPurpose purpose = RequestPurpose::Access;
   std::optional<MutationEvidence> initial_effect;
   bool composite_only = false;
+  std::shared_ptr<const void> move_continuation;
 };
 using InstructionPlanner = std::function<core::Result<InstructionPlan, ApplicationError>(
     const Command&, const ExecutionContext&)>;
@@ -156,10 +272,16 @@ using InstructionHandler = std::function<core::Result<CommandValue, ApplicationE
 struct InstructionContracts {
 private:
   friend class ProcessEnvironment;
+  friend class Reservation;
   friend struct InstructionHandlers;
   friend struct HandlerTestAccess;
   InstructionPlanner plan;
   InstructionHandler execute;
+  // Optional business-module guard for reserved Journal dispatch semantics.
+  std::function<core::Result<std::monostate, ApplicationError>(const Command&,
+                                                               const ExecutionContext&)>
+      validate_journal;
+  std::function<void(const AuthoritativeEffect&)> abandon_move;
 };
 struct CommandSubmission {
   Command command;

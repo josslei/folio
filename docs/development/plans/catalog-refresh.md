@@ -144,7 +144,7 @@ Keep three responsibilities separate:
   response routing through the existing connection machinery.
 - A Backend-private Refresh component owns scope-specific scanning, candidate
   reconciliation and publication: `CatalogMaintenance` in
-  `server/include/operations/catalog_maintenance.hpp`. The single instance owns
+  `server/include/storage/catalog_maintenance.hpp`. The single instance owns
   maintenance state and Repository access, and receives Coordinator explicitly
   for coherent capture/publication; worker execution owns its complete workflow.
 - A future consistency-policy owner may decide whether an Access anomaly warrants
@@ -405,7 +405,9 @@ ahead of Check despite their shared lane. Ticket sharing remains operation-speci
 
 ### Observer initialization follow-up
 
-**CONS-06 — Deferred Implementation / Open Design Decision:** review constructor
+**CONS-07 — Deferred Implementation / Open Design Decision** (formerly the
+duplicate CONS-06 observer-initialization item; CONS-06 retains the unrelated
+count/Refresh limit): review constructor
 support alongside `CatalogMaintenance::set_refresh_observer()` and choose the
 appropriate Backend wiring time during the later initialization/API refactor.
 The setter remains available; this naming cleanup does not change initialization

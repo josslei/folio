@@ -1,3 +1,5 @@
+#include "move_test_helpers.hpp"
+#include <folio/persistence/persistence.hpp>
 #include "error_test_helpers.hpp"
 #include "storage/codec.hpp"
 #include "storage/normal_repository.hpp"
@@ -373,9 +375,9 @@ TEST_F(NormalRepositoryTest, SuppliedDocumentPathRejectsStaleAndUnsafeLocators) 
         fs::path{"logs/other.md"}, second_path}) {
     SCOPED_TRACE(unsafe.string());
     expect_error_code(repository.load_document(first.common.id, unsafe),
-                      folio::io::FileErrorCode::InvalidPath);
+                      folio::persistence::FileErrorCode::InvalidPath);
     expect_error_code(repository.update_document(first, unsafe),
-                      folio::io::FileErrorCode::InvalidPath);
+                      folio::persistence::FileErrorCode::InvalidPath);
   }
 
   const auto outside = temporary.path() / "outside.md";
@@ -385,9 +387,9 @@ TEST_F(NormalRepositoryTest, SuppliedDocumentPathRejectsStaleAndUnsafeLocators) 
   fs::create_symlink(outside, link, ec);
   if (ec) GTEST_SKIP() << "Cannot create a symbolic link: " << ec.message();
   expect_error_code(repository.load_document(first.common.id, fs::path{"documents/link.md"}),
-                    folio::io::FileErrorCode::InvalidPath);
+                    folio::persistence::FileErrorCode::InvalidPath);
   expect_error_code(repository.update_document(first, fs::path{"documents/link.md"}),
-                    folio::io::FileErrorCode::InvalidPath);
+                    folio::persistence::FileErrorCode::InvalidPath);
   EXPECT_EQ(read_bytes(outside), "outside original");
   EXPECT_EQ(read_bytes(first_path), first_bytes);
   EXPECT_EQ(read_bytes(second_path), second_bytes);
@@ -421,9 +423,10 @@ TEST_F(NormalRepositoryTest, SuppliedDocumentPathValidatesDirectoryMetadata) {
 
   ASSERT_TRUE(fs::remove(metadata));
   const auto failed_load = repository.load_document(document.common.id, relative);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(failed_load));
-  EXPECT_EQ(std::get<folio::io::FileError>(failed_load).code, folio::io::FileErrorCode::IoError);
-  EXPECT_EQ(std::get<folio::io::FileError>(failed_load).system_error,
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(failed_load));
+  EXPECT_EQ(std::get<folio::persistence::FileError>(failed_load).code,
+            folio::persistence::FileErrorCode::IoError);
+  EXPECT_EQ(std::get<folio::persistence::FileError>(failed_load).system_error,
             std::errc::no_such_file_or_directory);
   document.common.title = "Must not persist without Directory metadata";
   const auto failed_update = repository.update_document(document, relative);
@@ -573,9 +576,9 @@ TEST_F(NormalRepositoryTest, MovesDocumentAndTodoBetweenRootAndDirectories) {
   ASSERT_TRUE(std::holds_alternative<fs::path>(todo_before));
 
   ASSERT_TRUE(operation_succeeded(
-      repository.move_document(document.common.id, document_directory.id, modified())));
-  ASSERT_TRUE(
-      operation_succeeded(repository.move_todo(todo.common.id, todo_directory.id, modified())));
+      storage::move_document(repository, document.common.id, document_directory.id, modified())));
+  ASSERT_TRUE(operation_succeeded(
+      storage::move_todo(repository, todo.common.id, todo_directory.id, modified())));
   const auto document_in_folder =
       repository.locate_record(storage::RecordType::Document, document.common.id);
   const auto todo_in_folder = repository.locate_record(storage::RecordType::Todo, todo.common.id);
@@ -600,8 +603,8 @@ TEST_F(NormalRepositoryTest, MovesDocumentAndTodoBetweenRootAndDirectories) {
   expect_document(std::get<core::Document::Snapshot>(loaded_document), document);
   expect_todo(std::get<core::Todo::Snapshot>(loaded_todo), todo);
 
-  ASSERT_TRUE(operation_succeeded(
-      repository.move_document(document.common.id, second_document_directory.id, modified())));
+  ASSERT_TRUE(operation_succeeded(storage::move_document(
+      repository, document.common.id, second_document_directory.id, modified())));
   const auto document_in_second_folder =
       repository.locate_record(storage::RecordType::Document, document.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(document_in_second_folder));
@@ -614,9 +617,10 @@ TEST_F(NormalRepositoryTest, MovesDocumentAndTodoBetweenRootAndDirectories) {
   ASSERT_TRUE(std::holds_alternative<core::Document::Snapshot>(document_after_second_move));
   expect_document(std::get<core::Document::Snapshot>(document_after_second_move), document);
 
-  ASSERT_TRUE(
-      operation_succeeded(repository.move_document(document.common.id, std::nullopt, modified())));
-  ASSERT_TRUE(operation_succeeded(repository.move_todo(todo.common.id, std::nullopt, modified())));
+  ASSERT_TRUE(operation_succeeded(
+      storage::move_document(repository, document.common.id, std::nullopt, modified())));
+  ASSERT_TRUE(operation_succeeded(
+      storage::move_todo(repository, todo.common.id, std::nullopt, modified())));
   const auto document_after =
       repository.locate_record(storage::RecordType::Document, document.common.id);
   const auto todo_after = repository.locate_record(storage::RecordType::Todo, todo.common.id);
@@ -744,8 +748,8 @@ TEST_F(NormalRepositoryTest, StoredIdSurvivesRenamedFilenameUpdateAndMove) {
   ASSERT_TRUE(std::holds_alternative<core::Document::Snapshot>(updated));
   expect_document(std::get<core::Document::Snapshot>(updated), stored);
 
-  ASSERT_TRUE(
-      operation_succeeded(repository.move_document(stored.common.id, directory.id, modified())));
+  ASSERT_TRUE(operation_succeeded(
+      storage::move_document(repository, stored.common.id, directory.id, modified())));
   stored.directory_id = directory.id;
   const auto moved = repository.locate_record(storage::RecordType::Document, stored.common.id);
   ASSERT_TRUE(std::holds_alternative<fs::path>(moved));
@@ -1051,15 +1055,16 @@ TEST_F(NormalRepositoryTest, CompatibleExtensionsLoadButCannotBeRewritten) {
       EXPECT_TRUE(std::holds_alternative<core::Document::Snapshot>(
           repository.load_document(document.common.id, locator)));
       result = repository.update_document(document, locator);
-      expect_error_code(
-          repository.move_document(document.common.id, std::nullopt, modified(), {}, locator),
-          storage::StorageErrorCode::WriteProtected);
+      expect_error_code(storage::move_document(repository, document.common.id, std::nullopt,
+                                               modified(), {}, locator),
+                        storage::StorageErrorCode::WriteProtected);
     } else {
       EXPECT_TRUE(std::holds_alternative<core::Todo::Snapshot>(
           repository.load_todo(todo.common.id, locator)));
       result = repository.update_todo(todo, locator);
-      expect_error_code(repository.move_todo(todo.common.id, std::nullopt, modified(), {}, locator),
-                        storage::StorageErrorCode::WriteProtected);
+      expect_error_code(
+          storage::move_todo(repository, todo.common.id, std::nullopt, modified(), {}, locator),
+          storage::StorageErrorCode::WriteProtected);
     }
     expect_error_code(result, storage::StorageErrorCode::WriteProtected);
     const auto& error = std::get<storage::RepositoryMutationError>(result);

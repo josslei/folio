@@ -18,6 +18,33 @@ is separate from write authorization and Scheduling.
 [Current status](../development/status.md#df-accepted)
 records formal acceptance, the implementation boundary and verification limits.
 
+## Reliability and Recovery architecture
+
+The [Reliability Contract Model](recovery/reliability-contracts.md) defines responsibility,
+activation, Assumptions, Guarantees and satisfaction as part of API semantics.
+The [Recovery System](recovery/README.md) maintains applicable contracts under abnormal
+conditions across Backend, Frontends and their interactions. It is a major system,
+not merely Repository journaling; its conceptual model is
+$\mathcal M=(\mathcal C,\mathcal S,\mathcal T,\mathcal E)$.
+The initial [YAML Catalog](recovery/catalog/README.md) separates existing guarantees
+from review-pending concrete drafts. NR-Core now has a Journal foundation and [first Record Move Recovery integration](recovery/record-move.md), including automatic dispatch and conservative service restrictions; [Record Save/Create Recovery](recovery/record-write.md) now shares this orchestration; [Directory Create and Rename](recovery/directory.md) now implement their applicable Backend protection/continuation and replacement semantics. [Lifecycle and bounded maintenance](recovery/lifecycle-maintenance.md) consolidate these protocols; [Backend obligation verification](recovery/backend-verification.md) now records the audited scope, corrected progress defects and qualified evidence limits. Broader business Recovery remains deferred. Crash-surviving Acceptance, detailed models and mechanisms remain
+open. Existing
+execution, persistence and lifecycle guarantees remain in force. Approved
+[Backend R1](recovery/backend.md) and the [Journal abstraction](recovery/journal.md)
+select infrastructure boundaries and logical Tickets. The
+[Journal foundation](recovery/journal-implementation.md) implements standalone
+persistence with lifecycle provisioning and Command instructions; Move now composes these capabilities, while broader workflows remain separate from Frontend design.
+
+[D32](decisions.md#d32--io-capabilities-and-recovery-owned-persistence) separates
+shared cross-platform I/O capabilities from higher-level [basic persistence
+protocols](recovery/persistence.md). [D34](decisions.md#d34--neutral-persistence-and-backend-recovery-execution)
+moves their ownership to neutral Persistence. They remain Journal-independent and reusable
+across roles; Backend Journal consumes them without changing its public semantics.
+
+[D35 consolidation](backend-consolidation.md) retains NormalRepository and Catalog
+coordination, replaces general Orchestrators with typed Instructions, and explicitly
+owns EditLocks under Backend lifecycle.
+
 ## Critical boundaries
 
 - One executable dispatches Frontend and Backend processes. `app/` and `server/`
@@ -30,7 +57,7 @@ records formal acceptance, the implementation boundary and verification limits.
 - Entry files are authoritative. MetadataCatalog and Index are projections.
   `unpersisted` means metadata is not saved to Index, not that user content is
   unsaved. Inconsistent Catalog state cannot certify a clean Index/session.
-- BackendContext owns resources. AccessOrchestrator and MutationOrchestrator
+- BackendContext owns resources, including EditLocks. Typed trusted Instructions
   borrow Storage; Repository persistence invokes matching Coordinator callbacks.
   Do not add a second Catalog synchronization path or implicit repair scan.
 - IPC workers admit and deliver. RequestCoordinator owns typed Process admission,

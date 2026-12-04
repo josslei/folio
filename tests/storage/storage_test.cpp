@@ -1,7 +1,8 @@
+#include <folio/persistence/persistence.hpp>
 #include "storage/normal_repository.hpp"
 #include <folio/io/filesystem.hpp>
 #include "storage/common.hpp"
-#include "io/internal/atomic_write.hpp"
+#include "persistence/internal/atomic_write.hpp"
 
 #include <gtest/gtest.h>
 
@@ -240,8 +241,9 @@ TEST(StorageFilenameTest, HasNoDependenceOnUnicodeTitles) {
   }
 }
 
-template <class T> void expect_file_error(const std::variant<T, folio::io::FileError>& result) {
-  EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(result));
+template <class T>
+void expect_file_error(const std::variant<T, folio::persistence::FileError>& result) {
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
 }
 
 TEST_F(StorageFilesystemTest, CreateAndReplaceWriteExactBytes) {
@@ -250,8 +252,8 @@ TEST_F(StorageFilesystemTest, CreateAndReplaceWriteExactBytes) {
                                             "# 你好 — café\n"};
   for (std::size_t index = 0; index < contents.size(); ++index) {
     const auto& bytes = contents[index];
-    const auto result = index == 0 ? folio::io::create_file_atomic(target, bytes)
-                                   : folio::io::replace_file_atomic(target, bytes);
+    const auto result = index == 0 ? folio::persistence::create_file_atomic(target, bytes)
+                                   : folio::persistence::replace_file_atomic(target, bytes);
     ASSERT_TRUE(std::holds_alternative<std::monostate>(result));
     EXPECT_EQ(read_bytes(target), bytes);
     EXPECT_EQ(children(temporary.path()), std::set<fs::path>{target.filename()});
@@ -262,10 +264,11 @@ TEST_F(StorageFilesystemTest, CreatesAndReplacesOpaqueVaultBytes) {
   const auto target = temporary.path() / "47183823-2574-4bfd-b411-99ed177d3e43.enc";
   const std::string first{"\0\x80\xff\0", 4};
   const std::string second{"\xff\0\x7f\x80", 4};
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(folio::io::create_file_atomic(target, first)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      folio::persistence::create_file_atomic(target, first)));
   EXPECT_EQ(read_bytes(target), first);
-  ASSERT_TRUE(
-      std::holds_alternative<std::monostate>(folio::io::replace_file_atomic(target, second)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      folio::persistence::replace_file_atomic(target, second)));
   EXPECT_EQ(read_bytes(target), second);
   EXPECT_EQ(children(temporary.path()), std::set<fs::path>{target.filename()});
 }
@@ -276,7 +279,7 @@ TEST_F(StorageFilesystemTest, LeavesUnrelatedStaleTemporaryFilesUntouched) {
     ASSERT_NO_FATAL_FAILURE(seed_file(temporary.path() / name, "stale synthetic data"));
   }
   const auto stale = children(temporary.path());
-  const auto result = folio::io::create_file_atomic(target, "new data");
+  const auto result = folio::persistence::create_file_atomic(target, "new data");
   ASSERT_TRUE(std::holds_alternative<std::monostate>(result));
   auto expected = stale;
   expected.insert(target.filename());
@@ -293,7 +296,7 @@ TEST_F(StorageFilesystemTest, FailedReplacementPreservesTargetAndCleansTemporary
   ASSERT_NO_FATAL_FAILURE(seed_file(target / "old-content", "preserve me"));
   ASSERT_NO_FATAL_FAILURE(seed_file(temporary.path() / "entry.md.tmp", "stale"));
   const auto before = children(temporary.path());
-  expect_file_error(folio::io::replace_file_atomic(target, "replacement"));
+  expect_file_error(folio::persistence::replace_file_atomic(target, "replacement"));
   EXPECT_TRUE(fs::is_directory(target));
   EXPECT_EQ(read_bytes(target / "old-content"), "preserve me");
   EXPECT_EQ(read_bytes(temporary.path() / "entry.md.tmp"), "stale");
@@ -305,7 +308,7 @@ TEST_F(StorageFilesystemTest, InvalidParentPreservesExistingFileAndLeavesNoTempo
   const auto parent = temporary.path() / "parent-file";
   ASSERT_NO_FATAL_FAILURE(seed_file(parent, "old bytes"));
   const auto before = children(temporary.path());
-  expect_file_error(folio::io::create_file_atomic(parent / "entry.md", "new bytes"));
+  expect_file_error(folio::persistence::create_file_atomic(parent / "entry.md", "new bytes"));
   EXPECT_EQ(read_bytes(parent), "old bytes");
   EXPECT_EQ(children(temporary.path()), before);
 }
@@ -318,14 +321,14 @@ TEST_F(StorageFilesystemTest, RejectsSymbolicLinkDestination) {
   fs::create_symlink(original, link, ec);
   if (ec) GTEST_SKIP() << "Cannot create a symbolic link: " << ec.message();
   const auto before = children(temporary.path());
-  expect_file_error(folio::io::replace_file_atomic(link, "replacement"));
+  expect_file_error(folio::persistence::replace_file_atomic(link, "replacement"));
   EXPECT_TRUE(fs::is_symlink(link));
   EXPECT_EQ(read_bytes(original), "preserve me");
   EXPECT_EQ(children(temporary.path()), before);
 }
 
 TEST_F(StorageFilesystemTest, RejectsEmptyTargetWithoutCreatingFiles) {
-  expect_file_error(folio::io::create_file_atomic(fs::path{}, "new bytes"));
+  expect_file_error(folio::persistence::create_file_atomic(fs::path{}, "new bytes"));
   EXPECT_TRUE(children(temporary.path()).empty());
 }
 
@@ -336,20 +339,20 @@ TEST_F(StorageFilesystemTest, EmbeddedNulTargetCannotOverwriteExistingFile) {
   invalid_name.push_back(fs::path::value_type{});
   invalid_name += fs::path{"suffix"}.native();
   const auto before = children(temporary.path());
-  expect_file_error(folio::io::create_file_atomic(fs::path{invalid_name}, "new bytes"));
+  expect_file_error(folio::persistence::create_file_atomic(fs::path{invalid_name}, "new bytes"));
   EXPECT_EQ(read_bytes(target), "old bytes");
   EXPECT_EQ(children(temporary.path()), before);
 }
 
 TEST_F(StorageFilesystemTest, CreateDoesNotOverwriteAndReplaceRequiresExistingFile) {
   const auto target = temporary.path() / "entry.md";
-  ASSERT_TRUE(
-      std::holds_alternative<std::monostate>(folio::io::create_file_atomic(target, "original")));
-  expect_file_error(folio::io::create_file_atomic(target, "must not overwrite"));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      folio::persistence::create_file_atomic(target, "original")));
+  expect_file_error(folio::persistence::create_file_atomic(target, "must not overwrite"));
   EXPECT_EQ(read_bytes(target), "original");
 
   const auto missing = temporary.path() / "missing.md";
-  expect_file_error(folio::io::replace_file_atomic(missing, "must not create"));
+  expect_file_error(folio::persistence::replace_file_atomic(missing, "must not create"));
   EXPECT_FALSE(fs::exists(missing));
 }
 
@@ -357,16 +360,16 @@ TEST_F(StorageFilesystemTest, PendingTemporaryFileBlocksNewWritesWithoutChanging
   const auto target = temporary.path() / "entry.md";
   const auto pending = temporary.path() / ".entry.md.tmp-pending";
   ASSERT_NO_FATAL_FAILURE(seed_file(pending, "pending bytes"));
-  auto result = folio::io::create_file_atomic(target, "new bytes");
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  EXPECT_EQ(std::get<folio::io::FileError>(result).code,
-            folio::io::FileErrorCode::RecoveryRequired);
+  auto result = folio::persistence::create_file_atomic(target, "new bytes");
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  EXPECT_EQ(std::get<folio::persistence::FileError>(result).code,
+            folio::persistence::FileErrorCode::RecoveryRequired);
   EXPECT_FALSE(fs::exists(target));
   ASSERT_NO_FATAL_FAILURE(seed_file(target, "original bytes"));
-  result = folio::io::replace_file_atomic(target, "new bytes");
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  EXPECT_EQ(std::get<folio::io::FileError>(result).code,
-            folio::io::FileErrorCode::RecoveryRequired);
+  result = folio::persistence::replace_file_atomic(target, "new bytes");
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  EXPECT_EQ(std::get<folio::persistence::FileError>(result).code,
+            folio::persistence::FileErrorCode::RecoveryRequired);
   EXPECT_EQ(read_bytes(target), "original bytes");
   EXPECT_EQ(read_bytes(pending), "pending bytes");
   EXPECT_EQ(children(temporary.path()),
@@ -391,8 +394,9 @@ protected:
     active->observations.push_back({S_ISDIR(info.st_mode), children(active->temporary.path())});
     if (active->observations.size() == 2 && active->before_publish) active->before_publish();
     if (active->try_competing_write && active->observations.size() == 1) {
-      const auto competing = folio::io::create_file_atomic(active->target(), "competing bytes");
-      EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(competing));
+      const auto competing =
+          folio::persistence::create_file_atomic(active->target(), "competing bytes");
+      EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(competing));
       EXPECT_EQ(children(active->temporary.path()), active->observations.back().names);
     }
     if (active->observations.size() == active->fail_at) {
@@ -408,8 +412,8 @@ protected:
 
   fs::path target() const { return temporary.path() / "entry.md"; }
 
-  ::folio::core::Result<std::monostate, folio::io::FileError> write(bool create_only) {
-    return folio::io::internal::write_file_atomic(
+  ::folio::core::Result<std::monostate, folio::persistence::FileError> write(bool create_only) {
+    return folio::persistence::internal::write_file_atomic(
         target(), std::as_bytes(std::span{std::string_view{"new bytes"}}), create_only,
         observe_sync);
   }
@@ -437,11 +441,11 @@ TEST_F(StorageDurabilityTest, IoPublicationFailureRetainsOriginalDiagnosticAndPu
   ASSERT_NO_FATAL_FAILURE(seed_file(target(), "original bytes"));
   fail_at = 3;
   const std::string_view bytes = "new bytes";
-  auto result = folio::io::internal::write_file_atomic(
+  auto result = folio::persistence::internal::write_file_atomic(
       target(), std::as_bytes(std::span{bytes.data(), bytes.size()}), false, observe_sync);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  const auto& failure = std::get<folio::io::FileError>(result);
-  EXPECT_EQ(failure.code, folio::io::FileErrorCode::DurabilityFailure);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  const auto& failure = std::get<folio::persistence::FileError>(result);
+  EXPECT_EQ(failure.code, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_EQ(failure.system_error, std::error_code(EIO, std::generic_category()));
   EXPECT_TRUE(failure.replacement_completed);
   EXPECT_EQ(read_bytes(target()), "new bytes");
@@ -479,14 +483,14 @@ TEST_F(StorageDurabilityTest, StagingSyncFailureRemovesTemporaryAndPreservesOrig
   ASSERT_NO_FATAL_FAILURE(seed_file(target(), "original bytes"));
   fail_at = 2;
   const auto result = write(false);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  const auto& failure = std::get<folio::io::FileError>(result);
-  EXPECT_EQ(failure.code, folio::io::FileErrorCode::DurabilityFailure);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  const auto& failure = std::get<folio::persistence::FileError>(result);
+  EXPECT_EQ(failure.code, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_FALSE(failure.replacement_completed);
   EXPECT_EQ(read_bytes(target()), "original bytes");
   EXPECT_EQ(children(temporary.path()), std::set<fs::path>{"entry.md"});
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      folio::io::replace_file_atomic(target(), "retry bytes")));
+      folio::persistence::replace_file_atomic(target(), "retry bytes")));
   EXPECT_EQ(read_bytes(target()), "retry bytes");
 }
 
@@ -494,9 +498,9 @@ TEST_F(StorageDurabilityTest, ReplacePublicationSyncFailureDoesNotUndoRename) {
   ASSERT_NO_FATAL_FAILURE(seed_file(target(), "original bytes"));
   fail_at = 3;
   const auto result = write(false);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  const auto& failure = std::get<folio::io::FileError>(result);
-  EXPECT_EQ(failure.code, folio::io::FileErrorCode::DurabilityFailure);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  const auto& failure = std::get<folio::persistence::FileError>(result);
+  EXPECT_EQ(failure.code, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(failure.replacement_completed);
   EXPECT_FALSE(failure.durability_confirmed);
   EXPECT_EQ(read_bytes(target()), "new bytes");
@@ -506,9 +510,9 @@ TEST_F(StorageDurabilityTest, ReplacePublicationSyncFailureDoesNotUndoRename) {
 TEST_F(StorageDurabilityTest, CreatePublicationSyncFailureRemovesTemporaryLink) {
   fail_at = 3;
   const auto result = write(true);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  const auto& failure = std::get<folio::io::FileError>(result);
-  EXPECT_EQ(failure.code, folio::io::FileErrorCode::DurabilityFailure);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  const auto& failure = std::get<folio::persistence::FileError>(result);
+  EXPECT_EQ(failure.code, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(failure.replacement_completed);
   EXPECT_EQ(read_bytes(target()), "new bytes");
   EXPECT_EQ(children(temporary.path()), std::set<fs::path>{"entry.md"});
@@ -520,9 +524,9 @@ TEST_F(StorageDurabilityTest, CreatePublicationSyncFailureRemovesTemporaryLink) 
 TEST_F(StorageDurabilityTest, CleanupSyncFailureReportsPublishedCreation) {
   fail_at = 4;
   const auto result = write(true);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  const auto& failure = std::get<folio::io::FileError>(result);
-  EXPECT_EQ(failure.code, folio::io::FileErrorCode::DurabilityFailure);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  const auto& failure = std::get<folio::persistence::FileError>(result);
+  EXPECT_EQ(failure.code, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(failure.replacement_completed);
   EXPECT_TRUE(failure.durability_confirmed);
   EXPECT_EQ(read_bytes(target()), "new bytes");
@@ -532,8 +536,8 @@ TEST_F(StorageDurabilityTest, CleanupSyncFailureReportsPublishedCreation) {
 TEST_F(StorageDurabilityTest, CreateCannotOverwriteDestinationThatAppearsDuringStaging) {
   before_publish = [this] { seed_file(target(), "external bytes"); };
   const auto result = write(true);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  EXPECT_FALSE(std::get<folio::io::FileError>(result).replacement_completed);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  EXPECT_FALSE(std::get<folio::persistence::FileError>(result).replacement_completed);
   EXPECT_EQ(read_bytes(target()), "external bytes");
   EXPECT_EQ(children(temporary.path()), std::set<fs::path>{"entry.md"});
 }
@@ -542,8 +546,8 @@ TEST_F(StorageDurabilityTest, FileSyncFailurePreservesOriginalAndRemovesUnpublis
   ASSERT_NO_FATAL_FAILURE(seed_file(target(), "original bytes"));
   fail_at = 1;
   const auto result = write(false);
-  ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(result));
-  EXPECT_FALSE(std::get<folio::io::FileError>(result).replacement_completed);
+  ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(result));
+  EXPECT_FALSE(std::get<folio::persistence::FileError>(result).replacement_completed);
   EXPECT_EQ(read_bytes(target()), "original bytes");
   EXPECT_EQ(children(temporary.path()), std::set<fs::path>{"entry.md"});
 }
@@ -553,7 +557,7 @@ TEST_F(StorageDurabilityTest, DirectoryLockPreventsCreationOfAnotherTemporary) {
   ASSERT_NE(descriptor, -1);
   const int locked = flock(descriptor, LOCK_EX | LOCK_NB);
   if (locked == 0) {
-    expect_file_error(folio::io::create_file_atomic(target(), "competing bytes"));
+    expect_file_error(folio::persistence::create_file_atomic(target(), "competing bytes"));
     EXPECT_TRUE(children(temporary.path()).empty());
   }
   EXPECT_EQ(close(descriptor), 0);

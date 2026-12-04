@@ -1,0 +1,2536 @@
+---
+contracts:
+- id: rc.persistence.replacement
+  title: Weak Authoritative Replacement Preservation
+  obligations:
+  - id: obligation.persistence.replacement.interruption-preservation
+    status: designer-decision
+    participant: Backend
+    activation:
+      predicate: An authorized replacement of established authoritative information
+        begins.
+    guarantee:
+      all_of:
+      - predicate: At each applicable interruption point, until a later authorized
+          operation legitimately supersedes the protected version, at least the admissible
+          previous state or intended authorized replacement state remains recoverable
+          within the agreed fault/recovery scope. An arbitrary intermediate payload
+          is not admissible.
+      - predicate: Do not publish an incomplete replacement as complete, discard unrelated
+          protected information, reverse an already established durable successful
+          effect or use this safety alternative to abandon an activated completion
+          responsibility.
+    implementation_status: partially-implemented
+    review_questions:
+    - fault-scope
+    - save-boundary
+    rationale: Weak preservation was selected rather than mandatory retention of both
+      versions. Fault coverage and admissibility evidence remain review-pending; atomic
+      primitives alone do not prove it.
+    parameter_space:
+      name: AuthoritativeReplacementInstance
+      symbol: q
+      domain: An individual authorized replacement, including its previous and intended
+        information, authorized modification scope, applicable admissible-state constraints
+        and protection interval from transition start until legitimate supersession
+        or resolution.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the admissible previous-or-intended replacement
+        information and unrelated information protected by replacement q: that information,
+        from establishment of its applicable protection (or transition start for weak
+        replacement safety) until legitimate resolution/supersession of the corresponding
+        responsibility, including downtime, and the storage failure domains containing
+        its permitted durable representations under the initial Fault Coverage. Unrelated
+        information or media are outside this scope; no interval is selected by successful
+        recovery.'
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md
+    implementation:
+    - 'lib/src/io/filesystem.cpp: replace_file_atomic'
+    verification:
+    - tests/storage/normal_repository_test.cpp
+    limitations: Existing atomic replacement supports part of this direction; full
+      fault-scope satisfaction is unverified and no cross-interruption Recovery workflow
+      exists. The exact predicate remains under review.
+- id: rc.frontend.draft.preservation
+  title: Durable Draft Preservation
+  obligations:
+  - id: obligation.frontend.draft.checkpoint-integrity
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftInformationInstance
+      symbol: q
+      domain: An information instance, including its version and interpretation context,
+        independently subject to durable draft protection.
+    activation:
+      predicate: Durable protection of this information is established.
+    guarantee:
+      predicate: Retain recoverable information and context needed to interpret it
+        until legitimate discharge. Termination, disconnection, Backend startup failure
+        or unavailable operation outcomes do not discharge protection. Protection
+        is independent of authoritative Save and the original Frontend runtime.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the particular protected draft information
+        version and its interpretation context identified by q: that information,
+        from establishment of its applicable protection (or transition start for weak
+        replacement safety) until legitimate resolution/supersession of the corresponding
+        responsibility, including downtime, and the storage failure domains containing
+        its permitted durable representations under the initial Fault Coverage. Unrelated
+        information or media are outside this scope; no interval is selected by successful
+        recovery.'
+  - id: obligation.frontend.draft.context-preservation
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftEditingInstance
+      symbol: q
+      domain: An editing workflow with outstanding protected draft information and
+        associated authoritative information, if any.
+    activation:
+      predicate: The participant leaves, reloads or reconstructs the context, or processes
+        newly observed authoritative information.
+    guarantee:
+      predicate: Context change, authoritative reload, invalidation or reconciliation
+        shall not independently authorize destruction, replacement or discharge of
+        protected draft information.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Retain existing IDs rather than duplicate retention/context isolation.
+    Latest legitimate durable supersession is permitted; no permanent historical edit
+    retention or duplicate physical copies are required.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.
+- id: rc.frontend.submission.preservation
+  title: Content Submission Protection
+  obligations:
+  - id: obligation.frontend.submission.preparation
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: ContentSubmissionInstance
+      symbol: q
+      domain: 'Any authoritative content submission originating from an applicable
+        official draft-preserving editing or creation workflow: newly authored Save/Update,
+        content Create, or authoritative Apply of recovered information, for applicable
+        Record types and editable fields. Labeling does not determine scope.'
+    activation:
+      predicate: The participant is about to transmit the submission through any path
+        by which its content may reach the Backend.
+    guarantee:
+      predicate: Do not transmit unless the exact submitted information and necessary
+        reconciliation context already have sufficient durable protection. Withhold
+        transmission if protection cannot be established, including if a designated
+        preparation step was skipped. A sufficient checkpoint may be reused; no duplicate
+        copy, exact serialized message or Save Without Protection mode is required.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.frontend.submission.retention
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: ContentSubmissionInstance
+      symbol: q
+      domain: A particular content submission whose durable submission protection
+        has been established, including before transmission.
+    activation:
+      predicate: Durable submission protection for this information and context is
+        established.
+    guarantee:
+      predicate: Retain the exact submitted information and necessary reconciliation
+        context until legitimate discharge. Later protected drafts do not alone discharge
+        this submission. Acceptance, rejection, missing response, interruption or
+        unavailable storage do not independently authorize release.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the exact submitted information and reconciliation
+        context identified by q: that information, from establishment of its applicable
+        protection (or transition start for weak replacement safety) until legitimate
+        resolution/supersession of the corresponding responsibility, including downtime,
+        and the storage failure domains containing its permitted durable representations
+        under the initial Fault Coverage. Unrelated information or media are outside
+        this scope; no interval is selected by successful recovery.'
+  - id: obligation.frontend.submission.version-isolation
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: SubmissionOutcomeInstance
+      symbol: q
+      domain: An outcome or reconciliation result associated with a particular submitted
+        information instance.
+    activation:
+      predicate: The participant processes this outcome or reconciliation result.
+    guarantee:
+      predicate: Resolution of this submission shall not discharge other drafts, subsequent
+        edits, outstanding submissions or independently required reconciliation context.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: D-II is a safety gate independent of storage availability. Protect target
+    identity when established, applicable expected Revision, creation context for
+    Create, correlation information, and original base where workflow-required. MutationId
+    is not a receipt. Move, status changes and queries do not automatically acquire
+    draft duties. No universal Backend/Frontend responsibility transfer; Backend correctness
+    is independent.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.
+- id: rc.frontend.preservation.discharge
+  title: Legitimate Frontend Preservation Discharge
+  obligations:
+  - id: obligation.frontend.preservation.discharge-evidence
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: ProtectedInformationInstance
+      symbol: q
+      domain: A particular information instance subject to an established Frontend
+        preservation responsibility.
+    activation:
+      predicate: The participant releases this preservation responsibility.
+    guarantee:
+      all_of:
+      - name: legitimate-basis
+        any_of:
+        - predicate: Sufficient evidence establishes required authoritative protection
+            of this exact information, with relevant identity and scope; a valid associated
+            Success Confirmation may suffice under established API semantics.
+        - predicate: Valid user authorization permits abandonment within the specified
+            information scope.
+        - predicate: A legitimately superseding protected information instance satisfies
+            applicable replacement conditions; temporal recency alone is insufficient.
+        - predicate: Another explicitly established workflow-specific discharge condition
+            applies.
+      - predicate: Release shall not violate independent preservation or reconciliation
+          responsibilities. Current content equality, ordinary Load or a matching
+          hash alone does not establish all required authoritative durability properties.
+          Neither Acceptance, rejection, Unknown, missing response, alert dismissal,
+          interruption, storage unavailability, elapsed time nor Assumption failure
+          independently permits abandonment.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.frontend.preservation.cleanup-integrity
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: PreservationCleanupInstance
+      symbol: q
+      domain: Removal of Frontend preservation or reconciliation information or context.
+    activation:
+      predicate: The participant removes the specified information.
+    guarantee:
+      predicate: Do not eliminate information still needed by any outstanding applicable
+        responsibility. Resolving or rejecting a submission may release some submission
+        context while content remains protected as a draft; workflow termination is
+        not information discharge.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: D-III permits evidence of authoritative protection without proof of historical
+    execution. Save equivalence requires the correct Record and scope; Create additionally
+    requires association of the creation instance with the Record where identity/history
+    reconciliation remains required. Equal content elsewhere does not prove Create.
+    User-authorized alternative destinations do not prove original execution. Concrete
+    evidence sufficiency remains workflow-specific.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.
+- id: rc.recovery.responsibility-preservation
+  title: Outstanding Recovery Context
+  obligations:
+  - id: obligation.recovery.responsibility.context-retention
+    status: incomplete
+    participant: RecoveryParticipant(q)
+    activation:
+      predicate: A concrete operation-specific durable responsibility exists and depends
+        on retained information.
+    guarantee:
+      predicate: Retain information necessary to fulfill it while outstanding; interruption
+        does not discharge responsibilities specified to survive it. A persisted plan,
+        if used, is protected information too.
+    implementation_status: not-implemented
+    review_questions:
+    - completion-discharge
+    - recovery-service
+    parameter_space:
+      name: ProtectedResponsibilityInstance
+      symbol: q
+      domain: A particular durable responsibility, its individually assigned responsible
+        participant, and the information/context necessary to fulfill it; the protection
+        interval begins with establishment of that responsibility and ends only with
+        legitimate resolution of every responsibility requiring this information.
+    rationale: RecoveryParticipant(q) denotes the one participant individually assigned
+      in q; each separately assigned participant is a distinct instance, never an
+      existential choice of any participant.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the information and context expressly protected
+        by the responsibility specified in q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  - id: obligation.recovery.responsibility.safe-release
+    status: incomplete
+    participant: RecoveryParticipant(q)
+    assumptions: []
+    activation:
+      predicate: Recovery information is proposed for deletion.
+    guarantee:
+      predicate: Delete only when it cannot prevent fulfillment of any outstanding
+        applicable responsibility; operation-specific release evidence must be established
+        first.
+    implementation_status: not-implemented
+    review_questions:
+    - completion-discharge
+    - historical-outcome
+    parameter_space:
+      name: RecoveryInformationReleaseInstance
+      symbol: q
+      domain: A proposed release of particular recovery information, all independently
+        outstanding responsibilities requiring it, and the participant assigned to
+        this release.
+    rationale: RecoveryParticipant(q) denotes the one participant individually assigned
+      in q; each separately assigned participant is a distinct instance, never an
+      existential choice of any participant.
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md
+    implementation: []
+    verification: []
+    limitations: Not implemented as cross-interruption recovery; candidate predicates
+      are not established guarantees.
+- id: rc.mutation.move.recovery
+  title: Interrupted Record Move Recovery
+  obligations:
+  - id: obligation.mutation.move.recovery-preparation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The participant is about to begin a non-trivial authorized authoritative
+        Move transition.
+    guarantee:
+      all_of:
+      - name: durable-intent
+        predicate: The authorized Move intent, Record identity, source, intended destination
+          and necessary recovery context shall be durably established before the first
+          authoritative placement change.
+      - name: preparation-failure
+        predicate: If required durable context cannot be established, dependent authoritative
+          placement changes shall not begin.
+    implementation_status: not-implemented
+    review_questions:
+    - move-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordMoveInstance
+      symbol: q
+      domain: An individual Record Move operation, including its target Record, source
+        placement, intended destination, authorized Modification Context and applicable
+        mutation preconditions, including current-state or strict expected-Revision
+        semantics. Distinct operations concerning one Record Identity are distinct
+        parameter instances.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for establishing the authorized
+        durable information and recovery context before the dependent authoritative
+        change; its interval is the preparation attempt. Include its actual storage
+        environments and documented interface semantics. The group includes failed
+        as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+  - id: obligation.mutation.move.information-preservation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The durable Move context is established or the authoritative Move
+        transition begins.
+    guarantee:
+      all_of:
+      - name: identity
+        predicate: Preserve the established Record identity; a second physical representation
+          with that UUID does not establish an independent Record.
+      - name: content
+        predicate: Information outside the authorized Move modification scope shall
+          remain recoverable throughout the unresolved transition.
+      - name: recovery-context
+        predicate: Information needed to fulfill the outstanding Move responsibility
+          shall remain recoverable from durable context establishment until legitimate
+          resolution, including interruption before the first authoritative placement
+          change and interruption of Recovery.
+    implementation_status: not-implemented
+    review_questions:
+    - move-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordMoveInstance
+      symbol: q
+      domain: An individual Record Move operation, including its target Record, source
+        placement, intended destination, authorized Modification Context and applicable
+        mutation preconditions, including current-state or strict expected-Revision
+        semantics. Distinct operations concerning one Record Identity are distinct
+        parameter instances.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the established identity, information outside
+        the authorized Move modification scope and durable Move context of q: that
+        information, from establishment of its applicable protection (or transition
+        start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+  - id: obligation.mutation.move.completion
+    status: approved-future
+    participant: Backend
+    activation:
+      all_of:
+      - predicate: This prefix first establishes that the authorized Move intent and
+          information required to continue its execution are durable.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - any_of:
+        - name: intended-completion
+          predicate: The Record shall eventually be durably established at the intended
+            destination, with the source placement no longer authoritative and outstanding
+            source-placement effects resolved. A readable destination copy alone is
+            insufficient. Later authorized operations may change a successfully established
+            placement without retroactively invalidating completion.
+        - name: legitimate-discharge
+          predicate: The completion responsibility shall eventually be legitimately
+            discharged according to rc.recovery.completion.discharge.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    review_questions:
+    - move-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordMoveInstance
+      symbol: q
+      domain: An individual Record Move operation, including its target Record, source
+        placement, intended destination, authorized Modification Context and applicable
+        mutation preconditions, including current-state or strict expected-Revision
+        semantics. Distinct operations concerning one Record Identity are distinct
+        parameter instances. The instance also identifies the initially responsible
+        Backend runtime; the ordinary-execution case is managed by that runtime. Runtime
+        identity is semantic, not a new persisted identifier. The completion instance
+        q explicitly includes the established durable completion responsibility, applicable
+        authorization and authoritative prerequisites of that particular operation.
+        Actual durable establishment in a history remains an activation fact; the
+        context is not selected by discovery or successful fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for reading, maintaining and authoritatively
+        applying the durable intent/payload and continuation context; its interval
+        begins with the durable completion activation and ends at fulfillment or legitimate
+        discharge. Include its actual storage environments and documented interface
+        semantics. The group includes failed as well as successful interactions; it
+        is fixed by the specified activity and interval boundaries, not selected for
+        favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of operation
+        q: that information, from establishment of its applicable protection (or transition
+        start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the responsible participant/runtime identified by q, over the interval
+        from activation of this ordinary-execution case until fulfillment, legitimate
+        resolution or the first relevant service interruption. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the individual operation q, including its
+        established durable completion responsibility, applicable authorization and
+        authoritative prerequisites necessary for its authorized fulfillment. This
+        context concerns the original responsibility from durable establishment until
+        fulfillment or legitimate discharge, including all relevant interruptions;
+        it is fixed by that operation instance, not by its Record UUID alone or by
+        selecting a favorable execution interval.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.mutation.move.completion.after-interruption
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      any_of:
+      - name: intended-completion
+        predicate: The Record shall eventually be durably established at the intended
+          destination, with the source placement no longer authoritative and outstanding
+          source-placement effects resolved. A readable destination copy alone is
+          insufficient. Later authorized operations may change a successfully established
+          placement without retroactively invalidating completion.
+      - name: legitimate-discharge
+        predicate: The completion responsibility shall eventually be legitimately
+          discharged according to rc.recovery.completion.discharge.
+    implementation_status: not-implemented
+    review_questions:
+    - move-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordMoveInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (An individual Record Move operation, including its target Record,
+        source placement, intended destination, authorized Modification Context and
+        applicable mutation preconditions, including current-state or strict expected-Revision
+        semantics. Distinct operations concerning one Record Identity are distinct
+        parameter instances.), a specified service interruption j relevant to r while
+        unresolved, and the participants required for subsequent execution. Both r
+        and j are fixed components of q; their occurrence in the evaluated history
+        is tested by activation. Every relevant interruption has its own instance,
+        including repeated interruptions; no selection of a first, last or convenient
+        interruption is implied. The original responsibility r in q explicitly includes
+        the established durable completion responsibility, applicable authorization
+        and authoritative prerequisites of that particular operation. Actual durable
+        establishment in a history remains an activation fact; the context is not
+        selected by discovery or successful fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of the original responsibility r in
+        q for reading, maintaining and authoritatively applying the durable intent/payload
+        and continuation context; its interval begins with the durable completion
+        activation and ends at fulfillment or legitimate discharge. Include its actual
+        storage environments and documented interface semantics. The group includes
+        failed as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of the original
+        operation r in q: that information, from establishment of its applicable protection
+        (or transition start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the participants required for subsequent execution explicitly contained
+        in q, over the interval from occurrence of interruption j through fulfillment
+        or legitimate resolution of the original responsibility r. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the original operation r explicitly contained
+        in composite q, including its established durable completion responsibility,
+        applicable authorization and authoritative prerequisites necessary for its
+        authorized fulfillment. This context concerns the original responsibility
+        from durable establishment until fulfillment or legitimate discharge, including
+        all relevant interruptions; it is fixed by that operation instance, not by
+        its Record UUID alone or by selecting a favorable execution interval.
+    rationale: Post-interruption counterpart of obligation.mutation.move.completion.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#authoritative-recovery-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-selected future requirements; durable Recovery is not implemented.
+      Assumption applications use explicit local arguments; residual semantic issues
+      are identified in review questions. Existing ordinary-operation implementations
+      and API outcome semantics do not prove these cross-interruption guarantees.
+- id: rc.mutation.save.recovery
+  title: Interrupted Record Save Recovery
+  obligations:
+  - id: obligation.mutation.save.replacement-preparation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The participant is about to perform a destructive authoritative replacement
+        step.
+    guarantee:
+      all_of:
+      - name: replacement-protection
+        predicate: Before destructive replacement of the established representation,
+          durably establish the intended replacement information and necessary recovery
+          context. Persisting the actual payload may itself establish this protection;
+          a separate durable plan before payload persistence is not required.
+      - name: preparation-failure
+        predicate: Destructive replacement shall not proceed if required protection
+          cannot be established.
+    implementation_status: not-implemented
+    review_questions:
+    - save-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordSaveInstance
+      symbol: q
+      domain: An individual full Record Save (replacement Update), including its target
+        Record, actual submitted replacement information, applicable Revision, authorized
+        Modification Context and mutation authorization context. Independently submitted
+        replacements concerning the same Record Identity are distinct instances.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for establishing the authorized
+        durable information and recovery context before the dependent authoritative
+        change; its interval is the preparation attempt. Include its actual storage
+        environments and documented interface semantics. The group includes failed
+        as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+  - id: obligation.mutation.save.replacement-retention
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: Durable completion responsibility is established for this replacement.
+    guarantee:
+      predicate: The actual replacement information and necessary recovery context
+        shall remain recoverable until the outstanding responsibility is legitimately
+        resolved, including interruption before authoritative replacement and during
+        Recovery. Retaining only the previous state does not satisfy this retention
+        duty.
+    implementation_status: not-implemented
+    review_questions:
+    - save-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordSaveInstance
+      symbol: q
+      domain: An individual full Record Save (replacement Update), including its target
+        Record, actual submitted replacement information, applicable Revision, authorized
+        Modification Context and mutation authorization context. Independently submitted
+        replacements concerning the same Record Identity are distinct instances.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the actual intended replacement information
+        and necessary authorized continuation context of Save q: that information,
+        from establishment of its applicable protection (or transition start for weak
+        replacement safety) until legitimate resolution/supersession of the corresponding
+        responsibility, including downtime, and the storage failure domains containing
+        its permitted durable representations under the initial Fault Coverage. Unrelated
+        information or media are outside this scope; no interval is selected by successful
+        recovery.'
+  - id: obligation.mutation.save.completion
+    status: approved-future
+    participant: Backend
+    activation:
+      all_of:
+      - all_of:
+        - predicate: The replacement operation has been authorized under its applicable
+            mutation preconditions.
+        - predicate: This prefix first establishes that both authorization and durable
+            intended replacement information with necessary recovery context are established.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - any_of:
+        - name: intended-completion
+          predicate: The intended authorized replacement shall eventually be durably
+            established as the authoritative Record state. Later authorized replacements
+            do not retroactively invalidate this fulfilled outcome. Publication alone,
+            Catalog reconciliation or response transmission alone does not establish
+            this durable authoritative outcome.
+        - name: legitimate-discharge
+          predicate: The completion responsibility shall eventually be legitimately
+            discharged according to rc.recovery.completion.discharge.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    review_questions:
+    - save-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordSaveInstance
+      symbol: q
+      domain: An individual full Record Save (replacement Update), including its target
+        Record, actual submitted replacement information, applicable Revision, authorized
+        Modification Context and mutation authorization context. Independently submitted
+        replacements concerning the same Record Identity are distinct instances. The
+        instance also identifies the initially responsible Backend runtime; the ordinary-execution
+        case is managed by that runtime. Runtime identity is semantic, not a new persisted
+        identifier. The completion instance q explicitly includes the established
+        durable completion responsibility, applicable authorization and authoritative
+        prerequisites of that particular operation. Actual durable establishment in
+        a history remains an activation fact; the context is not selected by discovery
+        or successful fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for reading, maintaining and authoritatively
+        applying the durable intent/payload and continuation context; its interval
+        begins with the durable completion activation and ends at fulfillment or legitimate
+        discharge. Include its actual storage environments and documented interface
+        semantics. The group includes failed as well as successful interactions; it
+        is fixed by the specified activity and interval boundaries, not selected for
+        favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of operation
+        q: that information, from establishment of its applicable protection (or transition
+        start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the responsible participant/runtime identified by q, over the interval
+        from activation of this ordinary-execution case until fulfillment, legitimate
+        resolution or the first relevant service interruption. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the individual operation q, including its
+        established durable completion responsibility, applicable authorization and
+        authoritative prerequisites necessary for its authorized fulfillment. This
+        context concerns the original responsibility from durable establishment until
+        fulfillment or legitimate discharge, including all relevant interruptions;
+        it is fixed by that operation instance, not by its Record UUID alone or by
+        selecting a favorable execution interval.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.mutation.save.completion.after-interruption
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      any_of:
+      - name: intended-completion
+        predicate: The intended authorized replacement shall eventually be durably
+          established as the authoritative Record state. Later authorized replacements
+          do not retroactively invalidate this fulfilled outcome. Publication alone,
+          Catalog reconciliation or response transmission alone does not establish
+          this durable authoritative outcome.
+      - name: legitimate-discharge
+        predicate: The completion responsibility shall eventually be legitimately
+          discharged according to rc.recovery.completion.discharge.
+    implementation_status: not-implemented
+    review_questions:
+    - save-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordSaveInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (An individual full Record Save (replacement Update), including
+        its target Record, actual submitted replacement information, applicable Revision,
+        authorized Modification Context and mutation authorization context. Independently
+        submitted replacements concerning the same Record Identity are distinct instances.),
+        a specified service interruption j relevant to r while unresolved, and the
+        participants required for subsequent execution. Both r and j are fixed components
+        of q; their occurrence in the evaluated history is tested by activation. Every
+        relevant interruption has its own instance, including repeated interruptions;
+        no selection of a first, last or convenient interruption is implied. The original
+        responsibility r in q explicitly includes the established durable completion
+        responsibility, applicable authorization and authoritative prerequisites of
+        that particular operation. Actual durable establishment in a history remains
+        an activation fact; the context is not selected by discovery or successful
+        fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of the original responsibility r in
+        q for reading, maintaining and authoritatively applying the durable intent/payload
+        and continuation context; its interval begins with the durable completion
+        activation and ends at fulfillment or legitimate discharge. Include its actual
+        storage environments and documented interface semantics. The group includes
+        failed as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of the original
+        operation r in q: that information, from establishment of its applicable protection
+        (or transition start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the participants required for subsequent execution explicitly contained
+        in q, over the interval from occurrence of interruption j through fulfillment
+        or legitimate resolution of the original responsibility r. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the original operation r explicitly contained
+        in composite q, including its established durable completion responsibility,
+        applicable authorization and authoritative prerequisites necessary for its
+        authorized fulfillment. This context concerns the original responsibility
+        from durable establishment until fulfillment or legitimate discharge, including
+        all relevant interruptions; it is fixed by that operation instance, not by
+        its Record UUID alone or by selecting a favorable execution interval.
+    rationale: Post-interruption counterpart of obligation.mutation.save.completion.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#authoritative-recovery-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-selected future requirements; durable Recovery is not implemented.
+      Assumption applications use explicit local arguments; residual semantic issues
+      are identified in review questions. Existing ordinary-operation implementations
+      and API outcome semantics do not prove these cross-interruption guarantees.
+  rationale: Weak replacement safety and protection of unrelated information are already
+    specified by obligation.persistence.replacement.interruption-preservation and
+    are not duplicated as a second Save Obligation. Its ordinary authorized-replacement
+    scope includes this Save. Durable replacement retention and completion above impose
+    additional responsibilities, without permanent previous-version retention.
+- id: rc.recovery.interruption
+  title: Recovery Under Repeated Interruption
+  obligations:
+  - id: obligation.recovery.interruption.preservation
+    status: candidate
+    participant: RecoveryParticipant(q)
+    activation:
+      predicate: Recovery performs work on information protected by an outstanding
+        durable responsibility.
+    guarantee:
+      predicate: Each interrupted recovery history must retain necessary protected
+        information and continuation context; interruption alone does not discharge
+        the responsibility. Individual actions need not all be idempotent, and infinitely
+        repeated failure does not imply unconditional eventual success.
+    implementation_status: not-implemented
+    review_questions:
+    - fault-scope
+    - recovery-service
+    parameter_space:
+      name: RecoveryWorkInstance
+      symbol: q
+      domain: A particular Recovery work instance, its individually assigned participant
+        and the information/context protected by its outstanding durable responsibility,
+        including its protection interval through legitimate resolution.
+    rationale: RecoveryParticipant(q) denotes the one participant individually assigned
+      in q; each separately assigned participant is a distinct instance, never an
+      existential choice of any participant.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the information and context expressly protected
+        by the responsibility specified in q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md
+    implementation: []
+    verification: []
+    limitations: Not implemented as cross-interruption recovery; candidate predicates
+      are not established guarantees.
+- id: rc.recovery.user-information
+  title: System-Wide Protected User Information
+  obligations:
+  - id: obligation.recovery.user-information.preservation
+    status: incomplete
+    participant: Folio
+    activation:
+      predicate: User information enters a concrete durable preservation scope.
+    guarantee:
+      predicate: Termination, communication failure or protected-operation interruption
+        must not alone make that information irrecoverable. Concrete participant obligations
+        must cover each protected stage, possibly using Frontend or Backend copies;
+        discovery never authorizes Apply.
+    implementation_status: not-implemented
+    review_questions:
+    - draft-establishment
+    - preservation-discharge
+    - save-boundary
+    - create-boundary
+    parameter_space:
+      name: ProtectedInformationInstance
+      symbol: q
+      domain: A particular user-information version and its concrete established durable
+        preservation scope, including all independently assigned participants, the
+        authorized information scope and the interval from protection establishment
+        through legitimate discharge.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the information and context expressly protected
+        by the responsibility specified in q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md
+    implementation: []
+    verification: []
+    limitations: Not implemented as cross-interruption recovery; candidate predicates
+      are not established guarantees.
+- id: rc.frontend.reconnection
+  title: Safe Reconnection and Isolated Restoration
+  obligations:
+  - id: obligation.frontend.reconnection.protected-context
+    status: approved-future
+    participant: DraftPreservingFrontend
+    assumptions: []
+    activation:
+      predicate: Connection fails while local edits or unresolved submissions exist.
+    guarantee:
+      predicate: Preserve protected information while unsupported Backend-dependent
+        actions are suspended; reconnect using bounded attempts and reacquire applicable
+        permissions/current state before mutation, without blind replay or automatic
+        application of restored drafts.
+    implementation_status: not-implemented
+    review_questions:
+    - draft-establishment
+    - submission-scope
+    - historical-outcome
+  - id: obligation.frontend.reconnection.read-initialization
+    status: approved-future
+    participant: OfficialFrontend
+    assumptions: []
+    activation:
+      predicate: A new connection is established after connection loss.
+    guarantee:
+      predicate: Initialize current views by ordinary Query/Load, not event replay
+        or a mandatory manual Full Refresh solely because reconnect occurred.
+    implementation_status: not-implemented
+    review_questions:
+    - recovery-service
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md
+    implementation: []
+    verification: []
+    limitations: Not implemented as cross-interruption recovery; candidate predicates
+      are not established guarantees.
+- id: rc.recovery.vault.confidentiality
+  title: Future Vault Draft Confidentiality
+  obligations:
+  - id: obligation.recovery.vault.draft-encryption
+    status: approved-future
+    participant: DraftPreservingFrontend
+    assumptions: []
+    activation:
+      predicate: Vault-sensitive draft/reconciliation information is persisted.
+    guarantee:
+      predicate: Encrypt sensitive content before durable storage. Frontend may hold
+        permitted in-memory plaintext and must have encrypt-only capability without
+        Vault decryption keys. Do not constrain the cryptosystem here.
+    implementation_status: not-implemented
+    review_questions:
+    - vault-extension
+  traceability:
+    specification:
+    - docs/development/plans/recovery.md#vault-extension-and-security
+    implementation: []
+    verification: []
+    limitations: Not implemented as cross-interruption recovery; candidate predicates
+      are not established guarantees.
+- id: rc.mutation.create.recovery
+  title: Interrupted Record Creation Recovery
+  obligations:
+  - id: obligation.mutation.create.recovery-preparation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The participant is about to publish an authoritative representation
+        for the intended Record.
+    guarantee:
+      all_of:
+      - name: durable-creation
+        predicate: The authorized creation information, determined intended Record
+          identity and necessary recovery context shall be durably established before
+          authoritative publication.
+      - name: preparation-failure
+        predicate: If that protection cannot be established, dependent authoritative
+          publication shall not begin.
+    implementation_status: not-implemented
+    review_questions:
+    - create-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordCreationInstance
+      symbol: q
+      domain: An individual Record Create operation, including its intended content,
+        creation and Modification Contexts, intended Backend-allocated Record Identity
+        and applicable identity, Ownership and authorization requirements. The instance
+        is semantic and does not require a new runtime identifier; separate submissions
+        are not thereby identified as the same intent.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for establishing the authorized
+        durable information and recovery context before the dependent authoritative
+        change; its interval is the preparation attempt. Include its actual storage
+        environments and documented interface semantics. The group includes failed
+        as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+  - id: obligation.mutation.create.preservation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: Durable creation information is established for the outstanding creation
+        responsibility.
+    guarantee:
+      predicate: The intended identity, creation information and context required
+        to fulfill that responsibility shall remain recoverable until legitimate resolution,
+        including interruption before publication and during Recovery.
+    implementation_status: not-implemented
+    review_questions:
+    - create-boundary
+    - fault-scope
+    parameter_space:
+      name: RecordCreationInstance
+      symbol: q
+      domain: An individual Record Create operation, including its intended content,
+        creation and Modification Contexts, intended Backend-allocated Record Identity
+        and applicable identity, Ownership and authorization requirements. The instance
+        is semantic and does not require a new runtime identifier; separate submissions
+        are not thereby identified as the same intent.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the authorized creation information, intended
+        identity and continuation context of creation q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  - id: obligation.mutation.create.completion
+    status: approved-future
+    participant: Backend
+    activation:
+      all_of:
+      - predicate: This prefix first establishes that authorized creation information,
+          intended identity and sufficient recovery context are durable.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - any_of:
+        - name: intended-creation
+          predicate: The intended Record shall eventually be durably established with
+            the identity associated with this creation instance. A recoverable content
+            copy without establishment of that Record is insufficient to fulfill intended
+            creation.
+        - name: legitimate-discharge
+          predicate: The completion responsibility shall eventually be legitimately
+            discharged according to rc.recovery.completion.discharge.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    review_questions:
+    - create-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordCreationInstance
+      symbol: q
+      domain: An individual Record Create operation, including its intended content,
+        creation and Modification Contexts, intended Backend-allocated Record Identity
+        and applicable identity, Ownership and authorization requirements. The instance
+        is semantic and does not require a new runtime identifier; separate submissions
+        are not thereby identified as the same intent. The instance also identifies
+        the initially responsible Backend runtime; the ordinary-execution case is
+        managed by that runtime. Runtime identity is semantic, not a new persisted
+        identifier. The completion instance q explicitly includes the established
+        durable completion responsibility, applicable authorization and authoritative
+        prerequisites of that particular operation. Actual durable establishment in
+        a history remains an activation fact; the context is not selected by discovery
+        or successful fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for reading, maintaining and authoritatively
+        applying the durable intent/payload and continuation context; its interval
+        begins with the durable completion activation and ends at fulfillment or legitimate
+        discharge. Include its actual storage environments and documented interface
+        semantics. The group includes failed as well as successful interactions; it
+        is fixed by the specified activity and interval boundaries, not selected for
+        favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of operation
+        q: that information, from establishment of its applicable protection (or transition
+        start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the responsible participant/runtime identified by q, over the interval
+        from activation of this ordinary-execution case until fulfillment, legitimate
+        resolution or the first relevant service interruption. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the individual operation q, including its
+        established durable completion responsibility, applicable authorization and
+        authoritative prerequisites necessary for its authorized fulfillment. This
+        context concerns the original responsibility from durable establishment until
+        fulfillment or legitimate discharge, including all relevant interruptions;
+        it is fixed by that operation instance, not by its Record UUID alone or by
+        selecting a favorable execution interval.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.mutation.create.completion.after-interruption
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      any_of:
+      - name: intended-creation
+        predicate: The intended Record shall eventually be durably established with
+          the identity associated with this creation instance. A recoverable content
+          copy without establishment of that Record is insufficient to fulfill intended
+          creation.
+      - name: legitimate-discharge
+        predicate: The completion responsibility shall eventually be legitimately
+          discharged according to rc.recovery.completion.discharge.
+    implementation_status: not-implemented
+    review_questions:
+    - create-boundary
+    - completion-discharge
+    - progress-scope
+    parameter_space:
+      name: RecordCreationInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (An individual Record Create operation, including its intended
+        content, creation and Modification Contexts, intended Backend-allocated Record
+        Identity and applicable identity, Ownership and authorization requirements.
+        The instance is semantic and does not require a new runtime identifier; separate
+        submissions are not thereby identified as the same intent.), a specified service
+        interruption j relevant to r while unresolved, and the participants required
+        for subsequent execution. Both r and j are fixed components of q; their occurrence
+        in the evaluated history is tested by activation. Every relevant interruption
+        has its own instance, including repeated interruptions; no selection of a
+        first, last or convenient interruption is implied. The original responsibility
+        r in q explicitly includes the established durable completion responsibility,
+        applicable authorization and authoritative prerequisites of that particular
+        operation. Actual durable establishment in a history remains an activation
+        fact; the context is not selected by discovery or successful fulfillment.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of the original responsibility r in
+        q for reading, maintaining and authoritatively applying the durable intent/payload
+        and continuation context; its interval begins with the durable completion
+        activation and ends at fulfillment or legitimate discharge. Include its actual
+        storage environments and documented interface semantics. The group includes
+        failed as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the durable authorized intent/payload, intended
+        identity where applicable and necessary continuation context of the original
+        operation r in q: that information, from establishment of its applicable protection
+        (or transition start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized operation completion,
+        concerning the participants required for subsequent execution explicitly contained
+        in q, over the interval from occurrence of interruption j through fulfillment
+        or legitimate resolution of the original responsibility r. External eligibility
+        does not exclude Folio-owned scheduling, work-selection, coordination, deadlock
+        or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    - assumption: assumption.external-interaction.operation.completion-prerequisites
+      argument: The completion context of the original operation r explicitly contained
+        in composite q, including its established durable completion responsibility,
+        applicable authorization and authoritative prerequisites necessary for its
+        authorized fulfillment. This context concerns the original responsibility
+        from durable establishment until fulfillment or legitimate discharge, including
+        all relevant interruptions; it is fixed by that operation instance, not by
+        its Record UUID alone or by selecting a favorable execution interval.
+    rationale: Post-interruption counterpart of obligation.mutation.create.completion.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+  - id: obligation.mutation.create.identity-integrity
+    status: approved-future
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: The participant executes or recovers an established durable Record
+        creation responsibility.
+    guarantee:
+      predicate: Fulfillment of that responsibility shall not establish additional
+        independent Records as unintended effects of the same creation instance. This
+        does not require recognition of separately submitted requests as the same
+        user intent.
+    implementation_status: not-implemented
+    parameter_space:
+      name: RecordCreationInstance
+      symbol: q
+      domain: An individual Record Create operation, including its intended content,
+        creation and Modification Contexts, intended Backend-allocated Record Identity
+        and applicable identity, Ownership and authorization requirements. The instance
+        is semantic and does not require a new runtime identifier; separate submissions
+        are not thereby identified as the same intent.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#authoritative-recovery-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-selected future requirements; durable Recovery is not implemented.
+      Assumption applications use explicit local arguments; residual semantic issues
+      are identified in review questions. Existing ordinary-operation implementations
+      and API outcome semantics do not prove these cross-interruption guarantees.
+- id: rc.recovery.completion.discharge
+  title: Legitimate Completion Discharge
+  obligations:
+  - id: obligation.recovery.completion.discharge-integrity
+    status: approved-future
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: The participant releases an outstanding completion responsibility
+        without establishing its intended outcome.
+    guarantee:
+      all_of:
+      - name: authorization
+        any_of:
+        - predicate: Valid user authorization permits abandonment under the applicable
+            operation contract.
+        - predicate: An explicitly authorized superseding operation permits discharge
+            of that responsibility.
+        - predicate: Another explicitly established contractual discharge condition
+            applies.
+      - name: preservation-continuity
+        predicate: Discharge shall not violate independent information-preservation
+          responsibilities.
+      - name: authoritative-integrity
+        predicate: Discharge shall not authorize otherwise impermissible authoritative
+          changes or reversal of established successful effects.
+      - name: truthful-outcome
+        predicate: Discharge without intended completion shall not be represented
+          as successful completion of the original operation.
+    implementation_status: not-implemented
+    review_questions:
+    - completion-discharge
+    parameter_space:
+      name: DurableOperationInstance
+      symbol: q
+      domain: An operation instance subject to an established durable completion responsibility.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#authoritative-recovery-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-selected future requirements; durable Recovery is not implemented.
+      Assumption applications use explicit local arguments; residual semantic issues
+      are identified in review questions. Existing ordinary-operation implementations
+      and API outcome semantics do not prove these cross-interruption guarantees.
+  rationale: Termination, Recovery interruption, communication failure, missing confirmation,
+    temporary or permanent external resource unavailability, completion difficulty,
+    missing recovery evidence and failure of an assigned Assumption do not independently
+    authorize discharge. This contract establishes no cancellation interface or blanket
+    abandonment/supersession permission.
+- id: rc.recovery.authoritative-boundaries
+  title: Authoritative Recovery Authorization and Conflict Integrity
+  obligations:
+  - id: obligation.recovery.authoritative.authorization
+    status: approved-future
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: The participant executes or recovers a durable Move, Save or Create
+        responsibility.
+    guarantee:
+      all_of:
+      - name: authorization
+        predicate: Respect the original operation's authorization and Revision semantics.
+          Current-state Move and strict expected-Revision Move remain distinct; do
+          not silently retry a strict operation against a freshly loaded base. Save
+          must not bypass applicable Revision, Ownership, compatibility, protected
+          current/candidate declarations or other mutation authorization.
+      - name: missing-entries
+        predicate: Do not recreate missing Entries or Children without the required
+          authorization; recovery discovery does not itself authorize application.
+    implementation_status: not-implemented
+    review_questions: []
+    parameter_space:
+      name: DurableOperationInstance
+      symbol: q
+      domain: An individual durable Move, Save or Create responsibility and the authoritative
+        prerequisites, protected information and authorization context relevant to
+        its execution or Recovery.
+  - id: obligation.recovery.authoritative.external-conflict
+    status: approved-future
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A relevant uncoordinated external authoritative change invalidates
+        completion prerequisites of an outstanding operation instance.
+    guarantee:
+      all_of:
+      - name: containment
+        predicate: Do not perform otherwise unauthorized overwrites or destructive
+          conflict resolution.
+      - name: unresolved-responsibility
+        predicate: Do not treat the external change as automatic discharge; the responsibility
+          remains unresolved until fulfilled or legitimately discharged. Independent
+          information and recovery-context preservation retain their applicable protection.
+      - name: truthful-outcome
+        predicate: Do not falsely report successful completion of the original operation.
+    implementation_status: not-implemented
+    review_questions: []
+    parameter_space:
+      name: DurableOperationInstance
+      symbol: q
+      domain: An individual durable Move, Save or Create responsibility and the authoritative
+        prerequisites, protected information and authorization context relevant to
+        its execution or Recovery.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#authoritative-recovery-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-selected future requirements; durable Recovery is not implemented.
+      Assumption applications use explicit local arguments; residual semantic issues
+      are identified in review questions. Existing ordinary-operation implementations
+      and API outcome semantics do not prove these cross-interruption guarantees.
+- id: rc.mutation.directory.create.recovery
+  title: Durable Directory Creation Integrity
+  obligations:
+  - id: obligation.mutation.directory.create.context-preservation
+    status: approved-future
+    participant: Backend
+    activation:
+      predicate: A durable creation responsibility is established for the intended
+        logical Directory.
+    guarantee:
+      predicate: The intended Directory identity, necessary Directory metadata and
+        context required to fulfill the outstanding creation responsibility shall
+        remain recoverable until legitimate resolution, including interruption before
+        metadata publication and during Recovery.
+    implementation_status: not-implemented
+    review_questions:
+    - directory-boundary
+    - fault-scope
+    parameter_space:
+      name: DirectoryCreationInstance
+      symbol: q
+      domain: An individual logical Directory Create operation, including its intended
+        identity, required Directory metadata and applicable creation and non-overwrite
+        requirements. Exact durable-responsibility establishment and ancestor/bootstrap
+        boundaries remain incomplete; this domain does not import the Record creation
+        boundary.
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for maintaining the information/context
+        expressly protected by this obligation; its interval begins at this protection
+        activation and ends only at legitimate resolution or permitted supersession
+        of this protection responsibility. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the intended Directory identity, necessary
+        metadata and durable creation context of q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  - id: obligation.mutation.directory.create.completion-integrity
+    status: approved-future
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: The participant establishes or represents fulfillment of a durable
+        Directory creation responsibility.
+    guarantee:
+      predicate: Fulfillment requires durable establishment of the intended logical
+        Directory with its intended identity and necessary authoritative metadata,
+        respecting creation and non-overwrite constraints. A physical folder without
+        established Directory metadata is insufficient.
+    implementation_status: not-implemented
+    review_questions:
+    - directory-boundary
+    parameter_space:
+      name: DirectoryCreationInstance
+      symbol: q
+      domain: An individual logical Directory Create operation, including its intended
+        identity, required Directory metadata and applicable creation and non-overwrite
+        requirements. Exact durable-responsibility establishment and ancestor/bootstrap
+        boundaries remain incomplete; this domain does not import the Record creation
+        boundary.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d26--authoritative-recovery-responsibilities
+    - docs/contracts/mutations.md
+    - docs/architecture/recovery/README.md#directory-scope
+    implementation: []
+    verification: []
+    limitations: Approved future preservation and completion-integrity criteria only;
+      no complete Directory durable activation or eventual-completion specification
+      is selected. Interrupted ancestor/bootstrap treatment and distinct Rename completion
+      remain open. Record activation semantics are not silently reused.
+- id: rc.recovery.recognition
+  title: Durable Responsibility Recognition
+  obligations:
+  - id: obligation.recovery.recognition.outstanding-responsibility
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: OutstandingResponsibilityInstance
+      symbol: q
+      domain: An actual established durable authoritative responsibility, with its
+        relevant scope and lifetime, that has not been fulfilled or legitimately discharged.
+        Membership does not depend on successful discovery by the Backend.
+    activation:
+      predicate: The participant resumes management of authoritative information relevant
+        to this outstanding responsibility.
+    guarantee:
+      predicate: Before permitting behavior whose validity depends on resolution,
+        establish whether this responsibility remains outstanding, or conservatively
+        restrict such behavior while the relevant status cannot be established. Missing
+        or inaccessible evidence does not exempt conservative restriction; identifying
+        every individual operation is not required.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.recognition.evidence-integrity
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RecoveryAssessmentInstance
+      symbol: q
+      domain: An assessment of a potentially outstanding authoritative responsibility.
+    activation:
+      predicate: The participant determines or communicates whether the specified
+        responsibility has been resolved.
+    guarantee:
+      all_of:
+      - predicate: Do not classify the responsibility as fulfilled or legitimately
+          discharged without sufficient supporting evidence.
+      - predicate: Absence or inaccessibility of expected recovery evidence does not
+          by itself establish that the responsibility never existed or has been resolved.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Safety recognition concerns actual responsibilities, not only successfully
+    discovered ones. No successful-storage-access prerequisite or eventual recognition
+    guarantee is introduced.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.progress
+  title: Outstanding Responsibility Progress
+  obligations:
+  - id: obligation.recovery.progress.non-abandonment
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RecoverableResponsibilityInstance
+      symbol: q
+      domain: An outstanding durable responsibility and its relevant progress context;
+        admissibility does not depend on Folio successfully recognizing, scheduling
+        or executing work. The instance also identifies the initially responsible
+        Backend runtime; the ordinary-execution case is managed by that runtime. Runtime
+        identity is semantic, not a new persisted identifier.
+    activation:
+      all_of:
+      - predicate: Authorized progress toward resolution is possible under independently
+          established authorization and external conditions.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - predicate: While applicable progress conditions hold, do not indefinitely
+          prevent or neglect available authorized progress through Folio-owned work
+          selection or execution behavior. Possibility of progress does not assume
+          successful Folio scheduling or execution.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized progress toward responsibility
+        resolution, concerning the responsible participant/runtime identified by q,
+        over the interval from activation of this ordinary-execution case until fulfillment,
+        legitimate resolution or the first relevant service interruption. External
+        eligibility does not exclude Folio-owned scheduling, work-selection, coordination,
+        deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.recovery.progress.non-abandonment.after-interruption
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RecoverableResponsibilityInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (An outstanding durable responsibility and its relevant progress
+        context; admissibility does not depend on Folio successfully recognizing,
+        scheduling or executing work.), a specified service interruption j relevant
+        to r while unresolved, and the participants required for subsequent execution.
+        Both r and j are fixed components of q; their occurrence in the evaluated
+        history is tested by activation. Every relevant interruption has its own instance,
+        including repeated interruptions; no selection of a first, last or convenient
+        interruption is implied.
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      predicate: For the original responsibility r in q, whenever authorized progress
+        is possible and the applicable progress conditions continue to hold, do not
+        indefinitely prevent or neglect available authorized progress through Folio-owned
+        work selection or execution. Interruption does not itself resolve r; authorization
+        and external conditions do not assume successful Folio scheduling.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized progress toward responsibility
+        resolution, concerning the participants required for subsequent execution
+        explicitly contained in q, over the interval from occurrence of interruption
+        j through fulfillment or legitimate resolution of the original responsibility
+        r. External eligibility does not exclude Folio-owned scheduling, work-selection,
+        coordination, deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    rationale: Post-interruption counterpart of obligation.recovery.progress.non-abandonment.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+    review_questions:
+    - progress-scope
+  - id: obligation.recovery.progress.blocked-responsibility
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: BlockedResponsibilityInstance
+      symbol: q
+      domain: An outstanding responsibility whose authorized fulfillment cannot currently
+        proceed.
+    activation:
+      predicate: The participant encounters a condition preventing authorized fulfillment.
+    guarantee:
+      all_of:
+      - predicate: The blocking condition does not independently authorize discharge
+          or otherwise impermissible authoritative changes.
+      - predicate: When reporting the responsibility, distinguish established blocking
+          facts from unresolved uncertainty.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Continuation across interruption is already required by operation-specific
+    completion/retention and discharge integrity in Group B. No duplicate continuation
+    or general eventual-completion Obligation is added. Non-abandonment constrains
+    available authorized work, without retry frequency, order, duration or initialization-completion
+    requirements.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.derived-state.reconciliation
+  title: Derived-state Reconciliation After Recovery
+  obligations:
+  - id: obligation.recovery.derived-state.readiness-integrity
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RecoveredAuthoritativeScope
+      symbol: q
+      domain: An authoritative scope affected by Recovery and the derived information
+        required by its services.
+    activation:
+      predicate: The participant permits service whose correctness depends on derived
+        information affected by Recovery.
+    guarantee:
+      predicate: Before the service relies on that information as valid current information,
+        it shall satisfy its applicable consistency guarantees. Existing snapshot
+        and inconsistency-warning semantics remain valid; failed retrieval requires
+        withholding unsupported readiness, not successful retrieval.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.derived-state.resolution-independence
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: DurableOperationInstance
+      symbol: q
+      domain: An operation instance subject to an established durable responsibility.
+    activation:
+      predicate: The participant uses derived-state reconciliation results to assess
+        resolution of the operation.
+    guarantee:
+      predicate: Successful derived-state reconciliation alone does not establish
+        fulfillment or legitimate discharge of the operation responsibility.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Reuse rc.catalog.authority, rc.catalog.publication, rc.catalog.consistency
+    and rc.catalog.reconciliation for authoritative basis, validated projection/publication,
+    non-repair and Refresh semantics. Do not duplicate their authoritative-basis guarantee
+    or add a conditional exemption for false publication/readiness. Inaccessible sources
+    are not absent sources; no reconciliation attempt is guaranteed to succeed.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.service.admission
+  title: Service Admission Under Unresolved Recovery
+  obligations:
+  - id: obligation.recovery.service.safe-admission
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: ServiceAdmissionInstance
+      symbol: q
+      domain: An individual service execution involving authoritative or derived information
+        potentially affected by unresolved Recovery conditions.
+    activation:
+      predicate: The participant permits execution of this service.
+    guarantee:
+      all_of:
+      - predicate: Establish applicable authoritative preconditions before behavior
+          dependent on them.
+      - predicate: Execution shall not violate independently applicable outstanding
+          responsibilities; establish isolation including indirect Ownership, Directory
+          membership, placement and shared Catalog dependencies.
+      - predicate: Derived information relied upon shall satisfy applicable consistency
+          and interpretation guarantees.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.service.conservative-restriction
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RestrictedServiceInstance
+      symbol: q
+      domain: A requested service potentially affected by unresolved Recovery conditions.
+    activation:
+      predicate: The service is requested while its required safe execution conditions
+        cannot be established.
+    guarantee:
+      predicate: Do not execute the service under unestablished required preconditions.
+        Conservative global restriction is permissible where a more precise safe boundary
+        cannot be established, subject to existing contracts and restoration requirements.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.service.restricted-result-integrity
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: RestrictedServiceResultInstance
+      symbol: q
+      domain: An externally communicated service result affected by unresolved Recovery
+        or authoritative inconsistency.
+    activation:
+      predicate: The participant communicates this service result.
+    guarantee:
+      predicate: Do not misrepresent established validity, completeness, consistency
+        or availability of the requested service.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: 'C-I permits scoped restrictions with sufficient isolation; initial implementation
+    need not provide scoped availability. Existing global Catalog Inconsistent restrictions
+    remain binding. Admission concerns dependent behavior, not IPC Accepted: execution-time
+    validation need not precede runtime Acceptance. No new readiness enumeration or
+    Recovery Mode is selected.'
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.service.restoration
+  title: Restoration of Service Availability
+  obligations:
+  - id: obligation.recovery.service.restore-availability
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: ServiceRestrictionInstance
+      symbol: q
+      domain: A particular service restriction established because of unresolved Recovery
+        or associated derived-state inconsistency. The instance also identifies the
+        initially responsible Backend runtime; the ordinary-execution case is managed
+        by that runtime. Runtime identity is semantic, not a new persisted identifier.
+    activation:
+      all_of:
+      - all_of:
+        - predicate: The specified restriction remains in effect.
+        - predicate: The conditions that justified it have been resolved.
+        - predicate: All remaining prerequisites for removal of this restriction are
+            currently satisfied.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - predicate: If the conditions permitting removal continue to hold, eventually
+          remove this restriction. It cannot remain indefinitely once those conditions
+          become and remain satisfied. Reappearance of legitimate justification does
+          not require removal while that justification holds; possible future reappearance
+          is not grounds to ignore the current duty. Other independently justified
+          restrictions remain in force.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.execution.progress
+      argument: The external execution context for removal of this specified service
+        restriction, concerning the responsible participant/runtime identified by
+        q, over the interval from activation of this ordinary-execution case until
+        fulfillment, legitimate resolution or the first relevant service interruption.
+        External eligibility does not exclude Folio-owned scheduling, work-selection,
+        coordination, deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.recovery.service.restore-availability.after-interruption
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: ServiceRestrictionInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (A particular service restriction established because of unresolved
+        Recovery or associated derived-state inconsistency.), a specified service
+        interruption j relevant to r while unresolved, and the participants required
+        for subsequent execution. Both r and j are fixed components of q; their occurrence
+        in the evaluated history is tested by activation. Every relevant interruption
+        has its own instance, including repeated interruptions; no selection of a
+        first, last or convenient interruption is implied.
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      predicate: For the restriction r in q, once its justification is resolved and
+        all remaining removal prerequisites become and remain satisfied, eventually
+        remove that restriction. Renewed legitimate justification may prevent removal,
+        but speculative future justification cannot excuse indefinite restriction.
+        Other independently justified restrictions remain.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.execution.progress
+      argument: The external execution context for removal of this specified service
+        restriction, concerning the participants required for subsequent execution
+        explicitly contained in q, over the interval from occurrence of interruption
+        j through fulfillment or legitimate resolution of the original responsibility
+        r. External eligibility does not exclude Folio-owned scheduling, work-selection,
+        coordination, deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    rationale: Post-interruption counterpart of obligation.recovery.service.restore-availability.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+    review_questions:
+    - progress-scope
+  rationale: C-III is conditional eventual restoration, with future persistence in
+    the Guarantee, never in Activation. No bounded time, successful-restoration assumption
+    or automatic conflict resolution is required. Apply only relevant external resources/resumption
+    opportunities; applications are not a mandatory family-wide matrix.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.outcome.reconciliation
+  title: Evidence-based Outcome Reconciliation
+  obligations:
+  - id: obligation.recovery.outcome.backend-evidence-based-classification
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: OperationOutcomeAssessment
+      symbol: q
+      domain: An assessment by this participant of an individual authoritative operation
+        outcome.
+    activation:
+      predicate: The participant establishes or communicates an outcome classification.
+    guarantee:
+      all_of:
+      - predicate: Support the classification with sufficient evidence under the established
+          NotApplied, Applied, PartiallyApplied and Unknown semantics.
+      - predicate: Current authoritative equivalence to an intended result alone does
+          not establish that the specified historical execution occurred.
+      - predicate: Insufficient evidence does not establish that no authoritative
+          effect occurred.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.outcome.backend-uncertainty-preservation
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: UncertainOperationOutcome
+      symbol: q
+      domain: An operation outcome not determinable by this participant from currently
+        available evidence.
+    activation:
+      predicate: The participant cannot establish this operation outcome from available
+        evidence.
+    guarantee:
+      predicate: Until sufficient evidence supports a more specific outcome, preserve
+        the distinction between unresolved uncertainty and an established outcome
+        in subsequent interpretation and reporting. Missing or invalid Frontend confirmation
+        is not Backend-confirmed Unknown.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.outcome.frontend-evidence-based-classification
+    status: approved-future
+    participant: RequestingFrontend
+    parameter_space:
+      name: OperationOutcomeAssessment
+      symbol: q
+      domain: An assessment by this participant of an individual authoritative operation
+        outcome.
+    activation:
+      predicate: The participant establishes or communicates an outcome classification.
+    guarantee:
+      all_of:
+      - predicate: Support the classification with sufficient evidence under the established
+          NotApplied, Applied, PartiallyApplied and Unknown semantics.
+      - predicate: Current authoritative equivalence to an intended result alone does
+          not establish that the specified historical execution occurred.
+      - predicate: Insufficient evidence does not establish that no authoritative
+          effect occurred.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.outcome.frontend-uncertainty-preservation
+    status: approved-future
+    participant: RequestingFrontend
+    parameter_space:
+      name: UncertainOperationOutcome
+      symbol: q
+      domain: An operation outcome not determinable by this participant from currently
+        available evidence.
+    activation:
+      predicate: The participant cannot establish this operation outcome from available
+        evidence.
+    guarantee:
+      predicate: Until sufficient evidence supports a more specific outcome, preserve
+        the distinction between unresolved uncertainty and an established outcome
+        in subsequent interpretation and reporting. Missing or invalid Frontend confirmation
+        is not Backend-confirmed Unknown.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.recovery.outcome.backend-retry-authorization
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: UncertainOperationRetry
+      symbol: q
+      domain: A proposed repetition or independently submitted re-execution of an
+        operation with uncertain previous execution outcome.
+    activation:
+      predicate: The Backend initiates repetition or re-execution as outcome reconciliation.
+    guarantee:
+      predicate: Require an applicable authorization basis and satisfy mutation and
+        outstanding-responsibility constraints. Uncertainty, missing response or MutationId
+        alone does not authorize replay. Authorized continuation of an established
+        durable responsibility may use its existing authorization context; fresh user
+        authorization is not universally required.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: C-II rejects universal historical outcome availability. Reuse obligation.communication.retry.uncertain-outcome
+    for RequestingFrontend retry authorization and existing outcome validation/missing-confirmation
+    contracts. Each listed participant independently owes its assessment duties. Current
+    state, actual history, responsibility, confirmation and insufficient evidence
+    differ. No receipts, durable Acceptance, deduplication, exactly-once, replay or
+    eventual-delivery guarantee; no indefinite history retention after applicable
+    duties resolve. D28 establishes authoritative-protection evidence as a possible
+    Frontend discharge basis, with workflow-specific evidence refinements retained.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.recovery.intervention.containment
+  title: Recovery Requiring Additional Resolution
+  obligations:
+  - id: obligation.recovery.intervention.authority-boundary
+    status: approved-future
+    participant: Backend
+    parameter_space:
+      name: UnresolvedRecoveryConflict
+      symbol: q
+      domain: An outstanding Recovery condition for which no authorized resolution
+        can currently be established.
+    activation:
+      predicate: The participant encounters this condition while a valid authorized
+        resolution cannot be established.
+    guarantee:
+      all_of:
+      - predicate: Do not select an authoritative resolution solely because it restores
+          structural validity or service availability.
+      - predicate: Independently applicable information preservation responsibilities
+          remain in force.
+      - predicate: Any subsequent resolution must satisfy applicable authorization,
+          mutation and discharge contracts.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Applies Group B authorization, external-conflict and discharge boundaries
+    to intervention; structural validity does not imply authorized resolution. Deleting
+    a conflicting representation merely to reconstruct Catalog is not authorization.
+    No mandatory list, interface, command, enumeration or intervention workflow is
+    selected.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d27--reconciliation-and-service-responsibilities
+    - docs/architecture/recovery/README.md#reconciliation-and-service-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group C future requirements; not implementation
+      satisfaction. Existing contracts incorporated by reference remain in force;
+      application arguments are explicit; workflow refinements remain separately identified.
+- id: rc.frontend.draft.establishment
+  title: Durable Draft Establishment
+  obligations:
+  - id: obligation.frontend.draft.checkpoint-progress
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftEditingInstance
+      symbol: q
+      domain: An applicable official draft-preserving editing workflow containing
+        user-authored information requiring protection, whether or not the participant
+        has labeled it for protection. This editing instance includes its responsible
+        Frontend runtime and the interval from pending protection through legitimate
+        protection, supersession or discard.
+    activation:
+      predicate: The workflow contains information requiring draft protection.
+    guarantee:
+      predicate: Establish durable draft protection under the applicable meaningful
+        checkpoint policy unless otherwise legitimately protected, superseded or discarded.
+        Under continuing applicable conditions, do not indefinitely neglect pending
+        protection, including information that stops changing without a subsequent
+        edit. Ordinary editing may have an unprotected window; no numerical loss bound
+        or every-edit survival guarantee is established.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.execution.progress
+      argument: The external execution context for establishment of pending draft
+        protection, concerning the responsible participant/runtime identified by q,
+        over the interval from pending protection activation until sufficient protection,
+        legitimate supersession or authorized discard. External eligibility does not
+        exclude Folio-owned scheduling, work-selection, coordination, deadlock or
+        starvation defects.
+    - assumption: assumption.execution.runtime-survival
+      argument: The responsible Frontend runtime and pending-checkpoint establishment
+        interval explicitly identified in q; this application concerns currently unprotected
+        information, never established retention.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+  - id: obligation.frontend.draft.checkpoint-protection
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftCheckpointInstance
+      symbol: q
+      domain: An attempted establishment or replacement of a durable draft checkpoint.
+    activation:
+      predicate: The participant establishes the specified checkpoint as successful.
+    guarantee:
+      predicate: Successful establishment protects the intended draft information
+        under its applicable durable protection semantics.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for establishing the intended checkpoint
+        information; its interval is this checkpoint attempt. Include its actual storage
+        environments and documented interface semantics. The group includes failed
+        as well as successful interactions; it is fixed by the specified activity
+        and interval boundaries, not selected for favorable history behavior.
+  - id: obligation.frontend.draft.checkpoint-previous-protection
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftCheckpointInstance
+      symbol: q
+      domain: An attempted establishment or replacement of a durable draft checkpoint
+        and independently protected previous information.
+    activation:
+      predicate: The participant attempts the checkpoint.
+    guarantee:
+      predicate: Failed establishment shall not destroy independently protected previous
+        draft information. A successful later durable draft may supersede ordinary
+        earlier draft protection only under the discharge contract; independent submission
+        responsibilities remain.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for attempting checkpoint replacement
+        while retaining the independently protected prior version; its interval is
+        this checkpoint attempt. Include its actual storage environments and documented
+        interface semantics. The group includes failed as well as successful interactions;
+        it is fixed by the specified activity and interval boundaries, not selected
+        for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the independently protected previous draft
+        information associated with checkpoint attempt q: that information, from establishment
+        of its applicable protection (or transition start for weak replacement safety)
+        until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+  - id: obligation.frontend.draft.protection-status
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftProtectionAssessment
+      symbol: q
+      domain: An assessment or communication of draft durable-protection status, including
+        an attempted checkpoint.
+    activation:
+      predicate: The participant determines or communicates protection status.
+    guarantee:
+      predicate: Distinguish established durable protection from unconfirmed or unestablished
+        protection; an unsuccessful or unconfirmed checkpoint shall not be represented
+        as successful.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: D-I permits an ordinary unprotected editing window without indefinite
+    checkpoint avoidance. Failure need not end editing and does not authorize abandonment
+    or bypass submission/release gates. Separate protection correctness, previous
+    retention and truthful status applicability.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.
+- id: rc.frontend.draft.workflow-boundary
+  title: Safe Editing Workflow Boundaries
+  obligations:
+  - id: obligation.frontend.draft.voluntary-release
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftWorkflowExitInstance
+      symbol: q
+      domain: Any participant-controlled transition that would release the last effective
+        representation of information in an applicable editing workflow, regardless
+        of command name.
+    activation:
+      predicate: The participant voluntarily releases the active representation of
+        the specified information.
+    guarantee:
+      any_of:
+      - predicate: The information retains sufficient protection through another established
+          authorized representation, appropriate to the workflow and its remaining
+          lifetime.
+      - predicate: Valid user authorization permits abandonment of this specified
+          information.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: Save attempts authority without immediate discharge; Close and Preserve
+    retains information; Navigate Away and orderly exit do not authorize Discard.
+    A valid in-runtime transfer may suffice for continued editing, but memory about
+    to be destroyed does not suffice at workflow/runtime end. On protection failure
+    retain the active representation, establish another sufficient representation
+    or obtain scoped abandonment authorization. Forced termination is not Discard
+    and does not promise successful cleanup.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.
+- id: rc.frontend.draft.restoration
+  title: Protected Draft Restoration
+  obligations:
+  - id: obligation.frontend.draft.recovery-access
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: RecoverableDraftInstance
+      symbol: q
+      domain: Actual durably protected draft information with an outstanding preservation
+        responsibility, including information not successfully discovered by the participant.
+        The instance also identifies the initially responsible Frontend runtime; the
+        ordinary-execution case is managed by that runtime. Runtime identity is semantic,
+        not a new persisted identifier.
+    activation:
+      all_of:
+      - predicate: The participant resumes management of the relevant draft scope.
+      - predicate: The initially responsible runtime identified in q is managing this
+          responsibility in its ordinary execution case, before a relevant service
+          interruption.
+    guarantee:
+      any_of:
+      - predicate: Eventually make the information available for authorized retrieval
+          or restoration while its responsibility remains outstanding and applicable
+          access conditions continue to permit access. Do not indefinitely render
+          it inaccessible through Folio-owned discovery, scheduling or execution behavior.
+          No automatic editor restoration is required.
+      - predicate: A relevant service interruption actually occurs after this activation
+          while this responsibility remains unresolved; the corresponding after-interruption
+          Obligation then requires its continuation under its own explicit Assignment.
+          This alternative satisfies only the ordinary-execution case, not fulfillment
+          or discharge of the underlying responsibility. Mere failure to select or
+          execute work, internal deadlock or a protection label does not establish
+          a service interruption.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for reading and exposing the specified
+        protected draft information/context; its interval begins with the applicable
+        access activation and ends at authorized accessibility or legitimate discharge.
+        Include its actual storage environments and documented interface semantics.
+        The group includes failed as well as successful interactions; it is fixed
+        by the specified activity and interval boundaries, not selected for favorable
+        history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the actual protected draft information and
+        interpretation context of q, regardless of discovery: that information, from
+        establishment of its applicable protection (or transition start for weak replacement
+        safety) until legitimate resolution/supersession of the corresponding responsibility,
+        including downtime, and the storage failure domains containing its permitted
+        durable representations under the initial Fault Coverage. Unrelated information
+        or media are outside this scope; no interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized accessibility of the
+        actual protected draft, concerning the responsible participant/runtime identified
+        by q, over the interval from activation of this ordinary-execution case until
+        fulfillment, legitimate resolution or the first relevant service interruption.
+        External eligibility does not exclude Folio-owned scheduling, work-selection,
+        coordination, deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in q, during
+        its outstanding execution interval; requirements are the independently specified
+        external facilities for that activity, not successful Folio execution, internal
+        locks, Ownership conflicts or everything needed for its Guarantee to hold.
+    rationale: 'E consolidation: this ID owns the ordinary-execution case. Its original
+      Guarantee is retained as the first alternative; an actual interruption moves
+      continuation to the paired after-interruption declaration without resolving
+      or discharging the underlying responsibility. Normal execution requires no interruption
+      or restart. The pair covers forced and orderly service interruption; Runtime
+      Survival is not used to hide either case. Independent preservation and safety
+      are unchanged.'
+  - id: obligation.frontend.draft.recovery-access.after-interruption
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: RecoverableDraftInstanceInterruptionContext
+      symbol: q
+      domain: A composite semantic instance comprising the original responsibility
+        instance r (Actual durably protected draft information with an outstanding
+        preservation responsibility, including information not successfully discovered
+        by the participant.), a specified service interruption j relevant to r while
+        unresolved, and the participants required for subsequent execution. Both r
+        and j are fixed components of q; their occurrence in the evaluated history
+        is tested by activation. Every relevant interruption has its own instance,
+        including repeated interruptions; no selection of a first, last or convenient
+        interruption is implied.
+    activation:
+      predicate: The history prefix establishes occurrence of the specified interruption
+        j in q while the original responsibility r in q remains outstanding. Successful
+        discovery or resumption is not required for activation.
+    guarantee:
+      predicate: For the actual protected draft r in q, eventually make its information
+        available for authorized retrieval or restoration while its preservation responsibility
+        remains outstanding and applicable access conditions continue to permit it.
+        Folio-owned discovery, work-selection or execution failure shall not indefinitely
+        prevent access. No automatic editor restoration or authoritative Apply is
+        required.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of the original responsibility r in
+        q for reading and exposing the specified protected draft information/context;
+        its interval begins with the applicable access activation and ends at authorized
+        accessibility or legitimate discharge. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+    - assumption: assumption.environment.storage.no-external-irreversible-loss
+      argument: 'The protection scope of the actual protected draft information and
+        interpretation context of the original responsibility r in q, regardless of
+        discovery: that information, from establishment of its applicable protection
+        (or transition start for weak replacement safety) until legitimate resolution/supersession
+        of the corresponding responsibility, including downtime, and the storage failure
+        domains containing its permitted durable representations under the initial
+        Fault Coverage. Unrelated information or media are outside this scope; no
+        interval is selected by successful recovery.'
+    - assumption: assumption.execution.progress
+      argument: The external execution context for authorized accessibility of the
+        actual protected draft, concerning the participants required for subsequent
+        execution explicitly contained in q, over the interval from occurrence of
+        interruption j through fulfillment or legitimate resolution of the original
+        responsibility r. External eligibility does not exclude Folio-owned scheduling,
+        work-selection, coordination, deadlock or starvation defects.
+    - assumption: assumption.environment.resource.eventual-availability
+      argument: The external storage capacity/accessibility and externally controlled
+        permissions or capabilities required by the specific activity in the original
+        responsibility r in q, during its outstanding execution interval; requirements
+        are the independently specified external facilities for that activity, not
+        successful Folio execution, internal locks, Ownership conflicts or everything
+        needed for its Guarantee to hold.
+    - assumption: assumption.execution.eventual-service-resumption
+      argument: The specified service interruption j explicitly contained in q, together
+        with the participants required for subsequent execution of its original responsibility
+        r.
+    rationale: Post-interruption counterpart of obligation.frontend.draft.recovery-access.
+      The domain explicitly supplies one interruption argument; every relevant interruption
+      is quantified independently. No extra durable activation, restart in normal
+      histories, successful initialization or evidence discovery is assumed. The original
+      outcome/discharge and temporal conditions are retained; independent safety and
+      preservation declarations are unchanged.
+    review_questions:
+    - progress-scope
+  - id: obligation.frontend.draft.restoration-fidelity
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftRestorationInstance
+      symbol: q
+      domain: An attempted restoration of a particular protected draft information
+        instance.
+    activation:
+      predicate: The participant presents the information as restored.
+    guarantee:
+      predicate: Restored information shall faithfully represent the protected draft
+        instance.
+    implementation_status: not-implemented
+    assumptions:
+    - assumption: assumption.environment.storage.conforming-semantics
+      argument: The storage interaction group of q for reading and reconstructing
+        the specified protected draft version; its interval is this restoration attempt
+        through presentation as restored. Include its actual storage environments
+        and documented interface semantics. The group includes failed as well as successful
+        interactions; it is fixed by the specified activity and interval boundaries,
+        not selected for favorable history behavior.
+  - id: obligation.frontend.draft.restoration-integrity
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftRestorationInstance
+      symbol: q
+      domain: An attempted restoration of protected draft information.
+    activation:
+      predicate: The participant restores this information.
+    guarantee:
+      predicate: Restoration does not independently authorize authoritative Apply;
+        recency alone does not establish authoritative precedence. Applying restored
+        information remains subject to authorization, Revision, Ownership, compatibility
+        and mutation contracts.
+    implementation_status: not-implemented
+    assumptions: []
+  - id: obligation.frontend.draft.recovery-access-failure
+    status: approved-future
+    participant: DraftPreservingFrontend
+    parameter_space:
+      name: DraftRecoveryAssessment
+      symbol: q
+      domain: An assessment of actual or potentially protected draft information whose
+        availability cannot currently be established.
+    activation:
+      predicate: The participant encounters incomplete or inaccessible draft recovery
+        information.
+    guarantee:
+      predicate: Inability to access or establish contents does not independently
+        authorize abandonment, destructive replacement or a claim that no protected
+        draft exists.
+    implementation_status: not-implemented
+    assumptions: []
+  rationale: D-IV requires eventual authorized accessibility under applicable external
+    conditions, including undiscovered actual drafts. No age-based abandonment, mandatory
+    Recovery List/interface or permanent edit history. Legitimately superseded drafts
+    and resolved context need not be retained forever.
+  traceability:
+    specification:
+    - docs/architecture/decisions.md#d28--frontend-preservation-responsibilities
+    - docs/architecture/recovery/README.md#frontend-preservation-boundaries
+    implementation: []
+    verification: []
+    limitations: Designer-approved Group D future requirements; not implemented. Assumption
+      applications have explicit local arguments; existing incorporated contracts
+      retain their force.

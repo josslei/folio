@@ -1,7 +1,8 @@
 #include "operations/record_processes.hpp"
+#include "runtime/invariant_error.hpp"
 #include "runtime/backend_states.hpp"
-#include "operations/catalog_maintenance.hpp"
-#include "operations/access_orchestrator.hpp"
+#include "storage/catalog_maintenance.hpp"
+#include "operations/edit_locks.hpp"
 #include <folio/ipc/application_codec.hpp>
 #include <folio/ipc/message_transport.hpp>
 #include <folio/ipc/ipc.hpp>
@@ -17,6 +18,42 @@
 
 namespace folio::application::internal {
 using Phase = BackendStateMachine::State;
+namespace {
+void observe_recovery_completion(recovery::RecoverySystem& system,
+                                 const ProcessCompletion<std::monostate>& completion) {
+  using Observation = recovery::RecoverySystem::AttemptObservation;
+  auto observation = Observation::Completed;
+  if (const auto* error = std::get_if<ApplicationError>(&completion.business)) {
+    observation = Observation::Blocked;
+    switch (error->reason) {
+    case ErrorReason::IdentityConflict:
+    case ErrorReason::RevisionConflict:
+    case ErrorReason::StaleLocation:
+    case ErrorReason::DependenciesChanged:
+      observation = Observation::Conflict;
+      break;
+    case ErrorReason::InvalidData:
+    case ErrorReason::UnsupportedVersion:
+      observation = Observation::InvalidEvidence;
+      break;
+    case ErrorReason::IoFailure:
+    case ErrorReason::BackendUnavailable:
+    case ErrorReason::MetadataUnavailable:
+      observation = Observation::Unavailable;
+      break;
+    default:
+      break;
+    }
+  }
+  for (const auto& effect : completion.journal_effects) {
+    if (!effect.evidence.ticket_id.empty()) {
+      system.observe_attempt(effect.evidence.ticket_id, observation);
+      break;
+    }
+  }
+}
+} // namespace
+
 BackendActionOutcome Bootstrap(BackendContext& context) {
   if (context.startup_paths) {
     auto validated = config::validate_effective_paths(*context.startup_paths);
@@ -46,9 +83,59 @@ BackendActionOutcome Bootstrap(BackendContext& context) {
     return record_backend_failure(context, {Phase::Bootstrap, *error});
   }
   context.ownership.emplace(std::get<RepositoryOwnership>(std::move(acquired)));
+#ifndef _WIN32
+  // Journal requires directory durability unavailable on Windows;
+  // required protected production mutations fail before authoritative changes on Windows.
+  auto recovery = recovery::RecoverySystem::initialize(*context.paths);
+  if (auto* error = std::get_if<recovery::JournalError>(&recovery))
+    return record_backend_failure(context, {Phase::Bootstrap, *error});
+  context.recovery_system =
+      std::get<std::unique_ptr<recovery::RecoverySystem>>(std::move(recovery));
+#endif
   context.repository = std::make_unique<storage::NormalRepository>(context.paths->normal_root);
   context.coordinator =
       std::make_unique<storage::CatalogCoordinator>(*context.paths, context.catalog);
+  bool recovery_pending = false;
+  if (context.recovery_system) {
+    auto discovered = context.recovery_system->discover_ticket();
+    recovery_pending = std::holds_alternative<recovery::JournalError>(discovered) ||
+                       context.recovery_system->restricted();
+    if (auto* error = std::get_if<recovery::JournalError>(&discovered))
+      context.recovery_discovery_error = *error;
+  }
+  if (recovery_pending) {
+    // Discover/continue before ordinary Catalog construction: an interrupted Move
+    // may legitimately have two representations of the same identity. One bounded
+    // attempt runs on existing execution workers with no fabricated Session.
+    EditLocks edit_locks;
+    auto contracts =
+        make_instruction_contracts(edit_locks, *context.repository, *context.coordinator);
+    RequestCoordinator recovery_execution(
+        context.runtime_limits->requests, 1,
+        [&context](std::exception_ptr error) { context.fatal_errors.report(error); }, {}, {},
+        contracts);
+    RequestCoordinator::Plan plan;
+    plan.purpose = RequestPurpose::Recovery;
+    plan.refresh = true;
+    auto attempted = recovery_execution.submit(
+        plan, ExecutionContext{{}, MutationId::generate(), {}}, recovery_program(),
+        [&context](ProcessCompletion<std::monostate> completion) -> RequestCoordinator::Result {
+          observe_recovery_completion(*context.recovery_system, completion);
+          context.recovery_completion =
+              std::make_shared<ProcessCompletion<std::monostate>>(std::move(completion));
+          return Message{MessageKind::Response, {}};
+        });
+    context.recovery_attempt = attempted;
+    if (!attempted) throw InvariantError("Cannot admit initial Recovery attempt");
+    recovery_execution.stop_admission();
+    recovery_execution.drain();
+    if (attempted->exception) std::rethrow_exception(attempted->exception);
+    // Ordinary blockers keep service restricted. Serve automatically retries; no
+    // unresolved Ticket is silently converted into failed startup or discharged.
+    context.initialized = context.coordinator->status() == storage::CatalogStatus::Ready &&
+                          !context.recovery_system->restricted();
+    return BackendActionOutcome::Success;
+  }
   auto result = context.coordinator->initialize();
   if (auto* error = std::get_if<storage::CoordinatorError>(&result)) {
     return record_backend_failure(context, {Phase::Bootstrap, *error});
@@ -71,29 +158,74 @@ BackendActionOutcome Bootstrap(BackendContext& context) {
 }
 
 BackendActionOutcome Serve(BackendContext& context) {
-  context.access = std::make_unique<AccessOrchestrator>(context.catalog, *context.repository,
-                                                        *context.coordinator);
-  context.mutations = std::make_unique<MutationOrchestrator>(context.catalog, *context.repository,
-                                                             *context.coordinator);
-  auto instruction_contracts = make_instruction_contracts(
-      *context.access, *context.mutations, *context.repository, *context.coordinator);
+  context.edit_locks = std::make_unique<EditLocks>();
+  auto instruction_contracts =
+      make_instruction_contracts(*context.edit_locks, *context.repository, *context.coordinator);
   // Lifecycle thread assembles resources. Every public business request enters
   // the same checked Process runtime; editing control is bounded coordination work.
   context.request_coordinator = std::make_unique<RequestCoordinator>(
       context.runtime_limits->requests, context.runtime_limits->access_workers,
       [&context](std::exception_ptr error) { context.fatal_errors.report(error); },
       [&context](RequestPurpose purpose) {
+        if (purpose == RequestPurpose::Recovery) return true;
+        if (context.recovery_system && context.recovery_system->restricted()) return false;
         return purpose != RequestPurpose::Mutation ||
                context.coordinator->status() == core::storage::CatalogStatus::Ready;
       },
       [](CommandSubmission submission) { return make_command(std::move(submission)); },
-      std::move(instruction_contracts));
-  context.runtime = std::make_unique<IpcServer>(*context.request_coordinator, context.fatal_errors,
-                                                *context.ownership, "", *context.runtime_limits);
+      std::move(instruction_contracts),
+      [&, last = std::weak_ptr<RequestCoordinator::Completion>{},
+       next_maintenance =
+           std::chrono::steady_clock::time_point{}](RequestCoordinator& execution) mutable {
+        if (!context.recovery_system) return;
+        context.recovery_system->refresh_restriction();
+        const auto now = std::chrono::steady_clock::now();
+        if (!context.recovery_system->restricted() &&
+            context.coordinator->status() == storage::CatalogStatus::Ready &&
+            now < next_maintenance)
+          return;
+        if (auto active = last.lock()) {
+          std::lock_guard lock(active->mutex);
+          if (active->stage != RequestCoordinator::ExecutionStage::Finished) return;
+        }
+        RequestCoordinator::Plan plan;
+        plan.purpose = RequestPurpose::Recovery;
+        plan.refresh = true; // existing writer progress barrier
+        context.recovery_completion.reset();
+        context.recovery_attempt = execution.submit(
+            plan, ExecutionContext{{}, MutationId::generate(), {}}, recovery_program(),
+            [&context](ProcessCompletion<std::monostate> completion) -> RequestCoordinator::Result {
+              observe_recovery_completion(*context.recovery_system, completion);
+              context.recovery_completion =
+                  std::make_shared<ProcessCompletion<std::monostate>>(std::move(completion));
+              return Message{MessageKind::Response, {}};
+            });
+        last = context.recovery_attempt;
+        if (context.recovery_attempt) next_maintenance = now + std::chrono::seconds{30};
+      });
+  context.runtime = std::make_unique<IpcServer>(
+      *context.request_coordinator, context.fatal_errors, *context.ownership, "",
+      *context.runtime_limits, [&context] {
+        return !context.recovery_system ||
+               (!context.recovery_system->restricted() &&
+                context.coordinator->status() == storage::CatalogStatus::Ready);
+      });
   auto broadcast = [&context](const PushNotification& event) {
     if (context.runtime) context.runtime->publish(event);
   };
-  context.mutations->set_lock_observer([broadcast, &context](const core::Id& id) {
+  if (context.recovery_system)
+    context.recovery_system->set_restriction_observer([&context](bool restricted) noexcept {
+      try {
+        if (context.runtime)
+          context.runtime->publish(PushNotification{AvailabilityChangeNotice{
+              !restricted && context.coordinator->status() == storage::CatalogStatus::Ready
+                  ? SharedAvailability::Ready
+                  : SharedAvailability::Unavailable}});
+      } catch (...) {
+        context.fatal_errors.report(std::current_exception());
+      }
+    });
+  context.edit_locks->set_lock_observer([broadcast, &context](const core::Id& id) {
     try {
       broadcast(PushNotification{EditLockChangeNotice{id}});
     } catch (...) {
@@ -133,7 +265,9 @@ BackendActionOutcome Serve(BackendContext& context) {
                 CatalogChangeNotice{DirectoryScanScope{type, RefreshTraversal::Immediate}}});
           } else if (const auto* status = std::get_if<storage::CatalogStatus>(&change.value)) {
             const auto availability =
-                *status == storage::CatalogStatus::Ready          ? SharedAvailability::Ready
+                *status == storage::CatalogStatus::Ready &&
+                        (!context.recovery_system || !context.recovery_system->restricted())
+                    ? SharedAvailability::Ready
                 : *status == storage::CatalogStatus::Inconsistent ? SharedAvailability::Inconsistent
                                                                   : SharedAvailability::Unavailable;
             broadcast(PushNotification{AvailabilityChangeNotice{availability}});
@@ -147,6 +281,7 @@ BackendActionOutcome Serve(BackendContext& context) {
         }
       },
       [&context] { context.fatal_errors.report(std::current_exception()); });
+  context.request_coordinator->start_recovery_poll();
   auto result = context.runtime->run();
   if (auto* error = std::get_if<IpcError>(&result)) {
     return record_backend_failure(context, {Phase::Serve, *error});
@@ -220,7 +355,7 @@ BackendActionOutcome Report(BackendContext& context) {
 
   // Preserve startup rejection where IPC exists. Final reporting to active
   // Frontends and pre-IPC bootstrap delivery await the designer's protocol.
-  if (!context.initialized && context.ownership) {
+  if (!context.initialized && !context.runtime && context.ownership) {
     const auto failure = context.diagnostics.empty()
                              ? "Backend startup failed"
                              : diagnostic_message(context.diagnostics.front());
@@ -262,9 +397,24 @@ BackendActionOutcome Finish(BackendContext& context) {
     // Already logged at the retention boundary; do not reenter Report or send
     // a second IPC report. Logging failure cannot prevent resource release.
   };
+  const bool unresolved_recovery = context.recovery_system && context.recovery_system->restricted();
+  context.request_coordinator.reset();
+  context.edit_locks.reset();
+  if (context.recovery_system) {
+    auto result = context.recovery_system->finalize();
+    if (auto* error = std::get_if<recovery::JournalError>(&result)) {
+      cleanup_error({Phase::Finish, *error});
+      // A live handle prevents safe service finalization. Retain Storage,
+      // Marker and ownership so the lifecycle owner can retry after release.
+      return BackendActionOutcome::Failure;
+    }
+    context.recovery_system.reset();
+  }
   try {
     // Failed startup must retain its Marker, not certify an incomplete Index.
-    if (context.initialized) {
+    if (!unresolved_recovery &&
+        (context.initialized ||
+         (context.coordinator && context.coordinator->status() == storage::CatalogStatus::Ready))) {
       auto result = context.coordinator->finish_session();
       if (auto* error = std::get_if<storage::CoordinatorError>(&result)) {
         failed = true;
@@ -326,8 +476,8 @@ std::string diagnostic_message(const BackendDiagnostic& diagnostic) {
             if (diagnostic.phase == Phase::Bootstrap) {
               message = "Backend initialization failed: " + message;
             }
-          } else if (error.system_error) {
-            message += ": " + error.system_error.message();
+          } else if constexpr (!std::is_same_v<Error, recovery::JournalError>) {
+            if (error.system_error) message += ": " + error.system_error.message();
           }
           return message;
         }
@@ -360,6 +510,10 @@ BackendActionOutcome record_backend_failure(BackendContext& context, BackendDiag
                          error.file_error     ? error.file_error->system_error.value()
                          : error.binary_error ? error.binary_error->system_error.value()
                                               : 0);
+          } else if constexpr (std::is_same_v<Error, recovery::JournalError>) {
+            SPDLOG_ERROR("Backend {} failure during {}: JournalError code={} persistence={}",
+                         priority, phase, static_cast<int>(error.code),
+                         static_cast<int>(error.evidence.persistence));
           } else {
             const auto* type = std::is_same_v<Error, config::ConfigurationError>
                                    ? "ConfigurationError"

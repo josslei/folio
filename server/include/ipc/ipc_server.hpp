@@ -39,7 +39,8 @@ class IpcServer {
 public:
   /// Borrows Backend-owned scheduling and fatal reporting; never starts execution workers.
   IpcServer(RequestCoordinator& request_coordinator, FatalErrorReporter& fatal_errors,
-            RepositoryOwnership& ownership, std::string startup_failure, RuntimeLimits limits);
+            RepositoryOwnership& ownership, std::string startup_failure, RuntimeLimits limits,
+            std::function<bool()> service_ready = {});
   ~IpcServer();
   IpcServer(const IpcServer&) = delete;
   /// Blocks the lifecycle thread while accepting connections; workers handle IPC
@@ -103,6 +104,7 @@ private:
   FatalErrorReporter& fatal_error_reporter_;
   RepositoryOwnership& ownership_;
   const std::string startup_failure_;
+  const std::function<bool()> service_ready_;
   const RuntimeLimits limits_;
   RequestCoordinator& request_coordinator_;
   /// Protects connection done/busy flags, active_/served_/stopping_, changed_. Registration,

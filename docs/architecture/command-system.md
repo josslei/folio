@@ -227,6 +227,22 @@ still distinguish supported interruptions/environment/sync conflicts, misuse and
 known invariant-breaking implementation defects; an invariant observation alone
 does not prove its cause.
 
+## Reliability and Recovery boundary
+
+The [Reliability Contract Model](recovery/reliability-contracts.md) specifies responsibilities
+and guarantees; the [Recovery System](recovery/README.md) handles applicable contracts under
+abnormal conditions. A Command, its acceptance commitment and its runtime Process
+are distinct. Process disappearance alone does not discharge responsibility.
+Existing disconnect retention, draining, effects and fatal boundaries remain in
+force, but durable execution responsibility across Backend crashes is unresolved.
+
+The IR's ordinary-error Recovery node handles errors within execution; it is not
+the system-wide Recovery architecture. Reservations protect execution, not durable
+commitment or crash atomicity. Full up-front planning of every business transition
+is a prior Recovery mechanism proposal under review, not a replacement for this
+Command System's accepted hybrid/dynamic planning. Operation-specific durable
+preparation requirements must be reconciled at their Recovery design gates.
+
 ## Content integration
 
 [Content](../domain/content.md#drafts-save-and-declaration-resolution) owns draft,
@@ -236,3 +252,74 @@ and tree invariants. Saving may be a Composite business operation; persisting a
 file never implicitly executes its content. Parsing may return semantic values or
 appropriate typed IR without executing it. DO/SC extend DF foundations; complete
 compound Save and Recovery are not automatically DF scope.
+
+
+## Journal execution capabilities
+
+[D34](decisions.md#d34--neutral-persistence-and-backend-recovery-execution) adds
+Backend-private Open/Access/History/Append/Close Journal instructions at the existing
+trusted Process boundary. `execute_required` composes typed execution with
+required-success propagation; `execute` retains explicit ordinary outcomes and
+`recover` still handles only operational failures. No new interpreter or general
+Operation/Action abstraction is introduced. Native Journal remains independent.
+
+Process values use a copyable `RuntimeTicket` reference owning a shared move-only
+native Ticket. Repeated IR execution allocates fresh handles; copying runtime
+references in calls/branches/loops does not copy persistent Tickets. Runtime
+cleanup releases handles without closure. Journal evidence has a separate bounded
+retention list in InstructionResult, ProcessCompletion and scheduler completion
+Tickets, including fatal paths; authoritative effects and public IPC are unchanged.
+The [Backend owner](recovery/backend.md#implemented-command-integration) documents
+actual instructions, availability, scope, lifetime and evidence semantics. Business
+Move/Save/Create use the existing Composite/Instruction runtime; see [Move](recovery/record-move.md) and [Save/Create](recovery/record-write.md).
+
+## Production Move capability composition
+
+Record Move now composes `PublishRecordDestination`, `RemoveMovedSource` and
+`SynchronizeMovedRecord` under one Reservation after protected revalidation.
+A runtime publication receipt links continuations to one cumulative authoritative
+effect and the original Process/Reservation; it grants no independent authorization.
+Scope exit notifies CatalogCoordinator about unfinished changed work before release.
+The [implementation design](../development/plans/domain-foundation-design.md#meaningful-composite-existing-record-move)
+records native checks, lifetime, evidence and future Journal insertion boundaries.
+Save/Create now use their cohesive guarded persistence capability; Journal semantics and unrelated instructions retain their existing behavior.
+
+## Record Move Recovery execution
+
+[Move Recovery](recovery/record-move.md) is the first production use of the Journal
+instructions within business Composite IR. Normal intent establishment/closure use
+required-success semantics in the same complete Move Reservation. Backend-originated
+Recovery uses the existing evaluator and workers with an explicit Recovery purpose,
+scoped protection and conservative exclusive dispatch. Lifecycle activates periodic
+bounded attempt admission only after observers/resources are wired. No Frontend
+Session, new interpreter, general Operation layer or universal effect framework is
+introduced. Native Journal remains independent of IR. Runtime work claims coordinate
+continuation and keep the root lease; they grant no business authorization.
+
+For the reserved Move dispatch key, the existing Instruction contract additionally
+plans the full Move resources and applies an optional business-owned Journal guard
+before native Open. Missing contracts, a stale payload or unscoped execution cannot
+establish Move continuation authority. The generic Journal adapter remains separate
+from business validation; other Journal keys/instructions retain their semantics.
+
+## D35 typed native integration
+
+[D35](backend-consolidation.md) removes the general Access/Mutation Orchestrators.
+Trusted typed access/write/move/Catalog implementations borrow native capabilities;
+Composite Commands remain the sole compound business execution representation.
+Backend-owned EditLocks authorizes editing across Processes, independently of scoped
+Reservations. Native CatalogMaintenance lives with Catalog infrastructure and returns
+native errors; instruction implementations own application adaptation. Existing
+Repository receipts, evidence retention and Recovery ordering are unchanged.
+
+## Directory protection through existing checked execution
+
+The [Directory protocol](recovery/directory.md) keeps Create's cohesive native
+capability inside its existing scoped Composite and typed Instruction. Process
+allocates a separate bounded Journal-evidence slot for `CreateDirectoryRequest`,
+as for protected Record persistence. Missing evidence refuses effects. The shared
+Backend-private continuation Instruction is now `ContinueEntryWrite`; immutable IR
+still stores no native Ticket handle. Directory continuation, full Catalog Refresh
+and explicit closure use the existing Recovery Composite, claims and required-success
+propagation. Rename retains its required Revision and weak replacement semantics;
+there is no second interpreter or new general operation abstraction.

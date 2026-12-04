@@ -3,11 +3,11 @@
 #include "storage/catalog_coordinator.hpp"
 #include "storage/index_codec.hpp"
 #include <folio/io/filesystem.hpp>
-#include <folio/ipc/application_protocol.hpp>
+#include <folio/application/maintenance.hpp>
 #include <map>
 #include <exception>
 
-namespace folio::application::internal {
+namespace folio::core::storage {
 /// One maintenance module for Check/Refresh, Index and Session Marker I/O.
 /// Owns no active Catalog/readiness state; delegates managed publication to
 /// Coordinator. Callers coordinate writers and lifecycle ordering.
@@ -19,7 +19,6 @@ public:
   using CatalogCandidate = core::storage::CatalogCandidate;
   using CatalogCoordinator = core::storage::CatalogCoordinator;
   using MetadataCatalog = core::storage::MetadataCatalog;
-  using OperationResponse = application::internal::OperationResponse;
   using DirectoryRef = application::DirectoryRef;
   using RefreshScope = application::RefreshScope;
   /// Startup preparation result; no active Catalog or session has been changed.
@@ -31,15 +30,14 @@ public:
   /// Returns an isolated candidate and diagnostics; does not establish a session or publish.
   ::folio::core::Result<PreparedInitialization, CoordinatorError> prepare_initialization() const;
 
-private:
-  friend struct InstructionHandlers;
-  friend struct HandlerTestAccess;
+  /// Native maintenance; caller must hold its checked maintenance Reservation.
   /// Check once per scope/session; caller holds the maintenance reservation.
-  OperationResponse check(CatalogCoordinator& coordinator, const DirectoryRef& scope);
+  core::Result<application::ConsistencyCheckResult, CoordinatorError>
+  check(CatalogCoordinator& coordinator, const DirectoryRef& scope);
   /// Reconcile selected scope; Coordinator handles managed publication/readiness.
-  OperationResponse refresh(CatalogCoordinator& coordinator, const RefreshScope& scope) const;
+  core::Result<std::monostate, CoordinatorError> refresh(CatalogCoordinator& coordinator,
+                                                         const RefreshScope& scope) const;
 
-public:
   /// Install/remove with execution drained. Sink enqueues only, never performs I/O.
   void set_refresh_observer(std::function<void(const RefreshScope&)> observer) {
     refreshed_ = std::move(observer);
@@ -59,9 +57,10 @@ public:
   refresh_full(CatalogCoordinator& coordinator) const;
 
 private:
-  OperationResponse perform_check(CatalogCoordinator& coordinator, const DirectoryRef& scope) const;
+  core::Result<application::ConsistencyCheckResult, CoordinatorError>
+  perform_check(CatalogCoordinator& coordinator, const DirectoryRef& scope) const;
   struct CheckOutcome {
-    std::optional<OperationResponse> result;
+    std::optional<core::Result<application::ConsistencyCheckResult, CoordinatorError>> result;
     std::exception_ptr exception;
   };
   // Serialized by maintenance reservations; history lasts for this session.
@@ -70,4 +69,4 @@ private:
   core::storage::StoragePaths paths_;
   core::storage::NormalRepository repository_;
 };
-} // namespace folio::application::internal
+} // namespace folio::core::storage

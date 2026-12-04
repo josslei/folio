@@ -48,6 +48,8 @@ option(FOLIO_BUILD_RESOURCE_LIMIT_TESTS "Build opt-in resource limit tests" OFF)
 if(FOLIO_BUILD_RESOURCE_LIMIT_TESTS)
   add_executable(folio_resource_limit_tests
     resource_limits/catalog_concurrency_resource_test.cpp
+    resource_limits/journal_resource_limits_test.cpp
+    resource_limits/record_write_resource_limits_test.cpp
     resource_limits/index_resource_limits_test.cpp
     resource_limits/ipc_resource_limits_test.cpp
   )
@@ -87,13 +89,13 @@ target_link_libraries(folio_backend_child PRIVATE folio_frontend folio_backend)
 if(MINGW)
   target_link_options(folio_backend_child PRIVATE -municode)
 endif()
-add_executable(folio_application_tests application/process_runtime_test.cpp application/command_ir_test.cpp application/frontend_time_test.cpp application/column_layout_test.cpp application/record_viewer_test.cpp application/frontend_query_test.cpp application/push_codec_test.cpp application/catalog_maintenance_test.cpp application/concurrent_execution_test.cpp application/runtime_test.cpp application/mutation_orchestrator_test.cpp application/message_transport_test.cpp application/mutation_codec_test.cpp application/mutation_contract_test.cpp application/access_codec_test.cpp application/metadata_access_test.cpp application/metadata_access_integration_test.cpp application/logging_test.cpp application/configuration_test.cpp application/backend_states_test.cpp application/backend_lifecycle_test.cpp application/process_test.cpp application/backend_test.cpp)
+add_executable(folio_application_tests application/edit_locks_test.cpp application/record_write_recovery_test.cpp application/move_recovery_test.cpp application/journal_execution_test.cpp application/process_runtime_test.cpp application/command_ir_test.cpp application/frontend_time_test.cpp application/column_layout_test.cpp application/record_viewer_test.cpp application/frontend_query_test.cpp application/push_codec_test.cpp application/catalog_maintenance_test.cpp application/concurrent_execution_test.cpp application/runtime_test.cpp application/mutation_instructions_test.cpp application/message_transport_test.cpp application/mutation_codec_test.cpp application/mutation_contract_test.cpp application/access_codec_test.cpp application/metadata_access_test.cpp application/metadata_access_integration_test.cpp application/logging_test.cpp application/configuration_test.cpp application/backend_states_test.cpp application/backend_lifecycle_test.cpp application/process_test.cpp application/backend_test.cpp)
 target_include_directories(folio_application_tests PRIVATE
   "${PROJECT_SOURCE_DIR}/server/include" "${PROJECT_SOURCE_DIR}/app/include"
   "${PROJECT_SOURCE_DIR}/lib/src")
 target_compile_features(folio_application_tests PRIVATE cxx_std_20)
 set_target_properties(folio_application_tests PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(folio_application_tests PRIVATE folio_frontend folio_backend GTest::gtest_main msgpack-cxx ftxui::component)
+target_link_libraries(folio_application_tests PRIVATE folio_frontend folio_backend GTest::gtest_main msgpack-cxx ftxui::component tomlplusplus::tomlplusplus)
 target_compile_definitions(folio_application_tests PRIVATE
   "FOLIO_PROCESS_CHILD=\"$<TARGET_FILE:folio_process_child>\"")
 target_compile_definitions(folio_application_tests PRIVATE
@@ -127,3 +129,26 @@ set_tests_properties(Cli.BackendMode Cli.BackendIgnoresOtherArguments PROPERTIES
 
 set_tests_properties(Cli.BackendMode Cli.BackendIgnoresOtherArguments PROPERTIES
   ENVIRONMENT "FOLIO_CONFIG_FILE=${CMAKE_CURRENT_BINARY_DIR}/invalid-config.toml")
+
+add_executable(folio_journal_tests recovery/journal_test.cpp)
+target_include_directories(folio_journal_tests PRIVATE
+  "${PROJECT_SOURCE_DIR}/server/include" "${PROJECT_SOURCE_DIR}/lib/src")
+target_compile_features(folio_journal_tests PRIVATE cxx_std_20)
+set_target_properties(folio_journal_tests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(folio_journal_tests PRIVATE folio_backend folio_sodium GTest::gtest_main)
+gtest_discover_tests(folio_journal_tests DISCOVERY_TIMEOUT 30)
+
+# Shared primitive tests intentionally link neither Backend nor Journal.
+add_executable(folio_io_tests io/handle_test.cpp)
+target_compile_features(folio_io_tests PRIVATE cxx_std_20)
+set_target_properties(folio_io_tests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(folio_io_tests PRIVATE folio_shared GTest::gtest_main)
+gtest_discover_tests(folio_io_tests DISCOVERY_TIMEOUT 30)
+
+# Basic persistence protocols must remain independently usable from either role.
+add_executable(folio_persistence_tests persistence/persistence_test.cpp)
+target_include_directories(folio_persistence_tests PRIVATE "${PROJECT_SOURCE_DIR}/lib/src")
+target_compile_features(folio_persistence_tests PRIVATE cxx_std_20)
+set_target_properties(folio_persistence_tests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(folio_persistence_tests PRIVATE folio_shared GTest::gtest_main)
+gtest_discover_tests(folio_persistence_tests DISCOVERY_TIMEOUT 30)

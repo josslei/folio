@@ -38,6 +38,29 @@ restriction for production parallel writers; it is not a second execution framew
 See the [DF plan](../development/plans/domain-foundation.md) for the implemented
 boundary and deliberately deferred capabilities.
 
+## Reliability and Recovery System — conceptual design
+
+The [Reliability Contract Model](recovery/reliability-contracts.md) defines responsibilities
+and guarantees as part of Folio's API semantics. Its normative unit is an Obligation;
+Assumption applicability is independent of RC organization. The
+[Recovery System](recovery/README.md) uses the conceptual model
+$\mathcal M=(\mathcal C,\mathcal S,\mathcal T,\mathcal E)$: Contracts, State,
+Transitions and Evidence. It maintains applicable contracts under abnormal
+conditions; structural validity alone does not establish successful recovery.
+
+This system spans Backend, Frontends and interactions as a modeling boundary,
+without prescribing one implementation. Backend guarantees do not depend on
+optional Frontend recovery features. Runtime representations may disappear while
+associated responsibilities remain relevant; current disconnect retention and
+draining do not imply durable Command execution across Backend crashes.
+NR-Core has a standalone Journal foundation; business Recovery and automatic dispatch remain unimplemented, with final delivery scope unresolved. The
+[delivery plan](../development/plans/recovery.md) retains existing guarantees and
+future obligations. Approved [Backend R1](recovery/backend.md) selects independent
+infrastructure composed by business modules; the [Journal](recovery/journal.md)
+uses append-only Ticket History and explicit closure. The
+[foundation implementation](recovery/journal-implementation.md) selects native
+persistence, POSIX lifecycle provisioning and Command instructions; orchestration/business integration remain open. No transaction framework is implied.
+
 ## Domain baseline — Implemented
 
 ```text
@@ -92,9 +115,10 @@ Private process code uses `folio::application::internal`. Domain/Storage namespa
 | [NormalRepository](../../server/include/storage/normal_repository.hpp) | Authoritative Normal Entry operations; targeted identity verification, explicit UUID discovery, scoped/full scan and direct-entry counts |
 | [MetadataCatalog](../../server/include/storage/metadata_catalog.hpp) | Four typed maps, derived UUID membership and Ownership relation sets, non-recursive listing and Record metadata search; no filesystem I/O |
 | [CatalogCoordinator](../../server/include/storage/catalog_coordinator.hpp) | Borrows owner-supplied Catalog; startup, full Refresh, Index shutdown persistence, stored synchronization callbacks, immutable views and consistency status |
-| [CatalogMaintenance](../../server/include/operations/catalog_maintenance.hpp) | Check/Refresh handling, Index/Marker I/O, candidate reconstruction and ownership validation orchestration; managed publication through Coordinator |
+| [CatalogMaintenance](../../server/include/storage/catalog_maintenance.hpp) | Check/Refresh handling, Index/Marker I/O, candidate reconstruction and ownership validation orchestration; managed publication through Coordinator |
 | [IndexCodec](../../server/include/storage/index_codec.hpp) | Pure deterministic MessagePack encode/decode; temporary validated Catalog, no file I/O |
-| [I/O](../../lib/include/folio/io/filesystem.hpp) | Generic byte reads, atomic create/replace, and durability operations |
+| [I/O](../../lib/include/folio/io/handle.hpp) | Cross-platform handles, bytes, namespace, synchronization and locking capabilities |
+| [Shared Persistence](recovery/persistence.md) | Atomic publication/replacement, staging policy, safe persistence barriers and durable lifecycle protocols, independent of Journal |
 | [Storage common types](../../server/include/storage/common.hpp) | Storage-specific errors, mixed Repository results, and effective-path validation |
 
 Revision values are computed from exact authoritative bytes by the shared
@@ -111,8 +135,8 @@ The historical `binary_io_test.cpp` filename does not denote a production module
 
 **Implemented.** This tree groups responsibilities, not runtime order,
 ownership or strict dependency layers. Parentheses identify classes/structs;
-brackets identify logical modules. Prepared operation dispatch routes Access requests
-to AccessOrchestrator::handle() and mutation/editing requests to MutationOrchestrator.
+brackets identify logical modules. Checked Command execution invokes typed access/write instruction implementations
+and the Backend-owned EditLocks registry.
 
 ```text
 [Backend]
@@ -138,12 +162,10 @@ to AccessOrchestrator::handle() and mutation/editing requests to MutationOrchest
 |   +-- [Operation handling]
 |   |     Decoded requests adapt to typed Commands; no generic registry
 |   |     Authored Processes compose business sequencing (record_processes)
-|   +-- Access orchestration (AccessOrchestrator)
-|   |     Browse / Metadata Query / Directory Listing / Record Loading
-|   +-- Mutation orchestration and editing (MutationOrchestrator)
-|         Create / Update / Move / Directory Rename / Todo status changes
-|         Edit Lock acquisition, release and ownership checks
-|         Owns Edit Lock map; selects Repository calls/Coordinator callbacks
+|   +-- Typed Access, Write, Move and Catalog instruction implementations
+|   |     Native validation, application adaptation and Snapshot construction
+|   +-- Editing authorization (EditLocks)
+|         Backend-owned weak Session registry and availability notifications
 |
 +-- [Storage]
     +-- Authoritative Normal Entry persistence (NormalRepository)
@@ -153,12 +175,9 @@ to AccessOrchestrator::handle() and mutation/editing requests to MutationOrchest
           Entry codecs / Index codec / locators / path validation
 ```
 
-Access and Mutation handlers both use Storage. AccessOrchestrator borrows its
-Storage dependencies and owns no mutable editing state; MutationOrchestrator owns
-editing state. Existing request categories guide dispatch and dispatch capacity.
-One Process can combine read-only discovery and authoritative modification. Edit
-Lock requests are Editing Policy control, separate from write authorization and
-scheduling Reservations.
+Typed Access and Mutation instruction implementations use Storage directly.
+EditLocks owns editing state separately from scoped Process Reservations. One
+Process can combine read-only discovery and authoritative modification.
 
 BackendContext owns the resource instances; BackendStateMachine enforces
 lifecycle transitions. BackendContext owns IpcServer and RequestCoordinator as peers. Operation handlers
@@ -181,8 +200,8 @@ conflict scheduling are execution policy; they do not define new domain operatio
 | `runtime/` | Backend lifecycle, resource assembly and lifetime, Repo ownership and safe finalization; not a container for all threaded code |
 | `ipc/` | Connections, protocol handling, admission acknowledgments and response delivery |
 | `execution/` | Typed Command IR and Builder, generic Process interpreter, trusted Instruction Contracts, resource requirements, RequestCoordinator, scheduling eligibility, execution capacity and worker/completion coordination |
-| `operations/` | Built-in structured Command definitions plus AccessOrchestrator, MutationOrchestrator and CatalogMaintenance: prerequisites, lower-level call sequencing and public result interpretation |
-| `storage/` | Authoritative persistence, Catalog projections and Coordinator consistency mechanisms |
+| `operations/` | Composite Commands, typed trusted access/write/move/maintenance adapters, business Recovery protection and EditLocks authorization |
+| `storage/` | Authoritative persistence, Catalog projections, Coordinator consistency and native CatalogMaintenance algorithms |
 
 Put an operation helper under `operations/` when it implements Application
 semantics by coordinating lower-level components. Delete or Trash orchestration could fit
@@ -206,6 +225,16 @@ The [combined Steps 5–6 plan](../development/plans/catalog-concurrency.md#exec
 separates short coordination from costly execution. Concurrent worker groups are implemented; business categories and execution
 resources remain separate dimensions.
 
+### Directory Recovery under the consolidated Backend
+
+[Directory Create/Rename](recovery/directory.md) extends existing business Recovery
+without changing D35 boundaries. Create uses shared exact-byte envelope association
+and a Directory-specific Repository continuation that publishes a complete owned
+folder. The RecoverySystem dispatches its stable association before normal Catalog
+construction and through existing bounded runtime attempts. Rename keeps logical
+name-only atomic replacement and strict Revision enforcement; no unselected durable
+Rename completion obligation is inferred. Journal/Persistence remain business-opaque.
+
 ## Ownership and boundaries
 
 ```text
@@ -219,7 +248,12 @@ Backend (one active owner for this user's configuration)
     └── connection-owned Entry Edit Lock registry
 ```
 
-Backend owns operations, lifecycle, metadata, event publication, and later Recovery/Trash/Vault/Git integration. Frontends own navigation, tabs, focus, and editing buffers. They do not own the authoritative Catalog or invoke private Storage APIs.
+Backend owns operations, lifecycle, metadata, event publication and applicable
+Backend Recovery guarantees, with later Trash/Vault/Git integration. Frontends own
+navigation, tabs, focus and editing buffers, and may provide their own recovery
+capabilities. The Recovery System's conceptual boundary includes both roles and
+interactions; it is not wholly Backend-owned. Frontends do not own the authoritative
+Catalog or invoke private Storage APIs.
 
 Formal Application APIs begin here; private Storage classes/errors/callbacks/handles must not simply become public. Public DTOs, request/error semantics, protocol versioning, and compatibility require explicit design. Domain APIs remain independent of presentation. Do not introduce an unnecessary Repository hierarchy or expose private Catalog types.
 
@@ -240,7 +274,7 @@ server/                      Backend-only code
   src/runtime/               Lifecycle, state machine and ownership implementations
   src/ipc/                   Backend connection management
   src/execution/             Request scheduling and execution coordination
-  src/operations/            Access and Mutation business orchestration
+  src/operations/            Composite Commands and typed business instruction implementations
   src/storage/               Storage implementations (headers in include/storage)
 lib/                         Shared code; no dependency on either runtime role
   include/folio/             Core, Config, Logging, I/O and shared contracts
@@ -255,7 +289,10 @@ component shared between runtime roles: connection/launch code stays in app/.
 Each module owns its headers. include/ separates declarations from sources; it does not itself promise an exposed API. The folio/ include prefix is reserved for lib/include/folio; app/include and server/include have no folio/ wrapper. Only lib/include is shared between roles; app/include and server/include are private to their owners, with explicit dispatcher/test access. Shared codec/transport headers under
 `lib/include/folio/ipc/` are implementation-facing cross-module
 interfaces, not a second business API. I/O filesystem/path interfaces are shared
-through `lib/include/folio/io/`; atomic-write internals and test hooks stay private.
+through `lib/include/folio/io/`. Shared Persistence interfaces live under
+`lib/include/folio/persistence/`; atomic-write internals and protocol test hooks are
+private to `lib/src/persistence/`. [D34](decisions.md#d34--neutral-persistence-and-backend-recovery-execution) supersedes D32 ownership and
+separates logical ownership from placement in the same shared target.
 Wire value types no longer require a Backend handler header. Process error values
 are shared; Frontend launching and Backend execution have separate headers.
 No production target receives another module's private source path. Internal
@@ -268,12 +305,12 @@ preserves the runtime responsibilities described in the [IPC contract](../contra
 ## Catalog-centric flow
 
 ```text
-MutationOrchestrator: preconditions + current authoritative Snapshot
+Composite Command → trusted typed Instruction: preconditions + authoritative Snapshot
   → NormalRepository: authoritative persistence
     → matching CatalogCoordinator callback
       → MetadataCatalog: metadata + locator + reverse membership
 
-AccessOrchestrator → Catalog metadata / targeted authoritative content reads
+Typed Access Instructions → captured Catalog view / reserved authoritative reads
 Lifecycle owner → CatalogCoordinator → CatalogMaintenance → Index save and eligible Marker cleanup
 ```
 
@@ -323,7 +360,7 @@ pairing, payload, bounds, ordering and failure details.
 BackendContext (lifecycle resource owner)
   |-- FatalErrorReporter                 retained causes + lifecycle wake signal
   |-- RequestCoordinator                 coordination thread + execution pools
-  |     |-- PrepareOperation callback --> operation orchestrators / maintenance
+  |     |-- PrepareOperation callback --> typed instruction implementations / Catalog maintenance
   |     `-- fatal-report callback ------> FatalErrorReporter
   `-- IpcServer                          Request / Push connection workers
         |-- borrowed RequestCoordinator -> admit_operation() / ticket result

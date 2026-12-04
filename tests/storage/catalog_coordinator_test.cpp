@@ -1,4 +1,5 @@
-#include "operations/catalog_maintenance.hpp"
+#include <folio/persistence/persistence.hpp>
+#include "storage/catalog_maintenance.hpp"
 #include <folio/io/filesystem.hpp>
 #include "storage/catalog_coordinator.hpp"
 #include "storage/normal_repository.hpp"
@@ -246,9 +247,9 @@ TEST_F(CatalogCoordinatorTest, ClearingDisposableCachePreservesStateIndex) {
 
 TEST_F(CatalogCoordinatorTest, MaintenancePreparesIndexWithoutPublishingOrEstablishingSession) {
   seed(make_catalog());
-  folio::application::internal::CatalogMaintenance maintenance{paths()};
+  folio::core::storage::CatalogMaintenance maintenance{paths()};
   auto prepared = maintenance.prepare_initialization();
-  using Prepared = folio::application::internal::CatalogMaintenance::PreparedInitialization;
+  using Prepared = folio::core::storage::CatalogMaintenance::PreparedInitialization;
   ASSERT_TRUE(std::holds_alternative<Prepared>(prepared));
   const auto& candidate = std::get<Prepared>(prepared);
   EXPECT_EQ(candidate.catalog.read_view().query().size(), 5U);
@@ -260,9 +261,9 @@ TEST_F(CatalogCoordinatorTest, MaintenancePreparesIndexWithoutPublishingOrEstabl
 }
 
 TEST_F(CatalogCoordinatorTest, MaintenancePreparesFallbackWithoutPublishingOrEstablishingSession) {
-  folio::application::internal::CatalogMaintenance maintenance{paths()};
+  folio::core::storage::CatalogMaintenance maintenance{paths()};
   auto prepared = maintenance.prepare_initialization();
-  using Prepared = folio::application::internal::CatalogMaintenance::PreparedInitialization;
+  using Prepared = folio::core::storage::CatalogMaintenance::PreparedInitialization;
   ASSERT_TRUE(std::holds_alternative<Prepared>(prepared));
   const auto& candidate = std::get<Prepared>(prepared);
   ASSERT_TRUE(candidate.outcome.index_error);
@@ -654,7 +655,7 @@ TEST_F(CatalogCoordinatorTest, PendingTemporaryBlocksReplacementWithoutNewTemp) 
   expect_error(failed, storage::CoordinatorErrorCode::StorageFailure);
   const auto& cause = std::get<storage::CoordinatorError>(failed);
   ASSERT_TRUE(cause.file_error.has_value());
-  EXPECT_EQ(cause.file_error->code, folio::io::FileErrorCode::RecoveryRequired);
+  EXPECT_EQ(cause.file_error->code, folio::persistence::FileErrorCode::RecoveryRequired);
   EXPECT_FALSE(cause.file_error->replacement_completed);
   EXPECT_TRUE(owned_catalog.unpersisted());
   EXPECT_EQ(read_bytes(file), original);
@@ -1111,7 +1112,7 @@ TEST_F(CatalogCoordinatorTest, DirectoryLockFailurePreservesExistingCacheAndUnpe
   expect_error(failed, storage::CoordinatorErrorCode::IoError);
   const auto& cause = std::get<storage::CoordinatorError>(failed);
   ASSERT_TRUE(cause.file_error.has_value());
-  EXPECT_EQ(cause.file_error->code, folio::io::FileErrorCode::IoError);
+  EXPECT_EQ(cause.file_error->code, folio::persistence::FileErrorCode::IoError);
   EXPECT_FALSE(cause.file_error->replacement_completed);
   EXPECT_EQ(read_bytes(file), original);
   EXPECT_TRUE(owned_catalog.unpersisted());
@@ -1307,8 +1308,8 @@ TEST_F(CatalogCoordinatorTest, SaveFailureAndInconsistencyCannotClearMarker) {
   EXPECT_TRUE(fs::exists(state / "session.marker"));
   const storage::RepositoryMutationError failure{
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
-      folio::io::FileError{
-          folio::io::FileErrorCode::IoError, normal, "original failure", {}, true}};
+      folio::persistence::FileError{
+          folio::persistence::FileErrorCode::IoError, normal, "original failure", {}, true}};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       coordinator.log_update_callback()(std::cref(failure))));
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
@@ -1330,8 +1331,8 @@ TEST_F(CatalogCoordinatorTest, MissingCleanCacheCannotCertifyCleanShutdown) {
 
 #ifndef _WIN32
 struct LifecycleSyncGuard {
-  folio::io::internal::SyncFile prior;
-  explicit LifecycleSyncGuard(folio::io::internal::SyncFile hook)
+  folio::persistence::internal::SyncFile prior;
+  explicit LifecycleSyncGuard(folio::persistence::internal::SyncFile hook)
       : prior(storage::internal::set_lifecycle_sync_for_testing(hook)) {}
   ~LifecycleSyncGuard() { storage::internal::set_lifecycle_sync_for_testing(prior); }
 };
@@ -1349,7 +1350,7 @@ TEST_F(CatalogCoordinatorTest, FailedMarkerDurabilityCannotPublishDecodedOrRebui
     expect_error(loaded, storage::CoordinatorErrorCode::StorageFailure);
     ASSERT_TRUE(std::get<storage::CoordinatorError>(loaded).file_error);
     EXPECT_EQ(std::get<storage::CoordinatorError>(loaded).file_error->code,
-              folio::io::FileErrorCode::DurabilityFailure);
+              folio::persistence::FileErrorCode::DurabilityFailure);
     EXPECT_TRUE(owned_catalog.read_view().query().empty());
     EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Unavailable);
     expect_error(coordinator.refresh_all(), storage::CoordinatorErrorCode::StorageFailure);
@@ -1476,35 +1477,39 @@ TEST_F(CatalogCoordinatorTest, FinalIndexSyncFailureCannotClearMarker) {
 
 TEST_F(CatalogCoordinatorTest, DurableFilesystemHelpersRejectUnsafeTargetsAndAllowRemovalRetry) {
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
-      folio::io::create_directories_durable(state / "nested")));
+      folio::persistence::create_directories_durable(state / "nested")));
   const auto target = state / "nested/file";
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(folio::io::create_empty_file_durable(target)));
-  EXPECT_TRUE(
-      std::holds_alternative<folio::io::FileError>(folio::io::create_empty_file_durable(target)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      folio::persistence::create_empty_file_durable(target)));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::create_empty_file_durable(target)));
   EXPECT_TRUE(read_bytes(target).empty());
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(folio::io::sync_regular_file(target)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(folio::io::remove_file_durable(target)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(folio::io::remove_file_durable(target)));
-  EXPECT_TRUE(
-      std::holds_alternative<folio::io::FileError>(folio::io::sync_regular_file(state / "nested")));
-  EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(
-      folio::io::remove_file_durable(state / "nested")));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(folio::persistence::sync_regular_file(target)));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(folio::persistence::remove_file_durable(target)));
+  ASSERT_TRUE(
+      std::holds_alternative<std::monostate>(folio::persistence::remove_file_durable(target)));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::sync_regular_file(state / "nested")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::remove_file_durable(state / "nested")));
   fs::create_directory_symlink(state / "nested", state / "alias");
-  EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(
-      folio::io::create_directories_durable(state / "alias/child")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::create_directories_durable(state / "alias/child")));
   EXPECT_FALSE(fs::exists(state / "nested/child"));
   write_bytes(target, "keep");
   fs::create_symlink(target, state / "link");
-  EXPECT_TRUE(
-      std::holds_alternative<folio::io::FileError>(folio::io::sync_regular_file(state / "link")));
-  EXPECT_TRUE(
-      std::holds_alternative<folio::io::FileError>(folio::io::remove_file_durable(state / "link")));
-  EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(
-      folio::io::remove_file_durable(state / "alias/file")));
-  EXPECT_TRUE(std::holds_alternative<folio::io::FileError>(
-      folio::io::create_directories_durable("relative")));
-  EXPECT_TRUE(
-      std::holds_alternative<folio::io::FileError>(folio::io::remove_file_durable("relative")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::sync_regular_file(state / "link")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::remove_file_durable(state / "link")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::remove_file_durable(state / "alias/file")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::create_directories_durable("relative")));
+  EXPECT_TRUE(std::holds_alternative<folio::persistence::FileError>(
+      folio::persistence::remove_file_durable("relative")));
   EXPECT_EQ(read_bytes(target), "keep");
 }
 
@@ -1512,13 +1517,13 @@ TEST_F(CatalogCoordinatorTest, ExistingDirectoryLinksAreSyncedOnRetry) {
   fs::create_directories(state / "nested");
   {
     LifecycleSyncGuard fail{fail_lifecycle_sync};
-    const auto failed = folio::io::create_directories_durable(state / "nested");
-    ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(failed));
-    EXPECT_EQ(std::get<folio::io::FileError>(failed).code,
-              folio::io::FileErrorCode::DurabilityFailure);
+    const auto failed = folio::persistence::create_directories_durable(state / "nested");
+    ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(failed));
+    EXPECT_EQ(std::get<folio::persistence::FileError>(failed).code,
+              folio::persistence::FileErrorCode::DurabilityFailure);
   }
   EXPECT_TRUE(std::holds_alternative<std::monostate>(
-      folio::io::create_directories_durable(state / "nested")));
+      folio::persistence::create_directories_durable(state / "nested")));
 }
 
 fs::path cleanup_marker;
@@ -1543,7 +1548,7 @@ TEST_F(CatalogCoordinatorTest, MarkerRemovalSyncFailurePreservesOriginalErrorAnd
     expect_error(failed, storage::CoordinatorErrorCode::StorageFailure);
     ASSERT_TRUE(std::get<storage::CoordinatorError>(failed).file_error);
     const auto& cause = *std::get<storage::CoordinatorError>(failed).file_error;
-    EXPECT_EQ(cause.code, folio::io::FileErrorCode::DurabilityFailure);
+    EXPECT_EQ(cause.code, folio::persistence::FileErrorCode::DurabilityFailure);
     EXPECT_TRUE(cause.replacement_completed); // Unlink occurred; durability uncertain.
     EXPECT_EQ(cause.system_error, std::error_code(EIO, std::generic_category()));
     EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Unavailable);

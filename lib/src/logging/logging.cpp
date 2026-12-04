@@ -1,3 +1,4 @@
+#include <folio/persistence/persistence.hpp>
 #include <folio/logging/logging.hpp>
 #include "logging/internal/session_file_test_access.hpp"
 #include <folio/io/filesystem.hpp>
@@ -75,9 +76,9 @@ internal::reserve_session_file(const fs::path& directory,
     const auto path = directory / (filename + ".log");
     // Presence-only exclusive creation needs no staging file or directory lock.
     // Existing sessions are never overwritten, even with an identical clock/PID.
-    auto created = io::create_empty_file_durable(path);
+    auto created = persistence::create_empty_file_durable(path);
     if (std::holds_alternative<std::monostate>(created)) return path;
-    const auto& error = std::get<io::FileError>(created);
+    const auto& error = std::get<persistence::FileError>(created);
     if (error.replacement_completed || error.system_error != std::errc::file_exists)
       return std::nullopt;
   }
@@ -89,8 +90,8 @@ std::optional<fs::path> initialize(ProcessRole role, const fs::path& root) noexc
     if (session_file) return session_file;
     const auto name = role == ProcessRole::Backend ? "backend" : "frontend";
     const auto directory = root / name;
-    auto created = io::create_directories_durable(directory);
-    if (std::holds_alternative<io::FileError>(created)) {
+    auto created = persistence::create_directories_durable(directory);
+    if (std::holds_alternative<persistence::FileError>(created)) {
       silence_default_logger();
       return std::nullopt;
     }

@@ -1,3 +1,4 @@
+#include <folio/persistence/persistence.hpp>
 #include <folio/io/filesystem.hpp>
 #include "runtime/repository_ownership.hpp"
 #include <folio/ipc/ipc.hpp>
@@ -71,7 +72,7 @@ bool contains(const fs::path& parent, const fs::path& child) {
 core::Result<RepositoryOwnership, ProcessError>
 RepositoryOwnership::acquire(const storage::StoragePaths& paths) {
   auto valid = storage::validate_storage_paths(paths);
-  if (auto* error = std::get_if<io::FileError>(&valid))
+  if (auto* error = std::get_if<persistence::FileError>(&valid))
     return ProcessError{ProcessErrorCode::InvalidArgument, error->message, error->system_error};
   std::error_code ec;
   auto state = fs::weakly_canonical(paths.application.state, ec);
@@ -93,8 +94,8 @@ RepositoryOwnership::acquire(const storage::StoragePaths& paths) {
   // Resolve supported aliases first, then use no-follow lifecycle helpers for
   // directory creation. External root renaming/replacement is not supported.
   for (const auto& directory : {state, normal}) {
-    auto created = io::create_directories_durable(directory);
-    if (auto* error = std::get_if<io::FileError>(&created))
+    auto created = persistence::create_directories_durable(directory);
+    if (auto* error = std::get_if<persistence::FileError>(&created))
       return io_error(error->message, error->system_error);
   }
   std::vector<fs::path> targets{state / "backend.lock", normal / ".folio-backend.lock"};

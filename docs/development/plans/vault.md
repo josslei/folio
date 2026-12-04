@@ -22,7 +22,7 @@ Directory is a first-class Entry. Vault must have an authoritative persistent re
 
 Vault initialization, password-based master-key protection using Argon2id, master-key lifecycle, versioned authenticated envelopes, VaultRepository, Public/Private Indexes, lock/unlock, and visibility enforcement are planned. Existing Storage design records XChaCha20-Poly1305 direction; this consolidation does not finalize envelope, key wrapping, algorithms for draft encryption, or cryptographic parameters. Review the detailed Vault design before implementation; do not invent cryptography.
 
-Repositories own authoritative data; Catalog remains a reusable metadata/query model. Share opaque atomic I/O and logical metadata where appropriate without exposing plaintext private metadata while locked. UUIDs identify Entries across privacy/storage changes; physical paths do not.
+Repositories own authoritative data; Catalog remains a reusable metadata/query model. Share opaque Recovery persistence protocols and logical metadata where appropriate without exposing plaintext private metadata while locked. UUIDs identify Entries across privacy/storage changes; physical paths do not.
 
 ## Index synchronization
 

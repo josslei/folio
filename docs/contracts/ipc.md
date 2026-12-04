@@ -17,6 +17,20 @@ envelopes as fixed 32-byte fields; metadata-only queries carry no file Revision.
 Internal multi-effect results are preserved by the Process runtime and are not
 truncated into a public single-effect response.
 
+## Reliability semantics
+
+[Reliability Contracts](../architecture/recovery/reliability-contracts.md) are part of API
+semantics. The [Recovery System](../architecture/recovery/README.md) covers interactions
+as well as each participant. Backend admission, transmission of Accepted and
+Frontend receipt are distinct events; available information may be asymmetric.
+Existing submission/confirmation states remain unchanged. Receipt is not a
+prerequisite for every Backend responsibility; participants can hold simultaneous
+obligations. This does not add a receipt, replay or crash-surviving execution
+guarantee. Whether Acceptance should entail durable responsibility across Backend
+crashes remains open. Frontends comply with protocol requirements; optional
+official-TUI recovery features are not universal client requirements, and Backend
+guarantees cannot depend on them.
+
 ## Implemented boundary
 
 Shared transport, codecs and wire value types are under lib/. Frontend exchanges
@@ -287,8 +301,8 @@ Persistence remains independent and unimplemented.
 Implementation: [RequestCoordinator](../../server/include/execution/request_coordinator.hpp),
 [execution workers](../../server/include/execution/execution_pool.hpp),
 [IpcServer](../../server/src/ipc/ipc_server.cpp),
-[Access preparation](../../server/src/operations/access_orchestrator.cpp),
-[editing/Mutation preparation](../../server/src/operations/mutation_orchestrator.cpp).
+[Typed Access Instructions](../../server/src/operations/access_instructions.cpp),
+[Typed write Instructions](../../server/src/operations/write_instructions.cpp).
 The [combined Steps 5–6 plan](../development/plans/catalog-concurrency.md)
 records design rationale and later work.
 

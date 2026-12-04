@@ -18,6 +18,8 @@ add_library(folio_shared STATIC
   src/core/version.cpp
   src/config/configuration.cpp
   src/logging/logging.cpp
+  src/persistence/persistence.cpp
+  src/io/handle.cpp
   src/io/filesystem.cpp
   src/io/path.cpp
   src/ipc/ipc.cpp

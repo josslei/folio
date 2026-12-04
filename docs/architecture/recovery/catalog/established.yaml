@@ -1,0 +1,1399 @@
+---
+contracts:
+- id: rc.communication.request.admission
+  title: Request Admission Integrity
+  obligations:
+  - id: obligation.communication.admission.validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A complete incoming Application request is considered for admission.
+    guarantee:
+      all_of:
+      - predicate: Validate message version, kind, shape, collection/message bounds,
+          request validity and applicable lifecycle/capacity admission conditions
+          before acceptance.
+      - predicate: An unaccepted admission attempt creates no accepted Process and
+          shall not execute as accepted work.
+    implementation_status: implemented
+  - id: obligation.communication.admission.acceptance-truthfulness
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An Accepted message is transmitted.
+    guarantee:
+      predicate: The corresponding request has entered the in-memory accepted execution
+        responsibility. Accepted asserts neither successful execution nor durable
+        queuing nor execution across Backend crashes.
+    implementation_status: implemented
+  - id: obligation.communication.admission.rejection-truthfulness
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A Rejected message is transmitted.
+    guarantee:
+      predicate: The corresponding admission attempt has not created accepted execution
+        work; rejection is distinct from a final execution failure.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/ipc.md
+    implementation:
+    - 'server/src/ipc/ipc_server.cpp: command_submission; server/src/execution/request_coordinator.cpp:
+      admit_work'
+    verification:
+    - tests/application/message_transport_test.cpp; tests/application/backend_test.cpp
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.execution.accepted-work
+  title: Accepted Work Across Disconnect and Drain
+  obligations:
+  - id: obligation.execution.accepted-work.disconnect-retention
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A request becomes accepted.
+    guarantee:
+      predicate: Submitting connection loss ends delivery, not accepted work. Retain
+        its originating Session through accepted execution and protection cleanup;
+        do not release its Edit Locks merely because the connection ended.
+    implementation_status: implemented
+  - id: obligation.execution.accepted-work.draining-attempts
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Admission closes with accepted work outstanding and ordinary runtime
+        execution remains possible.
+    guarantee:
+      all_of:
+      - predicate: Attempt remaining accepted work across execution groups, subject
+          to fatal and unsafe-state rejection; retain failures without abandoning
+          later accepted requests.
+      - predicate: Join coordination/execution workers before eligible Catalog finalization.
+          An arbitrary hung action may prevent completion indefinitely; no bounded
+          settlement or universal termination guarantee is undertaken.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/ipc.md#disconnection-and-lifecycle
+    implementation:
+    - 'server/src/execution/request_coordinator.cpp: drain; server/src/operations/mutation_orchestrator.cpp:
+      cleanup_locks'
+    verification:
+    - 'tests/application/mutation_orchestrator_test.cpp: IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesCompetingEditor;
+      tests/application/process_runtime_test.cpp: WaitingProcessDoesNotOccupyWorkerAndDrainsAfterAdmissionCloses'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.communication.request.outcome
+  title: Admission and Outcome Interpretation
+  obligations:
+  - id: obligation.communication.acceptance.interpretation
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: A valid Accepted message is received.
+    guarantee:
+      predicate: Interpret it as runtime admission only, not successful execution,
+        persistence or discharge of independently protected content.
+    implementation_status: implemented
+  - id: obligation.communication.admission.uncertainty
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: An admission exchange ends without valid confirmation and the request
+        may have reached the Backend.
+    guarantee:
+      predicate: 'Do not infer acceptance or nonacceptance. Preserve the actual local
+        SubmissionState: NotSent, MayHaveBeenSent, Rejected or Accepted; missing final
+        confirmation is not a Backend outcome.'
+    implementation_status: implemented
+  - id: obligation.communication.rejection.interpretation
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: A valid Rejected message is received.
+    guarantee:
+      predicate: Treat it as the result of that admission attempt, not authoritative
+        execution failure or discharge of independent information preservation.
+    implementation_status: implemented
+  - id: obligation.communication.outcome.correlation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A final Response is constructed for a mutation.
+    guarantee:
+      predicate: Echo the actual MutationId and preserve business result, authoritative
+        status and per-step evidence independently; do not replace executed work with
+        a fabricated NotApplied outcome when response encoding/delivery fails.
+    implementation_status: implemented
+  - id: obligation.communication.outcome.validation
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: A purported final Response is received.
+    guarantee:
+      predicate: Require valid framing, decoding, result type and, for mutations,
+        the matching MutationId before treating it as confirmed. Protocol/transport
+        failure invalidates the handle; a valid Application error alone does not.
+    implementation_status: implemented
+  - id: obligation.communication.outcome.missing-confirmation
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: An exchange ends without a valid final Response for a possibly executed
+        mutation.
+    guarantee:
+      predicate: Retain NoMutationResponse and the actual submission evidence. Do
+        not fabricate NotApplied or confuse missing confirmation with a confirmed
+        MutationFailure whose authoritative status is Unknown.
+    implementation_status: implemented
+  - id: obligation.communication.retry.uncertain-outcome
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: Repeating a mutation with unestablished prior outcome is considered.
+    guarantee:
+      predicate: Do not automatically replay or assume it unapplied. MutationId and
+        equal current content establish neither deduplication nor historical execution;
+        require an operation-specific justified retry/reconciliation basis.
+    implementation_status: partially-implemented
+    rationale: Current client does not replay. Future reconnect/reconciliation workflow
+      remains unimplemented.
+  traceability:
+    specification:
+    - docs/contracts/mutations.md#results-and-evidence
+    implementation:
+    - 'app/src/frontend/connection/backend_connection_handle.cpp: invoke_operation,
+      mutate'
+    verification:
+    - 'tests/application/mutation_contract_test.cpp: ConfirmedUnknownDiffersFromMissingResponseForTheSameIntention;
+      tests/application/message_transport_test.cpp: PublicReadRejectsInvalidAdmissionOrFinalConfirmation'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.domain.identity
+  title: Authoritative Identity Integrity
+  obligations:
+  - id: obligation.domain.identity.interpretation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A managed Entry or its supplied locator is interpreted.
+    guarantee:
+      predicate: Use the authoritative UUID and validate target identity; title, Directory
+        membership and physical locator cannot independently establish a different
+        identity. Reject a stale supplied locator rather than silently discovering
+        another target.
+    implementation_status: implemented
+  - id: obligation.domain.identity.mutation-preservation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An existing Entry is modified without creation of a new identity.
+    guarantee:
+      predicate: Preserve its UUID, including Move and logical Directory Rename.
+    implementation_status: implemented
+  - id: obligation.domain.identity.creation
+    status: established
+    participant: Backend
+    activation:
+      predicate: A new managed Normal Entry is established under supported coordinated
+        access.
+    guarantee:
+      predicate: Check UUID availability in the shared Normal Record/Directory namespace
+        and reject conflicts before creation; this does not claim implemented cross-Normal/Vault
+        uniqueness.
+    implementation_status: implemented
+    parameter_space:
+      name: EntryCreationInstance
+      symbol: q
+      domain: An individual supported managed Normal Entry creation, its intended
+        UUID and authoritative namespace, and its managed-access interval from the
+        availability check through authoritative establishment.
+    assumptions:
+    - assumption: assumption.external-interaction.storage.coordinated-access
+      argument: The shared Normal Record/Directory UUID namespace and intended placement
+        of Entry creation q, during its managed coordination interval from UUID availability
+        check through authoritative establishment. This excludes no Folio-owned concurrency
+        and does not extend the interval over unrelated Backend downtime.
+  traceability:
+    specification:
+    - docs/contracts/storage.md
+    implementation:
+    - 'server/src/storage/normal_repository.cpp: load_at, move_entry'
+    verification:
+    - 'tests/storage/normal_repository_test.cpp: OldIdCannotOverwriteDifferentEntryAtSamePath'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.domain.ownership
+  title: Ownership Authority and Passive Interpretation
+  obligations:
+  - id: obligation.domain.ownership.authority
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Business Ownership is resolved.
+    guarantee:
+      predicate: Derive non-root Ownership from owning declarations and Root ownership
+        from explicit root_owned=true; physical existence requires the authoritative
+        Record, not Catalog presence or an owning claim alone.
+    implementation_status: implemented
+  - id: obligation.domain.ownership.validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An Ownership candidate is validated for managed adoption.
+    guarantee:
+      all_of:
+      - predicate: Reject duplicate/conflicting owners, missing targets, invalid Composition,
+          self-ownership and cycles; unresolved Composition is not permission.
+      - predicate: Do not invent Root fallback, silently omit invalid Records or execute
+          pending creation. DF Save/Create reject unsupported creation intent and
+          removal/retargeting of established relationships before writes.
+    implementation_status: implemented
+  - id: obligation.domain.ownership.passive-interpretation
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Content is parsed, loaded, rendered or reconstructed without authorized
+        execution.
+    guarantee:
+      predicate: Do not execute pending declarations or create missing children as
+        a consequence of interpretation.
+    implementation_status: implemented
+  - id: obligation.domain.ownership.diagnostics
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Ownership validation produces structural diagnostics for reconstruction,
+        Maintenance or an Application result.
+    guarantee:
+      predicate: Preserve available actionable structural context through those boundaries
+        subject to existing diagnostic bounds and privacy restrictions; do not reduce
+        available structural diagnostics to only a count or generic error.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/domain/ownership.md#ownership-authority
+    implementation:
+    - 'lib/src/core/ownership.cpp: validate_ownership, resolve_ownership; server/src/operations/record_processes.cpp:
+      validate_declarations_resolved, validate_owner_resolved'
+    verification:
+    - 'tests/core/ownership_test.cpp; tests/application/mutation_orchestrator_test.cpp:
+      ProtectedSaveResolvesEstablishedConflictMissingAndAmbiguousStates'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.mutation.semantic-integrity
+  title: Authorized Mutation Field Semantics
+  obligations:
+  - id: obligation.mutation.semantics.save
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A managed full Record Update is performed.
+    guarantee:
+      predicate: Apply the complete editable fields while preserving UUID, creation
+        context, Privacy and placement; enforce supported Ownership constraints. Preserve
+        caller timestamps without inventing monotonicity enforcement.
+    implementation_status: implemented
+  - id: obligation.mutation.semantics.move
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A managed Record Move is performed.
+    guarantee:
+      predicate: Change only placement and applicable modification context, preserving
+        identity and unrelated content. A same-location Move is a no-op and does not
+        apply a new modified value; compatibility/mandatory checks still apply.
+    implementation_status: implemented
+  - id: obligation.mutation.semantics.directory-rename
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A Directory Rename is performed.
+    guarantee:
+      predicate: Change only the logical display name, preserving UUID, physical UUID
+        path and membership. Directory has no persisted creation/modification context;
+        do not invent one.
+    implementation_status: implemented
+  - id: obligation.mutation.semantics.todo-status
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An immediate TODO status mutation is performed.
+    guarantee:
+      predicate: Apply the requested status and applicable modified context, preserving
+        unrelated fields; current-state semantics apply unless a strict expected Revision
+        is supplied.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/mutations.md#normal-execution-and-field-semantics--implemented
+    implementation:
+    - 'server/src/operations/mutation_orchestrator.cpp; server/src/storage/normal_repository.cpp:
+      move_entry'
+    verification:
+    - tests/application/mutation_orchestrator_test.cpp; tests/storage/normal_repository_test.cpp
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.mutation.preconditions
+  title: Checked Authoritative Preconditions
+  obligations:
+  - id: obligation.mutation.preconditions.validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: PersistMutation or another checked authoritative mutation is attempted.
+    guarantee:
+      all_of:
+      - predicate: 'Validate the actual candidate and protected current facts at the
+          trusted instruction boundary: readiness, target/type, write eligibility,
+          applicable Revision, Session editing permission, dependencies and authoritative
+          owner/declarations.'
+      - predicate: Earlier Composite validation or a changed candidate cannot authorize
+          later persistence; mandatory failure prevents dependent authoritative writes.
+          Invalid caller data is not an environmental exemption.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/mutations.md#checked-persistence-preconditions
+    implementation:
+    - 'server/src/operations/record_processes.cpp: validate_persist, dispatch_instruction'
+    verification:
+    - 'tests/application/mutation_orchestrator_test.cpp; tests/application/command_ir_test.cpp:
+      CheckedExecutionRejectsMissingOrInsufficientReservationCoverage'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.mutation.revision
+  title: Revision-Based Protection
+  obligations:
+  - id: obligation.mutation.revision.required-validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Full Record Save, Directory Rename, or an operation with optional
+        strict expected Revision is attempted.
+    guarantee:
+      predicate: Validate the supplied exact-content fingerprint against protected
+        authoritative bytes. Missing mandatory or mismatching Revision rejects before
+        dependent writes; do not retry using a newly read Revision. Move/immediate
+        status without an expected Revision retain current-state semantics.
+    implementation_status: implemented
+  - id: obligation.mutation.revision.interpretation
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: A Revision is used to compare authoritative states.
+    guarantee:
+      predicate: Treat equality as the specified content-equality evidence, not chronological
+        identity or proof that a particular operation executed; identical bytes after
+        intervening changes may have equal Revisions.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/mutations.md
+    implementation:
+    - 'server/src/operations/record_processes.cpp: validate_persist; lib/src/application/revision.cpp'
+    verification:
+    - 'tests/application/metadata_access_integration_test.cpp: PublicMoveAndTodoStatusHonorOptionalExpectedRevision;
+      tests/core/ownership_test.cpp: RevisionTest.ExactBytesTypeAndFramingDefineStateNotChronology'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.editing.exclusivity
+  title: Session-Owned Interactive Editing
+  obligations:
+  - id: obligation.editing.lock.exclusivity
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An editing permission is requested or held.
+    guarantee:
+      predicate: Enforce exclusive Session ownership; accepted work retains the Session
+        after disconnect until applicable references expire. Acquisition proves neither
+        authoritative existence nor content freshness; a failed Load does not implicitly
+        release ownership.
+    implementation_status: implemented
+  - id: obligation.editing.lock.validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An Editor Save requiring editing permission is attempted.
+    guarantee:
+      predicate: Check the actual submitting Session permission before dependent modification.
+        Non-editor Commands do not universally require Edit Locks; Edit Locks do not
+        substitute for Revision or Resource Reservations.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/mutations.md#edit-lock-ownership--implemented
+    implementation:
+    - 'server/src/operations/mutation_orchestrator.cpp: acquire_edit, check_lock,
+      cleanup_locks'
+    verification:
+    - 'tests/application/mutation_orchestrator_test.cpp: IpcDisconnectPreservesQueuedOwnerUpdateAndExcludesCompetingEditor'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.persistence.creation
+  title: Authoritative Creation Safety
+  obligations:
+  - id: obligation.persistence.creation.non-overwrite
+    status: established
+    participant: Repository
+    assumptions: []
+    activation:
+      predicate: Creation of an authoritative target is attempted through the supported
+        atomic interface.
+    guarantee:
+      predicate: Require an absent destination and reject occupied/unsafe targets
+        without overwriting another Entry. Supported cooperative filesystem semantics
+        and platform limitations remain those of the I/O contract.
+    implementation_status: implemented
+  - id: obligation.persistence.creation.publication-integrity
+    status: established
+    participant: Repository
+    assumptions: []
+    activation:
+      predicate: A staged authoritative creation is published.
+    guarantee:
+      predicate: Publish the completed staged payload rather than expose an incomplete
+        staged payload as the intended Entry. An empty bootstrap folder alone is not
+        an applied Entry creation; ancestor durability remains MUT-01.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/io.md#atomic-and-durability-contracts
+    implementation:
+    - 'lib/src/io/filesystem.cpp: create_file_atomic; server/src/storage/normal_repository.cpp:
+      create_entry'
+    verification:
+    - tests/storage/normal_repository_test.cpp; tests/storage/normal_repository_callbacks_test.cpp
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.persistence.outcome
+  title: Authoritative Effect and Durability Integrity
+  obligations:
+  - id: obligation.persistence.outcome.durability-claims
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An authoritative persistence result is established or reported.
+    guarantee:
+      all_of:
+      - predicate: Distinguish publication/removal from confirmed required synchronization.
+          NotApplied means the requested authoritative change was not published, not
+          that no temporary artifacts exist.
+      - predicate: Applied requires the operation-specific required durability steps;
+          successful Application completion additionally requires its synchronization/publication
+          contract. Preserve PartiallyApplied and Unknown without inferring status
+          from an error code alone.
+      - predicate: For location-changing Move, durable destination with unremoved
+          source is PartiallyApplied; removed source without confirmed synchronization
+          is Unknown. Windows source-removal limitations cannot establish equivalent
+          durable success.
+    implementation_status: implemented
+  - id: obligation.persistence.outcome.effect-retention
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Authoritative effect evidence is observed during execution.
+    guarantee:
+      predicate: Retain observed effects and original failure independently of later
+        business failure, handled errors, budget rejection or fatal propagation. This
+        is runtime evidence retention, not a durable historical result ledger.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/mutations.md#failure-mappings-and-evidence--implemented
+    implementation:
+    - 'server/src/storage/normal_repository.cpp: run_mutation, move_entry; server/src/operations/mutation_orchestrator.cpp:
+      repository_mutation_failure'
+    verification:
+    - 'tests/storage/normal_repository_callbacks_test.cpp: PartialMovesPreserveErrorAndInvalidateCatalog;
+      tests/application/mutation_orchestrator_test.cpp: DurableWriteWithCleanupFailureIsAppliedAndKeepsMarker'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.persistence.intermediate
+  title: Unresolved Physical Representation Safety
+  obligations:
+  - id: obligation.persistence.intermediate.recognition
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A reserved pending atomic artifact, duplicate formal UUID representation
+        or invalid Directory layout is encountered.
+    guarantee:
+      predicate: Follow the current safe rejection/RecoveryRequired or invalid-candidate
+        path; do not automatically delete/adopt artifacts or treat duplicate UUID
+        representations as independent Entries. No general resolution workflow is
+        implemented.
+    implementation_status: implemented
+    rationale: Staging outside the Entry namespace, duplicate formal Entries, bootstrap
+      folders and unrelated external objects are distinct. Temporary-looking names
+      alone do not authorize cleanup.
+  traceability:
+    specification:
+    - docs/contracts/io.md; docs/contracts/storage.md
+    implementation:
+    - 'lib/src/io/filesystem.cpp: check_pending_temporary; server/src/storage/normal_repository.cpp'
+    verification:
+    - 'tests/storage/normal_repository_test.cpp; tests/application/catalog_maintenance_test.cpp:
+      DuplicateUuidFailsFullRefreshWithoutPublication'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.execution.instruction-integrity
+  title: Checked Instruction Execution
+  obligations:
+  - id: obligation.execution.instruction.resource-validation
+    status: established
+    participant: CommandExecutor
+    assumptions: []
+    activation:
+      predicate: A protected instruction is attempted.
+    guarantee:
+      predicate: Derive requirements from the trusted instruction contract, replan
+        against actual protected dependencies, and require sufficient live Reservation/context
+        coverage before effects. Missing coverage rejects the dependent work; correct
+        authoring is not assumed.
+    implementation_status: implemented
+  - id: obligation.execution.instruction.expression-boundary
+    status: established
+    participant: CommandExecutor
+    assumptions: []
+    activation:
+      predicate: A Command is authored/executed through the supported Builder and
+        expression interfaces.
+    guarantee:
+      predicate: Keep expression inputs/outputs explicit and typed; supply no unrestricted
+        authoritative services through expression APIs. Authoritative work uses checked
+        instructions and restricted handlers. Trusted capturing C++ lambdas are permitted;
+        no malicious-native-code sandbox is promised.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/architecture/command-system.md#processes-and-instruction-contracts
+    implementation:
+    - 'server/src/operations/record_processes.cpp: plan_command, dispatch_instruction;
+      server/include/execution/process.hpp: execute_command'
+    verification:
+    - 'tests/application/command_ir_test.cpp: CheckedExecutionRejectsMissingOrInsufficientReservationCoverage'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.execution.composition
+  title: Structured Command Composition Integrity
+  obligations:
+  - id: obligation.execution.composition.invocation
+    status: established
+    participant: CommandExecutor
+    assumptions: []
+    activation:
+      predicate: A Composite invokes a subordinate Command.
+    guarantee:
+      predicate: Evaluate within the accepted Process and execution context without
+        independent admission; isolate invocation-frame values. Independent executions
+        of immutable IR own independent value stores.
+    implementation_status: implemented
+  - id: obligation.execution.composition.values
+    status: established
+    participant: CommandExecutor
+    assumptions: []
+    activation:
+      predicate: Structured IR is built or evaluated through checked interfaces.
+    guarantee:
+      predicate: Reject foreign-program/type-invalid references and lexical scope
+        escapes in the Builder; reject uninitialized/wrong-type runtime reads. Preserve
+        explicit loop-carried state lifetime and immutable Program ownership; native
+        expression termination is not guaranteed.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/architecture/command-system.md
+    implementation:
+    - 'server/include/execution/command_ir.hpp: CommandBuilder, ValueStore; server/include/execution/process.hpp'
+    verification:
+    - 'tests/application/command_ir_test.cpp: CompositeCallSharesProcessAndKeepsCallValuesIsolated,
+      RejectsForeignReferencesInEveryPreviouslyUncheckedOverload, RuntimeRejectsUninitializedAndIncorrectSlotTypes,
+      OneImmutableProgramSupportsRepeatedAndConcurrentProcesses'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.execution.reservation
+  title: Resource Reservation Safety
+  obligations:
+  - id: obligation.execution.reservation.atomic-grant
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A Process requests a Reservation.
+    guarantee:
+      predicate: Allow at most one pending or active Reservation per Process; reject
+        nested/duplicate invalid requests. Grant the complete resource set atomically
+        or none, hold no partial set while waiting, and never coexist with incompatible
+        grants.
+    implementation_status: implemented
+  - id: obligation.execution.reservation.scope
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Protected work holds a Reservation.
+    guarantee:
+      predicate: Cover authoritative Load from locator resolution through read; cover
+        writes through persistence, Catalog publication and failure handling. Waiting
+        for resources must not occupy an execution worker.
+    implementation_status: implemented
+  - id: obligation.execution.reservation.release
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A protected scope exits by ordinary completion/failure while runtime
+        cleanup is possible.
+    guarantee:
+      predicate: Release its grant through scoped cleanup, including fatal waiter
+        unwinding. Do not strand accepted resource waiters during fatal shutdown.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/architecture/command-system.md#reservations-and-scheduling
+    implementation:
+    - 'server/src/execution/request_coordinator.cpp: reserve, release, eligible'
+    verification:
+    - 'tests/application/process_runtime_test.cpp: SequentialScopesRejectNestedReservation,
+      MultiResourceWaitHoldsNothingAndLaterConflictsDoNotOvertake'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.execution.scheduling
+  title: Conflict Ordering and Resource Bounds
+  obligations:
+  - id: obligation.execution.scheduling.conflict-order
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Pending work contends for resources.
+    guarantee:
+      predicate: Permit unrelated eligible work past a waiter but prevent later conflicting
+        work from indefinitely overtaking it. Maintenance excludes writers; pending
+        Refresh defers new mutations, pending Check does not. This is not general
+        priority, bounded latency or comprehensive fairness.
+    implementation_status: implemented
+  - id: obligation.execution.scheduling.bounds
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Admission or execution reaches a configured/implemented resource
+        budget.
+    guarantee:
+      predicate: Enforce admission, continuation, IR step/depth/value/effect/resource
+        and response bounds with explicit rejection/failure, without fabricating success
+        or erasing effects already performed. Numeric policies are implementation
+        settings, not permanent business semantics.
+    implementation_status: implemented
+  - id: obligation.execution.scheduling.control
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Control work arrives while Access workers are occupied.
+    guarantee:
+      predicate: Dispatch bounded in-memory Control independently of Access capacity;
+        do not move authoritative I/O into Control. The current single WriterPermit
+        is temporary implementation policy, not a permanent serialization contract.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/ipc.md#execution-safety-and-bounds
+    implementation:
+    - 'server/src/execution/request_coordinator.cpp: eligible, coordinate; server/include/execution/process.hpp'
+    verification:
+    - tests/application/process_runtime_test.cpp; tests/application/concurrent_execution_test.cpp;
+      tests/resource_limits
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.catalog.authority
+  title: Derived-State Authority Boundary
+  obligations:
+  - id: obligation.catalog.authority.derived-state
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Catalog or Index information is interpreted.
+    guarantee:
+      predicate: Treat Entries as authoritative and Catalog/Index as projections.
+        unpersisted concerns Index metadata, not unsaved content; reconstruction cannot
+        itself modify or repair authoritative Entries.
+    implementation_status: implemented
+  - id: obligation.catalog.authority.responsibility-boundaries
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Catalog construction/reconstruction is performed.
+    guarantee:
+      predicate: CatalogMaintenance orchestrates Index loading and reconstruction;
+        MetadataCatalog owns isolated candidate construction/manipulation and intrinsic
+        validation; CatalogCoordinator synchronizes publication and lifecycle/consistency;
+        Repository owns authoritative I/O. No second synchronization path is introduced.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/storage.md
+    implementation:
+    - 'server/src/operations/catalog_maintenance.cpp: reconstruct_full; server/src/storage/metadata_catalog.cpp:
+      replace_metadata'
+    verification:
+    - 'tests/application/catalog_maintenance_test.cpp: ReconstructionPreparesIsolatedCandidateWithoutPublication'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.catalog.publication
+  title: Validated Immutable Catalog Publication
+  obligations:
+  - id: obligation.catalog.publication.validation
+    status: established
+    participant: Catalog
+    assumptions: []
+    activation:
+      predicate: A candidate is considered for publication.
+    guarantee:
+      predicate: Validate metadata/Ownership and primary/derived structure consistency
+        before synchronized adoption. Invalid or incompletely validated candidates
+        and construction exceptions preserve previous contents and retained views;
+        rejection alone does not establish authoritative divergence.
+    implementation_status: implemented
+  - id: obligation.catalog.publication.retained-views
+    status: established
+    participant: Catalog
+    assumptions: []
+    activation:
+      predicate: An immutable view is retained across construction/publication.
+    guarantee:
+      predicate: Preserve snapshot semantics without holding publication mutex across
+        filesystem I/O or query evaluation; the view is not a certificate of current
+        filesystem freshness.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/storage.md#catalog-read-views
+    implementation:
+    - 'server/src/storage/metadata_catalog.cpp: replace_metadata; server/src/storage/catalog_coordinator.cpp:
+      read_state, publish_full_refresh'
+    verification:
+    - 'tests/application/catalog_maintenance_test.cpp: ConcurrentCapturesRemainCompleteDuringRefreshPublication,
+      StructuralDiagnosticsSurviveReconstructionRefreshAndWire'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.catalog.consistency
+  title: Known Inconsistency Containment
+  obligations:
+  - id: obligation.catalog.consistency.divergence
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An active Ready session obtains evidence classified by the established
+        authoritative-divergence rules.
+    guarantee:
+      predicate: Mark Inconsistent without publishing rejected contents. Classified
+        invalid metadata/layout/Ownership, duplicate IDs, identity mismatch, codec
+        or stale-locator evidence can establish divergence; inability to inspect alone
+        does not. Pure in-memory invalid candidates do not change consistency.
+    implementation_status: implemented
+  - id: obligation.catalog.consistency.containment
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: The Catalog is Inconsistent.
+    guarantee:
+      predicate: Prevent new ordinary mutation grants requiring consistency and Index
+        persistence/clean-session certification; retain permitted metadata access
+        with consistency warnings and snapshot semantics. Do not infer every failed
+        operation makes the Catalog Inconsistent.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/storage.md#ownership-projection-and-maintenance-boundary
+    implementation:
+    - 'server/src/storage/catalog_coordinator.cpp: authoritative_divergence, mark_needs_refresh,
+      shutdown_save'
+    verification:
+    - 'tests/storage/catalog_coordinator_test.cpp: FailedRefreshRetainsViewAndUnpersistedFlagButBlocksWrites'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.catalog.reconciliation
+  title: Full and Scoped Projection Reconciliation
+  obligations:
+  - id: obligation.catalog.reconciliation.full-refresh
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Full Refresh executes.
+    guarantee:
+      predicate: Reconstruct from authoritative files and publish only a fully validated
+        candidate. Failure retains previous contents/views/unpersisted state but classified
+        authoritative divergence may mark Inconsistent. Successful Full Refresh can
+        restore Ready; it does not persist Index or prove historical mutation execution.
+    implementation_status: implemented
+  - id: obligation.catalog.reconciliation.scoped-refresh
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Scoped Refresh executes.
+    guarantee:
+      predicate: Infer absence only within authoritative inspection scope, preserve
+        uninspected members, and reject cross-scope ambiguity with FullRefreshRequired.
+        Scoped success cannot clear global Inconsistent status.
+    implementation_status: implemented
+  - id: obligation.catalog.reconciliation.heuristic
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: A Consistency Check executes or its result is interpreted.
+    guarantee:
+      predicate: Count equality means no anomaly detected by that heuristic, not freshness/structural
+        certification. Check neither mutates Catalog nor starts Refresh; session-local
+        scope results retain historical success/failure and are not reset by mutation/Refresh.
+        CONS-06 retains this limit.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/development/plans/catalog-refresh.md
+    implementation:
+    - 'server/src/operations/catalog_maintenance.cpp: refresh_full, refresh, check'
+    verification:
+    - 'tests/application/catalog_maintenance_test.cpp: ScopedRefreshCannotClearInconsistentButFullCan,
+      ImmediateRootPreservesUnscannedMembersAndRetainedViews'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.catalog.session
+  title: Session Marker and Index Integrity
+  obligations:
+  - id: obligation.catalog.session.startup
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A managed Catalog session initializes.
+    guarantee:
+      predicate: A previous incomplete-session Marker requires authoritative reconstruction
+        instead of trusting Index. Otherwise load a valid Index without implicit verification,
+        with documented missing/corrupt/unsupported/over-limit fallback; propagate
+        other path/I/O failures. Establish the durable Marker before adoption/Ready.
+    implementation_status: implemented
+  - id: obligation.catalog.session.finalization
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Orderly clean-session certification is attempted.
+    guarantee:
+      predicate: Only eligible consistent Catalog state may persist/synchronize Index
+        before Marker removal and its required synchronization. No destructor persistence;
+        failure retains its original diagnostic and must not certify clean state.
+    implementation_status: implemented
+  - id: obligation.catalog.session.retry
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Marker removal/synchronization fails during explicit finalization.
+    guarantee:
+      predicate: Disallow managed work while cleanup is uncertain; support explicit
+        finalization retry or successful Refresh reestablishing the Marker. Marker
+        evidence is not a transaction receipt or proof of authoritative recoverability.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/storage.md#session-lifecycle--implemented-internal-support
+    implementation:
+    - 'server/src/operations/catalog_maintenance.cpp: prepare_initialization; server/src/storage/catalog_coordinator.cpp:
+      initialize, finish_session'
+    verification:
+    - 'tests/storage/catalog_coordinator_test.cpp: PreviousMarkerOverridesValidStaleIndexAndIsNotReplaced,
+      MarkerRemovalSyncFailurePreservesOriginalErrorAndSupportsRetry'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.lifecycle.backend.ownership
+  title: Cooperative Backend Ownership
+  obligations:
+  - id: obligation.lifecycle.ownership.acquisition
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Exclusive management of configured storage is attempted.
+    guarantee:
+      predicate: Acquire applicable cooperative OS ownership before endpoint reclamation/binding
+        and Catalog lifecycle/authoritative work; partial acquisition cleans up. A
+        lock-file pathname or successful launch alone establishes neither live ownership
+        nor Ready. Exclusivity is within documented cooperative OS semantics, not
+        hostile-writer protection.
+    implementation_status: implemented
+  - id: obligation.lifecycle.ownership.retention
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Ownership required for managed work is held.
+    guarantee:
+      predicate: Do not voluntarily release before execution quiescence, worker joining
+        and eligible explicit Catalog finalization attempts finish; OS release on
+        process death does not certify clean finalization.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/backend-lifecycle.md#process-startup-and-ownership
+    implementation:
+    - 'server/src/runtime/repository_ownership.cpp: acquire; server/src/runtime/backend_states.cpp'
+    verification:
+    - 'tests/application/backend_states_test.cpp: PartialStartupPreservesMarkerAndReleasesOwnership;
+      tests/application/backend_test.cpp'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.lifecycle.backend.shutdown
+  title: Orderly Shutdown and Failure Cleanup
+  obligations:
+  - id: obligation.lifecycle.shutdown.admission
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Stopping, final disconnect or a lifecycle failure closes admission.
+    guarantee:
+      predicate: Wake reception and reject new work outside the phase contract; keep
+        usable sessions for applicable draining/Report delivery until Finish.
+    implementation_status: implemented
+  - id: obligation.lifecycle.shutdown.ordering
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Ordinary finalization executes while runtime remains capable of cleanup.
+    guarantee:
+      predicate: Drain/join accepted execution before eligible Catalog finalization
+        and ownership release. Attempt remaining safe cleanup after ordinary errors,
+        including partial startup; retain primary/secondary failures. Report may drain
+        when failure bypasses Stopping. Never finalize beneath active work or force
+        thread termination to bypass hangs.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/backend-lifecycle.md
+    implementation:
+    - 'server/src/runtime/backend_states.cpp: Stopping, Report, Finish'
+    verification:
+    - 'tests/application/backend_states_test.cpp: AcceptedWorkDrainsBeforeCatalogFinalizationAndOwnershipRelease,
+      PrimaryAndFinalizationErrorsRetainTheirTypesAndOrder'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.lifecycle.failure-containment
+  title: Fatal Failure and Evidence Containment
+  obligations:
+  - id: obligation.lifecycle.failure.classification
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An operational error or unexpected implementation/invariant exception
+        is encountered.
+    guarantee:
+      predicate: Return supported parse/validation/I/O failures operationally; do
+        not translate unexpected invariant/execution defects into ordinary CodecError
+        or invalid-data results. Route fatal causes to Backend-owned lifecycle reporting
+        with original diagnostics/effects retained.
+    implementation_status: implemented
+  - id: obligation.lifecycle.failure.containment
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A fatal condition makes further execution unsafe.
+    guarantee:
+      predicate: Latch failure, respect safe-admission/instruction rejection boundaries
+        and resume accepted waiters to unwind. Cleanup is attempted only where execution
+        remains possible, not promised after arbitrary process destruction.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/backend-lifecycle.md#failure-cause-and-invariant-boundary
+    implementation:
+    - 'server/src/runtime/fatal_error_reporter.cpp; server/src/execution/request_coordinator.cpp:
+      execute; server/src/storage/normal_repository.cpp: run_mutation'
+    verification:
+    - 'tests/storage/codec_test.cpp: UnexpectedExceptionsAndInvariantMarkersEscapeEveryAdapter,
+      ExpectedMalformedInputRemainsOperational; tests/storage/normal_repository_callbacks_test.cpp:
+      KnownInvariantDefectPreservesPersistenceEvidenceAndEscapes'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.communication.invalidation
+  title: Paired Push Protocol Integrity
+  obligations:
+  - id: obligation.communication.invalidation.pairing
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Request/Push session pairing is attempted.
+    guarantee:
+      predicate: Consume the random pairing capability once, reject unknown/reused
+        tokens, require pairing before Application execution and install notification
+        coverage before Push Ready/view capture. Request/Push share one editing identity.
+    implementation_status: implemented
+  - id: obligation.communication.invalidation.receipt
+    status: established
+    participant: RequestingFrontend
+    assumptions: []
+    activation:
+      predicate: A valid sequenced Push is received.
+    guarantee:
+      predicate: Acknowledge complete validated receipt independently of UI/request
+        completion; ACK echoes the sequence and confirms neither UI application nor
+        authoritative persistence. No replay/resend or durable receipt is implied.
+    implementation_status: implemented
+  - id: obligation.communication.invalidation.bounds
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Push is queued/delivered or protocol/delivery bounds fail.
+    guarantee:
+      predicate: Preserve publication order with one sequenced outstanding Push per
+        connection and bounded queues/payloads; producers never wait for network I/O.
+        Overflow, invalid/missing ACK or terminal stream failure terminates the paired
+        Session instead of silently losing freshness; accepted work survives disconnect.
+    implementation_status: implemented
+  - id: obligation.communication.invalidation.report
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Report queues fatal availability while sessions remain usable.
+    guarantee:
+      predicate: Resolve pending delivery by ACK, recipient failure or the shared
+        configured delivery deadline before Finish closes sessions. Enqueueing is
+        not receipt; unreachable recipients cannot hold Report indefinitely. Later
+        Finish failures remain local diagnostics; mutation outcomes do not change
+        because delivery failed.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/ipc.md#push-notifications-and-session-ownership
+    implementation:
+    - server/src/ipc/ipc_server.cpp; app/src/frontend/connection/connection_session.cpp
+    verification:
+    - 'tests/application/metadata_access_integration_test.cpp; tests/application/backend_states_test.cpp:
+      ReportDeliversFatalAvailabilityBeforeFinishClosesSessions'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.frontend.read-consistency
+  title: Official Frontend Read and Invalidation Handoff
+  obligations:
+  - id: obligation.frontend.read.invalidation-handoff
+    status: established
+    participant: OfficialFrontend
+    assumptions: []
+    activation:
+      predicate: A completed request result and its retained request-time invalidations
+        are consumed.
+    guarantee:
+      predicate: Apply completion before subsequent retained invalidations on the
+        Event Loop; do not let an old captured view erase retained invalidation knowledge.
+        Push reception/ACK is independent of UI consumption. Future Editor reactions
+        must preserve this order.
+    implementation_status: partially-implemented
+    rationale: Browser/Viewer implemented; Editor not implemented. Third-party UI
+      architecture is not prescribed.
+  - id: obligation.frontend.read.obsolete-result
+    status: established
+    participant: OfficialFrontend
+    assumptions: []
+    activation:
+      predicate: A Load completion no longer matches the active context/generation.
+    guarantee:
+      predicate: Do not apply the obsolete result to the new context; destroyed pages
+        abandon callbacks.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/ipc.md#delivery-bounds-and-handoff
+    implementation:
+    - 'app/src/frontend/connection/connection_session.cpp: take_pending_work; app/src/tui/pages/record_pad/record_pad_page.cpp'
+    verification:
+    - 'tests/application/metadata_access_integration_test.cpp: RecordPadRejectsObsoleteResultsAndUnrelatedInvalidations'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.frontend.navigation
+  title: Session Navigation and Viewer Integrity
+  obligations:
+  - id: obligation.frontend.navigation.failed-transition
+    status: established
+    participant: OfficialFrontend
+    assumptions: []
+    activation:
+      predicate: An intended navigation resolution fails.
+    guarantee:
+      predicate: Resolve/prepare before committing Current Location/History; preserve
+        previous valid location on failure. Interaction state may survive page reconstruction
+        within the session, not Frontend restart.
+    implementation_status: implemented
+  - id: obligation.frontend.viewer.failed-reload
+    status: established
+    participant: OfficialFrontend
+    assumptions: []
+    activation:
+      predicate: Reload of displayed Record content fails.
+    guarantee:
+      predicate: Retain prior loaded source with stale/error presentation rather than
+        present it as newly verified current content. Alert dismissal does not resolve
+        persistence problems. This Viewer guarantee is not durable Editor draft protection.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/browsing.md; docs/contracts/record-pad.md
+    implementation:
+    - app/src/tui/logic/navigation/navigation_manager.cpp; app/src/tui/pages/record_pad/record_pad_page.cpp;
+      app/include/tui/logic/state/state_preservation.hpp
+    verification:
+    - 'tests/application/metadata_access_integration_test.cpp: HistoryFactoryPrecedesHostingAndFailurePreservesLocation,
+      ViewerReloadFailurePreservesContentAndRestoresControlFocus, RecordReadingStateTransfersAcrossPageReconstruction'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.compatibility.entry
+  title: Safe Entry Interpretation and Rewrite Protection
+  obligations:
+  - id: obligation.compatibility.entry.validation
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An Entry document is interpreted.
+    guarantee:
+      predicate: Validate framing, positive schema version and known required/nested
+        fields independently of version equality. Safely readable unknown fields do
+        not gain invented semantics; malformed/incompatible Entries remain untouched
+        and report path/problem. Current scans fail rather than silently omit them.
+    implementation_status: implemented
+  - id: obligation.compatibility.entry.write-protection
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A managed rewrite of a readable Entry containing unsupported fields
+        is attempted.
+    guarantee:
+      predicate: Use Backend-owned read-only assessment and actual Repository source
+        validation; reject EntryWriteProtected/NotApplied before rewriting because
+        Snapshots do not round-trip extensions. Caller assertions or equal schema
+        versions cannot authorize loss; readable extensions may still project/load.
+    implementation_status: implemented
+  - id: obligation.compatibility.version.independence
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Compatibility of release, Entry, Index or IPC is assessed.
+    guarantee:
+      predicate: Keep version domains independent. Pre-v1.0 schema values remain 1
+        and do not certify cross-build compatibility. DF no-Dataset migration exemption
+        applies to that historical refactor only, not future real-user data.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/storage.md#entry-compatibility-and-version-domains
+    implementation:
+    - 'server/src/storage/codec.cpp; server/src/storage/normal_repository.cpp: load_at;
+      server/src/storage/index_codec.cpp'
+    verification:
+    - 'tests/storage/codec_test.cpp; tests/storage/normal_repository_test.cpp: CompatibleExtensionsLoadButCannotBeRewritten;
+      tests/storage/index_codec_test.cpp: ReadOnlySurvivesRestartAndOlderCachesRequireRebuild'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.configuration.integrity
+  title: Configuration Interpretation and Preservation
+  obligations:
+  - id: obligation.configuration.load.validation
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Configuration is loaded.
+    guarantee:
+      predicate: Validate the startup snapshot, supported schema/keys/types/size and
+        safe effective paths. Malformed, inaccessible or unsafe existing files never
+        silently fall back to defaults or get rewritten; omitted settings inherit
+        in memory.
+    implementation_status: implemented
+  - id: obligation.configuration.bootstrap.non-overwrite
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: No user configuration exists and defaults are materialized.
+    guarantee:
+      predicate: Atomically create the exact factory template without replacement;
+        load a concurrent winner after bounded contention retries. Publication/durability
+        failures remain errors with publication evidence.
+    implementation_status: implemented
+  - id: obligation.configuration.root-transition
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: Configuration/storage roots differ from those of an active Backend.
+    guarantee:
+      predicate: Retain active startup paths until restart; a newly connecting Frontend
+        cannot reconfigure the Backend. Do not implicitly relocate/discover/migrate
+        authoritative data or bootstrap Repositories while merely loading configuration.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/configuration.md
+    implementation:
+    - lib/src/config/configuration.cpp
+    verification:
+    - tests/application/configuration_test.cpp
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.diagnostics.integrity
+  title: Diagnostic Isolation and Privacy
+  obligations:
+  - id: obligation.diagnostics.logging.isolation
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Logging initialization, recording, flush or shutdown fails.
+    guarantee:
+      predicate: Keep typed operation outcomes, lifecycle cleanup and original diagnostics
+        independent; continue according to the logging failure contract rather than
+        convert a logging failure into changed authoritative outcome.
+    implementation_status: implemented
+  - id: obligation.diagnostics.evidence.interpretation
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Logs are used as evidence of execution/recovery.
+    guarantee:
+      predicate: Do not treat buffered/flush-only diagnostics as per-message durable
+        receipts or stronger authoritative evidence than their recording guarantees
+        support.
+    implementation_status: implemented
+  - id: obligation.diagnostics.privacy
+    status: established
+    participant: Folio
+    assumptions: []
+    activation:
+      predicate: Diagnostic or shared Push information is emitted.
+    guarantee:
+      predicate: Do not log bodies, serialized requests/objects, secrets or Vault
+        plaintext. Lifecycle logs omit raw paths/messages/exception text that can
+        contain content; Push exposes only approved IDs/scopes/flags and sanitized
+        shared errors, not request-specific details.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/logging.md
+    implementation:
+    - lib/src/logging/logging.cpp
+    verification:
+    - tests/application/logging_test.cpp
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.access.read-integrity
+  title: Metadata and Authoritative Read Integrity
+  obligations:
+  - id: obligation.access.metadata.snapshot
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: A metadata Browse, Query or Directory Listing executes.
+    guarantee:
+      predicate: Use captured immutable metadata without body I/O, physical locator
+        exposure or implicit verification. Reject invalid ranges/type/filter/scope
+        combinations. Return complete bounded responses or explicit resource errors,
+        not silent truncation; results are snapshots, not perpetual freshness claims.
+    implementation_status: implemented
+  - id: obligation.access.load.authority
+    status: established
+    participant: Backend
+    assumptions: []
+    activation:
+      predicate: An authoritative Entry Load executes.
+    guarantee:
+      predicate: Resolve the current known Catalog locator under required protection
+        through reading, validate actual identity and return the applicable Snapshot/Revision
+        and warnings. No implicit discovery/Refresh; distinguish missing Catalog identity,
+        stale authoritative access and unavailable Catalog. Error actions offer choices,
+        not automatic modifications.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/access.md
+    implementation:
+    - server/src/operations/access_orchestrator.cpp; server/src/operations/record_processes.cpp
+    verification:
+    - 'tests/application/metadata_access_test.cpp; tests/application/concurrent_execution_test.cpp:
+      LoadMoveLoadUsesFreshLocatorWithoutDiscoveryOrBusy'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.
+- id: rc.persistence.replacement-interface
+  title: Ordinary Replacement Interface Integrity
+  obligations:
+  - id: obligation.persistence.replacement.interface
+    status: established
+    participant: Repository
+    assumptions: []
+    activation:
+      predicate: The atomic replacement interface is invoked.
+    guarantee:
+      predicate: Require an existing regular target and apply supported staging, directory
+        locking, temporary-name and symlink safety checks. Do not publish an incomplete
+        staged payload as complete. Failure after publication does not roll it back;
+        retain publication/durability flags and original system diagnostic. No multi-file
+        transaction or universal power-loss guarantee follows.
+    implementation_status: implemented
+  traceability:
+    specification:
+    - docs/contracts/io.md#atomic-and-durability-contracts
+    implementation:
+    - 'lib/src/io/filesystem.cpp: replace_file_atomic'
+    verification:
+    - 'tests/storage/normal_repository_test.cpp: FailedAtomicUpdatePreservesExistingBytesAndSnapshot'
+    limitations: Inspected implementation and existing test definitions only; no tests
+      were executed for this drafting task and no universal satisfaction is claimed.

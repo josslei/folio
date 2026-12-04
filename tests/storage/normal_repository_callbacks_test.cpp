@@ -1,10 +1,12 @@
+#include "move_test_helpers.hpp"
+#include <folio/persistence/persistence.hpp>
 #include "error_test_helpers.hpp"
 #include "runtime/invariant_error.hpp"
 #include <folio/io/filesystem.hpp>
 #include "storage/catalog_coordinator.hpp"
 #include "storage/normal_repository.hpp"
 #include "storage/normal_repository_test_hooks.hpp"
-#include "io/internal/atomic_write.hpp"
+#include "persistence/internal/atomic_write.hpp"
 
 #ifndef _WIN32
 #include <cerrno>
@@ -291,6 +293,36 @@ TEST_F(NormalRepositoryCallbacksTest, StoredCallbackReferencesSurviveRefreshWith
   EXPECT_FALSE(fs::exists(other_cache / "index" / "normal.msgpack"));
 }
 
+TEST_F(NormalRepositoryCallbacksTest,
+       PublicationReceiptSharesProgressAndRejectsUnrelatedRepository) {
+  const auto directory = document_directory();
+  const auto document = document_snapshot();
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.create_directory(
+      core::DirectoryKind::Document, directory, coordinator.directory_creation_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      repository.create_document(document, coordinator.document_creation_callback())));
+  auto published = repository.publish_document_destination(
+      document.common.id, directory.id, modified(), coordinator.document_update_callback());
+  ASSERT_TRUE(std::holds_alternative<storage::NormalRepository::PublishedRecord>(published));
+  const auto first = std::get<storage::NormalRepository::PublishedRecord>(published);
+  const auto second = first;
+  storage::NormalRepository unrelated(normal);
+  EXPECT_TRUE(std::holds_alternative<storage::RepositoryMutationError>(
+      unrelated.remove_published_source(first)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      repository.remove_published_source(first, coordinator.document_update_callback())));
+  EXPECT_TRUE(std::holds_alternative<storage::RepositoryMutationError>(
+      repository.remove_published_source(second)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      repository.synchronize_published_record(second, coordinator.document_update_callback())));
+  EXPECT_TRUE(std::holds_alternative<storage::RepositoryMutationError>(
+      repository.synchronize_published_record(first)));
+  EXPECT_EQ(std::get<storage::DocumentMetadata>(
+                *owned_catalog.read_view().find_record(document.common.id))
+                .metadata.directory_id,
+            directory.id);
+}
+
 TEST_F(NormalRepositoryCallbacksTest, MovesAndDirectoryRenameKeepMembershipCurrent) {
   const auto document_dir = document_directory();
   auto document_second = document_dir;
@@ -311,10 +343,11 @@ TEST_F(NormalRepositoryCallbacksTest, MovesAndDirectoryRenameKeepMembershipCurre
       repository.create_todo(todo, coordinator.todo_creation_callback())));
   ASSERT_TRUE(std::holds_alternative<storage::SaveOutcome>(coordinator.shutdown_save()));
   const auto persisted_index = bytes(index);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_document(
-      document.common.id, document_dir.id, modified(), coordinator.document_update_callback())));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_todo(
-      todo.common.id, todo_dir.id, modified(), coordinator.todo_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      storage::move_document(repository, document.common.id, document_dir.id, modified(),
+                             coordinator.document_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(storage::move_todo(
+      repository, todo.common.id, todo_dir.id, modified(), coordinator.todo_update_callback())));
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Document).records.size(), 0U);
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Todo).records.size(), 0U);
   EXPECT_EQ(
@@ -326,8 +359,9 @@ TEST_F(NormalRepositoryCallbacksTest, MovesAndDirectoryRenameKeepMembershipCurre
                 owned_catalog.read_view().list_directory(core::DirectoryKind::Todo, todo_dir.id))
                 .size(),
             1U);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_document(
-      document.common.id, document_second.id, modified(), coordinator.document_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      storage::move_document(repository, document.common.id, document_second.id, modified(),
+                             coordinator.document_update_callback())));
   EXPECT_EQ(
       std::get<std::vector<storage::RecordMetadata>>(
           owned_catalog.read_view().list_directory(core::DirectoryKind::Document, document_dir.id))
@@ -343,10 +377,11 @@ TEST_F(NormalRepositoryCallbacksTest, MovesAndDirectoryRenameKeepMembershipCurre
                                   "Renamed / 研究", coordinator.directory_update_callback())));
   EXPECT_EQ(owned_catalog.read_view().find_directory(document_second.id)->metadata.name,
             "Renamed / 研究");
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_document(
-      document.common.id, std::nullopt, modified(), coordinator.document_update_callback())));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_todo(
-      todo.common.id, std::nullopt, modified(), coordinator.todo_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      storage::move_document(repository, document.common.id, std::nullopt, modified(),
+                             coordinator.document_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(storage::move_todo(
+      repository, todo.common.id, std::nullopt, modified(), coordinator.todo_update_callback())));
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Document).records.size(), 1U);
   EXPECT_EQ(owned_catalog.read_view().list_root(storage::RecordType::Todo).records.size(), 1U);
   EXPECT_EQ(std::get<std::vector<storage::RecordMetadata>>(
@@ -391,7 +426,7 @@ TEST_F(NormalRepositoryCallbacksTest, RepositoryFailureNotifiesWithoutProvidingS
       ("." + path.filename().string() + ".tmp-" + core::Id::generate().to_string());
   ASSERT_NO_FATAL_FAILURE(write_bytes(pending, "unfinished"));
   const auto failed = repository.update_log(edited, path, observer);
-  expect_code(failed, folio::io::FileErrorCode::RecoveryRequired);
+  expect_code(failed, folio::persistence::FileErrorCode::RecoveryRequired);
   ASSERT_TRUE(std::holds_alternative<storage::RepositoryMutationError>(failed));
   EXPECT_FALSE(
       diagnostic(std::get<storage::RepositoryMutationError>(failed)).replacement_completed);
@@ -636,8 +671,9 @@ TEST_F(NormalRepositoryCallbacksTest, NoOpMoveCorrectsStaleCatalogLocator) {
                             .relative_path;
   const fs::path renamed = fs::path{"documents"} / "renamed-without-move.md";
   fs::rename(normal / old_path, normal / renamed);
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_document(
-      document.common.id, std::nullopt, modified(), coordinator.document_update_callback())));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      storage::move_document(repository, document.common.id, std::nullopt, modified(),
+                             coordinator.document_update_callback())));
   EXPECT_EQ(std::get<storage::DocumentMetadata>(
                 *owned_catalog.read_view().find_record(document.common.id))
                 .relative_path,
@@ -782,8 +818,8 @@ TEST_F(NormalRepositoryCallbacksTest, ExceptionAfterWriterPublicationReportsUnce
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view value,
          bool) -> storage::StorageResult<std::monostate> {
-    auto result = folio::io::create_file_atomic(path, value);
-    if (auto* error = std::get_if<folio::io::FileError>(&result)) return *error;
+    auto result = folio::persistence::create_file_atomic(path, value);
+    if (auto* error = std::get_if<folio::persistence::FileError>(&result)) return *error;
     throw std::runtime_error("writer exception after publication");
   };
   const auto log = log_snapshot();
@@ -832,9 +868,9 @@ TEST_F(NormalRepositoryCallbacksTest, FailureNotificationReturnErrorCannotReplac
   ScopedRepositoryHooks hooks;
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view, bool) -> storage::StorageResult<std::monostate> {
-    return folio::io::FileError{folio::io::FileErrorCode::IoError, path,
-                                "original metadata write error",
-                                std::make_error_code(std::errc::permission_denied)};
+    return folio::persistence::FileError{folio::persistence::FileErrorCode::IoError, path,
+                                         "original metadata write error",
+                                         std::make_error_code(std::errc::permission_denied)};
   };
   int calls = 0;
   const storage::MutationResultCallback<storage::DirectoryMetadata> callback =
@@ -851,7 +887,7 @@ TEST_F(NormalRepositoryCallbacksTest, FailureNotificationReturnErrorCannotReplac
   };
   const auto dir = document_directory();
   const auto result = repository.create_directory(dir.kind, dir, callback);
-  expect_code(result, folio::io::FileErrorCode::IoError);
+  expect_code(result, folio::persistence::FileErrorCode::IoError);
   const auto& error = diagnostic(std::get<storage::RepositoryMutationError>(result));
   EXPECT_EQ(calls, 1);
   EXPECT_EQ(error.message, "original metadata write error");
@@ -900,13 +936,14 @@ TEST_F(NormalRepositoryCallbacksTest,
   ScopedRepositoryHooks hooks;
   storage::internal::repository_test_hooks.write =
       [](const fs::path& path, std::string_view, bool) -> storage::StorageResult<std::monostate> {
-    return folio::io::FileError{folio::io::FileErrorCode::IoError, path, "metadata write denied",
-                                std::make_error_code(std::errc::permission_denied)};
+    return folio::persistence::FileError{folio::persistence::FileErrorCode::IoError, path,
+                                         "metadata write denied",
+                                         std::make_error_code(std::errc::permission_denied)};
   };
   const auto dir = document_directory();
   const auto result =
       repository.create_directory(dir.kind, dir, coordinator.directory_creation_callback());
-  expect_code(result, folio::io::FileErrorCode::IoError);
+  expect_code(result, folio::persistence::FileErrorCode::IoError);
   const auto& error = diagnostic(std::get<storage::RepositoryMutationError>(result));
   EXPECT_FALSE(error.replacement_completed);
   EXPECT_EQ(std::get<storage::RepositoryMutationError>(result).stage,
@@ -933,9 +970,9 @@ bool injected_sync(int descriptor) {
 auto injected_write(const fs::path& path, std::string_view value, bool create_only)
     -> storage::StorageResult<std::monostate> {
   sync_calls = 0;
-  auto result = folio::io::internal::write_file_atomic(path, std::as_bytes(std::span{value}),
-                                                       create_only, injected_sync);
-  if (auto* error = std::get_if<folio::io::FileError>(&result)) return *error;
+  auto result = folio::persistence::internal::write_file_atomic(
+      path, std::as_bytes(std::span{value}), create_only, injected_sync);
+  if (auto* error = std::get_if<folio::persistence::FileError>(&result)) return *error;
   return std::monostate{};
 }
 
@@ -958,8 +995,8 @@ TEST_F(NormalRepositoryCallbacksTest,
     const auto result =
         update ? repository.update_log(log, std::nullopt, coordinator.log_update_callback())
                : repository.create_log(log, coordinator.log_creation_callback());
-    expect_code(result, folio::io::FileErrorCode::DurabilityFailure);
-    ASSERT_TRUE(std::holds_alternative<folio::io::FileError>(
+    expect_code(result, folio::persistence::FileErrorCode::DurabilityFailure);
+    ASSERT_TRUE(std::holds_alternative<folio::persistence::FileError>(
         std::get<storage::RepositoryMutationError>(result).cause));
     const auto& error = diagnostic(std::get<storage::RepositoryMutationError>(result));
     EXPECT_TRUE(error.replacement_completed);
@@ -981,7 +1018,7 @@ TEST_F(NormalRepositoryCallbacksTest, TemporaryLinkCleanupSyncFailureIsClassifie
   failing_sync = 4;
   storage::internal::repository_test_hooks.write = injected_write;
   const auto result = repository.create_todo(todo_snapshot(), coordinator.todo_creation_callback());
-  expect_code(result, folio::io::FileErrorCode::DurabilityFailure);
+  expect_code(result, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(diagnostic(std::get<storage::RepositoryMutationError>(result)).replacement_completed);
   EXPECT_NE(diagnostic(std::get<storage::RepositoryMutationError>(result))
                 .message.find("temporary link removal"),
@@ -1002,9 +1039,9 @@ TEST_F(NormalRepositoryCallbacksTest, MoveDestinationPublicationFailureKeepsSour
   ScopedRepositoryHooks hooks;
   failing_sync = 3;
   storage::internal::repository_test_hooks.write = injected_write;
-  const auto result = repository.move_document(document.common.id, dir.id, modified(),
-                                               coordinator.document_update_callback());
-  expect_code(result, folio::io::FileErrorCode::DurabilityFailure);
+  const auto result = storage::move_document(repository, document.common.id, dir.id, modified(),
+                                             coordinator.document_update_callback());
+  expect_code(result, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(diagnostic(std::get<storage::RepositoryMutationError>(result)).replacement_completed);
   EXPECT_TRUE(fs::exists(normal / old_path));
   EXPECT_TRUE(fs::exists(normal / "documents" / dir.id.to_string() / old_path.filename()));
@@ -1020,7 +1057,7 @@ TEST_F(NormalRepositoryCallbacksTest, StagingSyncFailureDoesNotInvalidateCatalog
   failing_sync = 1;
   storage::internal::repository_test_hooks.write = injected_write;
   const auto result = repository.create_log(log_snapshot(), coordinator.log_creation_callback());
-  expect_code(result, folio::io::FileErrorCode::IoError);
+  expect_code(result, folio::persistence::FileErrorCode::IoError);
   EXPECT_EQ(std::get<storage::RepositoryMutationError>(result).stage,
             storage::MutationFailureStage::BeforeAuthoritativeChange);
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
@@ -1040,7 +1077,7 @@ TEST_F(NormalRepositoryCallbacksTest, DirectoryPublicationFailureIsClassifiedFor
             ? repository.rename_directory(dir.kind, dir.id, "Published rename",
                                           coordinator.directory_update_callback())
             : repository.create_directory(dir.kind, dir, coordinator.directory_creation_callback());
-    expect_code(result, folio::io::FileErrorCode::DurabilityFailure);
+    expect_code(result, folio::persistence::FileErrorCode::DurabilityFailure);
     EXPECT_TRUE(
         diagnostic(std::get<storage::RepositoryMutationError>(result)).replacement_completed);
     EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
@@ -1068,9 +1105,9 @@ TEST_F(NormalRepositoryCallbacksTest, PartialMovesPreserveErrorAndInvalidateCata
     ec = std::make_error_code(std::errc::permission_denied);
     return false;
   };
-  const auto result = repository.move_document(document.common.id, dir.id, modified(),
-                                               coordinator.document_update_callback());
-  expect_code(result, folio::io::FileErrorCode::IoError);
+  const auto result = storage::move_document(repository, document.common.id, dir.id, modified(),
+                                             coordinator.document_update_callback());
+  expect_code(result, folio::persistence::FileErrorCode::IoError);
   const auto& error = diagnostic(std::get<storage::RepositoryMutationError>(result));
   EXPECT_TRUE(error.replacement_completed);
   EXPECT_EQ(std::get<storage::RepositoryMutationError>(result).stage,
@@ -1100,9 +1137,9 @@ TEST_F(NormalRepositoryCallbacksTest, RemovedSourceSyncFailureCanBeReconciledExp
     errno = EIO;
     return false;
   };
-  const auto result =
-      repository.move_todo(todo.common.id, dir.id, modified(), coordinator.todo_update_callback());
-  expect_code(result, folio::io::FileErrorCode::DurabilityFailure);
+  const auto result = storage::move_todo(repository, todo.common.id, dir.id, modified(),
+                                         coordinator.todo_update_callback());
+  expect_code(result, folio::persistence::FileErrorCode::DurabilityFailure);
   EXPECT_TRUE(diagnostic(std::get<storage::RepositoryMutationError>(result)).replacement_completed);
   EXPECT_FALSE(fs::exists(normal / old_path));
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Inconsistent);
@@ -1202,8 +1239,11 @@ TEST_F(NormalRepositoryCallbacksTest, ManagedPreflightRejectsUninitializedAndInc
   // Existing callback integration supplies the inconsistency notification.
   const storage::RepositoryMutationError failure{
       storage::MutationFailureStage::AuthoritativeStateMayHaveChanged,
-      folio::io::FileError{
-          folio::io::FileErrorCode::IoError, normal, "synthetic publication failure", {}, true}};
+      folio::persistence::FileError{folio::persistence::FileErrorCode::IoError,
+                                    normal,
+                                    "synthetic publication failure",
+                                    {},
+                                    true}};
   ASSERT_TRUE(std::holds_alternative<std::monostate>(
       coordinator.log_creation_callback()(std::cref(failure))));
   expect_code(repository.create_log(log_snapshot(), coordinator.log_creation_callback(),
@@ -1263,10 +1303,11 @@ TEST_F(NormalRepositoryCallbacksTest, TargetedOperationsIgnoreUnrelatedMalformed
       std::holds_alternative<core::Directory::Snapshot>(repository.load_directory(md.kind, md.id)));
   ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.rename_directory(
       md.kind, md.id, "new name", coordinator.directory_update_callback())));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_document(
-      document.common.id, md.id, modified(), coordinator.document_update_callback(), mp)));
-  ASSERT_TRUE(std::holds_alternative<std::monostate>(repository.move_todo(
-      todo.common.id, td.id, modified(), coordinator.todo_update_callback(), tp)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(
+      storage::move_document(repository, document.common.id, md.id, modified(),
+                             coordinator.document_update_callback(), mp)));
+  ASSERT_TRUE(std::holds_alternative<std::monostate>(storage::move_todo(
+      repository, todo.common.id, td.id, modified(), coordinator.todo_update_callback(), tp)));
   const auto moved_document = std::get<storage::DocumentMetadata>(
       *owned_catalog.read_view().find_record(document.common.id));
   const auto moved_todo =
@@ -1276,18 +1317,18 @@ TEST_F(NormalRepositoryCallbacksTest, TargetedOperationsIgnoreUnrelatedMalformed
   EXPECT_EQ(moved_document.metadata.directory_id, md.id);
   EXPECT_EQ(moved_todo.metadata.directory_id, td.id);
   // Old supplied locators fail directly; no rediscovery of the moved files.
-  expect_code(repository.move_document(document.common.id, std::nullopt, modified(),
-                                       coordinator.document_update_callback(), mp),
+  expect_code(storage::move_document(repository, document.common.id, std::nullopt, modified(),
+                                     coordinator.document_update_callback(), mp),
               storage::StorageErrorCode::StaleLocator);
-  expect_code(repository.move_todo(todo.common.id, std::nullopt, modified(),
-                                   coordinator.todo_update_callback(), tp),
+  expect_code(storage::move_todo(repository, todo.common.id, std::nullopt, modified(),
+                                 coordinator.todo_update_callback(), tp),
               storage::StorageErrorCode::StaleLocator);
-  expect_code(repository.move_document(core::Id::generate(), std::nullopt, modified(),
-                                       coordinator.document_update_callback(),
-                                       moved_document.relative_path),
+  expect_code(storage::move_document(repository, core::Id::generate(), std::nullopt, modified(),
+                                     coordinator.document_update_callback(),
+                                     moved_document.relative_path),
               storage::StorageErrorCode::StaleLocator);
-  expect_code(repository.move_todo(core::Id::generate(), std::nullopt, modified(),
-                                   coordinator.todo_update_callback(), moved_todo.relative_path),
+  expect_code(storage::move_todo(repository, core::Id::generate(), std::nullopt, modified(),
+                                 coordinator.todo_update_callback(), moved_todo.relative_path),
               storage::StorageErrorCode::StaleLocator);
   EXPECT_EQ(coordinator.status(), storage::CatalogStatus::Ready);
   EXPECT_EQ(owned_catalog.read_view().query().size(), 3u);
@@ -1330,9 +1371,9 @@ TEST_F(NormalRepositoryCallbacksTest, KnownLocatorPartialMoveStillInvalidatesCat
     ec = std::make_error_code(std::errc::permission_denied);
     return false;
   };
-  const auto result = repository.move_todo(todo.common.id, dir.id, modified(),
-                                           coordinator.todo_update_callback(), source);
-  expect_code(result, folio::io::FileErrorCode::IoError);
+  const auto result = storage::move_todo(repository, todo.common.id, dir.id, modified(),
+                                         coordinator.todo_update_callback(), source);
+  expect_code(result, folio::persistence::FileErrorCode::IoError);
   EXPECT_EQ(std::get<storage::RepositoryMutationError>(result).stage,
             storage::MutationFailureStage::AuthoritativeStateMayHaveChanged);
   EXPECT_TRUE(fs::exists(normal / source));
